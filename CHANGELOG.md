@@ -6,6 +6,10 @@
 
 - The role READMEs, `defaults/main.yml` and task comments under `collections/ansible_collections/aac/host_facts/roles/` carried CIS recommendation titles verbatim. They now keep the recommendation number and say in our own words what the role reads (file, directive, command or service state). No task, default value or fact changed.
 
+### Changed — README states what is on by default for drift detection, rollback and CAA signing
+
+- The comparison tables, the Golden Image demo row and the CAA roadmap line now say that event-driven drift detection and automated rollback run once the operator enables the EDA rulebook activation under their change control (the routing policy can hold or route to approval, and a rollback pause switch exists), and that `aac_caa_enabled` defaults to false and is set to true in eight playbooks (the README said five). The policy-file count (1,065 at the pin) was re-measured and is unchanged.
+
 ### Added — check mode for the playbooks that change managed hosts
 
 - `--check` is supported for `apply_remediation.yml`, `crypto_miner_detection_remediation.yml`, `remediate_ocp_nerc_cip.yml` and the five Windows Server 2022 hardening playbooks; `docs/reference/CHECK_MODE.md` says what each previews and what it cannot. Assessment playbooks are out of scope.
