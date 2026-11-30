@@ -83,7 +83,7 @@ vault and proves it cannot rewrite. Verify with `verify_evidence_chain.yml`. Ful
 | `aac_db_port` | `5432` | Host port |
 | `aac_db_name` | `compliance` | Database name |
 | `aac_db_user` | `postgres` | Superuser account |
-| `aac_db_password` | `{{ compliance_db_password }}` | From Ansible Vault |
+| `aac_db_password` | `{{ pg_password }}` | From Ansible Vault |
 | `aac_db_reader_user` | `compliance_reader` | Read-only role (Grafana, reports) |
 | `aac_db_reader_password` | `{{ compliance_reader_password }}` | From Ansible Vault |
 | `aac_db_generate_systemd` | `true` | Generate and enable systemd unit |
@@ -105,7 +105,7 @@ From `ansible/vars/vault_secrets.yml`:
 
 | Variable | Description |
 |----------|-------------|
-| `compliance_db_password` | postgres superuser password |
+| `pg_password` | postgres superuser password |
 | `compliance_reader_password` | compliance_reader role password |
 
 ## Usage

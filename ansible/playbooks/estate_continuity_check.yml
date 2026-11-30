@@ -33,7 +33,7 @@
 # 'estate_continuity', compliant = the host's state is not a finding.
 #
 # Inputs: pg_host (+ pg_port/pg_db/pg_user), pg_password or
-# compliance_db_password, opa_compliance_url (or opa_endpoints + the framework
+# pg_password, opa_compliance_url (or opa_endpoints + the framework
 # map), aap_token. The seeder writes the connection values onto the template
 # from an install profile.
 #
@@ -67,6 +67,9 @@
     estate_continuity_fail_on_findings: false
     _validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # ── Configuration ────────────────────────────────────────────────────
@@ -85,10 +88,10 @@
               else aap_url | default('')) | regex_replace('/+$', '') }}
         _aap_token: "{{ aap_token | default('', true) }}"
         _pg_host: "{{ pg_host | mandatory }}"
-        _pg_port: "{{ pg_port | default(5432, true) }}"
-        _pg_db: "{{ pg_db | default('compliance', true) }}"
-        _pg_user: "{{ pg_user | default('postgres', true) }}"
-        _pg_password: "{{ pg_password | default(compliance_db_password | default(''), true) | mandatory }}"
+        _pg_port: "{{ pg_port }}"
+        _pg_db: "{{ pg_db }}"
+        _pg_user: "{{ pg_user }}"
+        _pg_password: "{{ pg_password }}"
       no_log: true
 
     - name: Require a controller URL and token

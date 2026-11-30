@@ -8,6 +8,13 @@
 playbooks (ex: `cis_rhel9_assessment.yml: pg_db: "compliance"`)" and "rename all playbooks
 from yaml to yml to standardize".
 
+> **Status, 2026-11-30.** The connection-setting part of this plan is done: one name per setting,
+> no literal or fallback in a play, one default port, and a check that fails on a regression
+> (`scripts/check_db_connection.py`, `ansible/roles/aac_db_connection/README.md`). The defaults live
+> in a role instead of in the loader proposed in section 3. Still open from this plan: the 127
+> playbooks that load `site_config.yml` with a hard `vars_files`, and the OPA and Grafana endpoint
+> literals. The counts in sections 1.2 to 1.4 describe the repository as it was on 2026-10-08.
+
 ---
 
 ## 1. What the repository actually looks like today

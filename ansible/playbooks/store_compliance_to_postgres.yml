@@ -6,7 +6,7 @@
 # Variables: Set via AAP survey or extra_vars
 #
 # Usage in AAP:
-#   - Attach Ansible Vault credential for db_password
+#   - Attach Ansible Vault credential for pg_password
 #   - Set extra_vars for input_total_controls, input_compliance_percentage if known
 
 - name: Store Compliance Results to PostgreSQL
@@ -14,10 +14,6 @@
   gather_facts: yes
 
   vars:
-    db_host: "{{ pg_host }}"
-    db_name: "compliance"
-    db_user: "postgres"
-    db_password: "{{ compliance_db_password | mandatory }}"
 
     # Control counts - use input_ prefix to avoid recursion
     # These should come from the CIS assessment results
@@ -27,6 +23,9 @@
   vars_files:
     - ../vars/site_config.yml
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Set compliance metrics from inputs or defaults
@@ -58,10 +57,11 @@
 
     - name: Insert compliance facts
       community.postgresql.postgresql_query:
-        login_host: "{{ db_host }}"
-        login_db: "{{ db_name }}"
-        login_user: "{{ db_user }}"
-        login_password: "{{ db_password }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
         query: |
           INSERT INTO compliance_facts (hostname, platform, facts_version, facts_data, checksum)
           VALUES (
@@ -111,14 +111,15 @@
 
     - name: Insert compliance results
       community.postgresql.postgresql_query:
-        login_host: "{{ db_host }}"
-        login_db: "{{ db_name }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
         # evidence write: the least-privilege writer when configured (docs/EVIDENCE_IMMUTABILITY.md)
-        login_user: "{{ aac_evidence_writer_user | default(db_user, true) }}"
+        login_user: "{{ aac_evidence_writer_user | default(pg_user, true) }}"
         login_password: >-
           {{ compliance_writer_password
              if (aac_evidence_writer_user | default('', true) | length > 0)
-             else (db_password) }}
+             else pg_password }}
         query: |
           INSERT INTO compliance_results (
             facts_id, framework, policy_name, policy_version,

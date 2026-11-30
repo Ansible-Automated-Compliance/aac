@@ -14,7 +14,7 @@
 #
 # ── Required extra_vars ─────────────────────────────────────────────────────
 #   target_host                          Inventory hostname (baseline key).
-#   pg_host / pg_user / pg_db / pg_password (or compliance_db_password)
+#   pg_host / pg_user / pg_db / pg_password
 # ── Optional ────────────────────────────────────────────────────────────────
 #   baseline_label      Default: "<target_host>-<UTC date>"
 #   (the file set is FIXED in this playbook: the five keys the check/rollback
@@ -27,6 +27,9 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load site config if present
       ansible.builtin.include_vars: "{{ item }}"
@@ -134,6 +137,9 @@
   vars:
     gi_golden_files: "{{ hostvars[target_host].gi_golden_files }}"
     gi_skipped: "{{ hostvars[target_host].gi_skipped }}"
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Refuse an empty baseline
       ansible.builtin.assert:
@@ -152,10 +158,10 @@
     - name: Replace the current baseline for {{ target_host }} (retire the old rows and insert the new one in one transaction)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query:
           - |
             UPDATE golden_image_baselines

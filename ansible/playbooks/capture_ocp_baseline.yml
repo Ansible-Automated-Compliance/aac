@@ -37,7 +37,9 @@
       - {api_version: "config.openshift.io/v1", kind: "APIServer",         name: "cluster"}
       - {api_version: "config.openshift.io/v1", kind: "Image",             name: "cluster"}
       - {api_version: "operator.openshift.io/v1", kind: "IngressController", name: "default", namespace: "openshift-ingress-operator"}
-    aac_result_pg_host: "{{ pg_host }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Read ocp4-nerc-cip ComplianceCheckResults
@@ -113,7 +115,6 @@
         aac_result_compliance_pct: "100.0"   # a baseline is authoritative-by-definition, not scored
         aac_result_compliant: true
         aac_result_violations: []
-        aac_result_pg_password: "{{ compliance_db_password }}"
         aac_result_metadata:
           record_type: "cip_010_baseline"
           source: "openshift-compliance-operator"

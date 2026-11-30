@@ -40,10 +40,13 @@
     report_md_file: "{{ report_base }}.md"
     report_formats_default: "html,csv,md"
     pg_login_host: "{{ aac_result_pg_host | default(pg_host) | mandatory }}"
-    pg_login_db: "{{ pg_database | default('compliance') }}"
-    pg_login_user: "{{ pg_user | default('postgres') }}"
-    pg_login_password: "{{ compliance_db_password }}"
+    pg_login_db: "{{ pg_db }}"
+    pg_login_user: "{{ pg_user }}"
+    pg_login_password: "{{ pg_password }}"
     framework_filter: "{{ report_framework | default('') }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # site_config.yml is gitignored and absent from project checkouts — every
@@ -71,6 +74,7 @@
     - name: Query latest stored result per host and framework
       community.postgresql.postgresql_query:
         login_host: "{{ pg_login_host }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_login_user }}"
         login_password: "{{ pg_login_password }}"
         login_db: "{{ pg_login_db }}"

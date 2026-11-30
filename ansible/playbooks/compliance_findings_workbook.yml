@@ -74,6 +74,9 @@
     report_catalog: "{{ report_catalog_by_framework[report_framework | default('')] | default('') }}"
     report_basename: "findings_workbook-{{ report_framework | default('') }}-{{ ansible_date_time.date }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load site configuration when present
       ansible.builtin.include_vars: "{{ item }}"
@@ -142,10 +145,10 @@
     - name: Query every stored result for the framework inside the window
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host | mandatory }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
         query: |
           SELECT id, hostname, framework, policy_name, policy_version,

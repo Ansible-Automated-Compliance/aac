@@ -58,10 +58,6 @@
   gather_facts: false
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
 
     # Survey: comma-separated CVE IDs, or empty for every CVE currently known
     cve_filter: "{{ cve_ids | default('') }}"
@@ -69,6 +65,9 @@
     include_unaffected_versions: "{{ include_unaffected | default(false) | bool }}"
     # Refuse to match against inventory older than this
     max_inventory_age_hours: "{{ max_inventory_age | default(168) | int }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # site_config.yml and vault_secrets.yml are gitignored and absent from AAP
@@ -93,9 +92,9 @@
         that:
           - pg_host is defined
           - pg_host | string | length > 0
-          - compliance_db_password is defined
+          - pg_password is defined
         fail_msg: >-
-          pg_host and compliance_db_password must be set — from ansible/vars/site_config.yml
+          pg_host and pg_password must be set — from ansible/vars/site_config.yml
           and vault_secrets.yml on a workstation, or from extra_vars / a credential on AAP.
           No in-cluster default is assumed.
         quiet: true

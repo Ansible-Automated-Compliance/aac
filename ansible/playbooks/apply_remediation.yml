@@ -36,8 +36,10 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     # dry_run: <set via extra_vars / survey / inventory>   # default 'true'
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -58,7 +60,7 @@
     - name: Fetch remediation action record
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -213,18 +215,20 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password:    "{{ compliance_db_password }}"
     _apply_live:    "{{ hostvars['localhost']['_apply_live'] | default(false) | bool }}"
     action_id:      "{{ hostvars['localhost']['remediation_action_id'] }}"
     target_hostname: "{{ hostvars['localhost']['remediation_target'] }}"
     task_count:     "{{ hostvars['localhost']['remediation_task_count'] }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
     - name: Log remediation applied to audit trail
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -242,7 +246,7 @@
     - name: Update remediation_status to in_progress
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

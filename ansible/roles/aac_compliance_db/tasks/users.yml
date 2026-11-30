@@ -24,7 +24,7 @@
 - name: Determine whether the connecting role can create roles
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -46,7 +46,7 @@
 - name: Grant CREATEROLE to the application role as the superuser (when its password is supplied)
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ aac_db_superuser }}"
     login_password: "{{ aac_db_superuser_password }}"
     login_db: "{{ pg_db }}"
@@ -60,7 +60,7 @@
 - name: Re-check the capability after the grant
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -108,7 +108,7 @@
 - name: Ensure the compliance_reader role exists (module binds name/password safely)
   community.postgresql.postgresql_user:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -120,7 +120,7 @@
 - name: Grant CONNECT to compliance_reader
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -129,7 +129,7 @@
 - name: Grant SELECT on all tables and views to compliance_reader
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -142,7 +142,7 @@
 - name: Grant SELECT on all sequences to compliance_reader
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -180,7 +180,7 @@
     - name: Ensure the compliance_writer role exists (module binds name/password safely)
       community.postgresql.postgresql_user:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -192,7 +192,7 @@
     - name: Grant the writer SELECT everywhere, INSERT on the two evidence tables only
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -212,7 +212,7 @@
     - name: Prove the writer's effective privileges (has_table_privilege covers PUBLIC and inherited grants)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"

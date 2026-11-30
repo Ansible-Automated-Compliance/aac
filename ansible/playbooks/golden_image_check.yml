@@ -20,7 +20,7 @@
 #                 hostname key). The play FAILS if it is not in the inventory:
 #                 "no hosts matched" would otherwise skip every task silently
 #                 and publish no artifacts.
-#   pg_host / pg_user / pg_db / pg_password (or compliance_db_password)
+#   pg_host / pg_user / pg_db / pg_password
 #                 Evidence database. From site_config.yml / vault_secrets.yml
 #                 when the checkout has them (gitignored; AAP project checkouts
 #                 do not), else from a credential or extra_vars.
@@ -46,6 +46,9 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load site config if present
       ansible.builtin.include_vars: "{{ item }}"
@@ -89,10 +92,10 @@
     - name: Fetch the current baseline for {{ target_host }}
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT id, baseline_label, captured_at, golden_files
           FROM golden_image_baselines
@@ -193,6 +196,9 @@
   vars:
     gi_current_text: "{{ hostvars[target_host].gi_current_text }}"
     is_drift_present: "{{ (gi_current_text | trim) != (gi_baseline_content | trim) }}"
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Publish the drift verdict as workflow stats (the AO `identify` artifacts)
       ansible.builtin.set_stats:
@@ -208,10 +214,10 @@
     - name: Store the result as evidence
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           INSERT INTO compliance_results
             (hostname, framework, policy_name, policy_version, compliant,

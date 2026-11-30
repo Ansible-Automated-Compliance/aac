@@ -6,6 +6,7 @@ Roles under `ansible/roles/` are the product's shared building blocks. Playbooks
 | Role | Purpose |
 |---|---|
 | `aac_bundle_consumer` | Pull, verify (ed25519), load and acknowledge a tenant's signed customer-policy bundle from the Customer Portal into a dedicated OPA container |
+| `aac_db_connection` | The one definition of the database connection settings (`pg_host`, `pg_port`, `pg_db`, `pg_user`, `pg_password`). Defaults only, no tasks; every play that talks to the database lists it |
 | `aac_compliance_db` | Deploy and initialise the containerised PostgreSQL compliance database |
 | `aac_enforceauth_bridge` | Deploy the read-only Compliance-State API that feeds compliance state to EnforceAuth as authorisation context |
 | `aac_facts_collector` | Collect the fact domains an assessment needs and assemble `aac_core_facts` (Linux, Windows, AWS detection) |

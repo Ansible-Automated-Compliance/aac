@@ -125,30 +125,15 @@ init_schema() {
     # early and break the statement (or worse). '' is the SQL standard escape.
     local reader_password_sql=${READER_PASSWORD//\'/\'\'}
 
-    run_psql "$PG_DATABASE" << EOSQL
--- Ansible Automated Compliance (AAC) — bootstrap schema
-CREATE TABLE IF NOT EXISTS compliance_results (
-    id                    SERIAL PRIMARY KEY,
-    hostname              VARCHAR(255),
-    ip_address            VARCHAR(45),
-    framework             VARCHAR(100) NOT NULL,
-    policy_name           VARCHAR(255),
-    policy_version        VARCHAR(100),
-    total_controls        INTEGER,
-    passed_controls       INTEGER,
-    failed_controls       INTEGER,
-    compliance_percentage DECIMAL(5,2),
-    compliant             BOOLEAN,
-    violations            JSONB,
-    metadata              JSONB,
-    evaluation_timestamp  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    facts_id              INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_results_hostname   ON compliance_results(hostname);
-CREATE INDEX IF NOT EXISTS idx_results_framework  ON compliance_results(framework);
-CREATE INDEX IF NOT EXISTS idx_results_timestamp  ON compliance_results(evaluation_timestamp DESC);
-CREATE INDEX IF NOT EXISTS idx_results_compliant  ON compliance_results(compliant);
+    # The table has one definition, shared with the aac_compliance_db role.
+    local schema_sql
+    schema_sql="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ansible/roles/aac_compliance_db/files/compliance_results.sql"
+    if [[ ! -r "$schema_sql" ]]; then
+        log_error "Schema file not found: $schema_sql"
+        return 1
+    fi
 
+    { cat "$schema_sql"; cat << EOSQL
 -- Read-only role used by Grafana / reporting
 DO \$\$
 BEGIN
@@ -163,6 +148,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO compliance_r
 
 SELECT 'AAC bootstrap schema initialized' AS status;
 EOSQL
+    } | run_psql "$PG_DATABASE"
     log_info "Schema initialized"
 }
 

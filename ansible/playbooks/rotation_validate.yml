@@ -17,13 +17,15 @@
 
   vars:
     # aap_host: <set via extra_vars / survey / inventory>   # default aac_host
-    pg_port:      5432
     rotation_dir: "/tmp/aac_cred_rotation"
 
     # Survey defaults — match workflow survey
     rotate_mcp_token: false
     rotate_postgres:  false
     rotate_grafana:   false
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -76,9 +78,9 @@
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
         login_port: "{{ pg_port }}"
-        login_user: postgres
-        login_password: "{{ compliance_db_password }}"
-        login_db: compliance
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: "SELECT COUNT(*) AS row_count FROM compliance_results"
       register: pg_validate
       when: validate_postgres | bool

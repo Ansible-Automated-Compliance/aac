@@ -23,10 +23,12 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     # report_status: <set via extra_vars / survey / inventory>   # default 'all'
     # report_hostname: <set via extra_vars / survey / inventory>   # default 'all'
     # report_policy: <set via extra_vars / survey / inventory>   # default 'all'
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -35,7 +37,7 @@
     - name: Query remediation status summary
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -60,7 +62,7 @@
     - name: Query overdue items (due_date in past and not resolved)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -76,7 +78,7 @@
     - name: Query detailed remediation items
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -142,7 +144,7 @@
     - name: Query policy version drift
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -164,7 +166,7 @@
     - name: Query top violations across fleet
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -195,7 +197,7 @@
     - name: Query compliance score trend
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

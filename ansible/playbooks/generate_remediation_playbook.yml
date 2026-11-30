@@ -44,9 +44,11 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password:       "{{ compliance_db_password }}"
     # include_low: <set via extra_vars / survey / inventory>   # default 'false'
     # remediation_label: <set via extra_vars / survey / inventory>   # default 'auto-' + ansible_date_time.date
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -60,7 +62,7 @@
     - name: Fetch baseline snapshot
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -84,7 +86,7 @@
     - name: Fetch latest (non-baseline) snapshot
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -433,7 +435,7 @@
     - name: Store generated remediation plan
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

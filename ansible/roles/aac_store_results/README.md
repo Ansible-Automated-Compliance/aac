@@ -58,9 +58,9 @@ After the role runs, `aac_result_id` is set to the new row's primary key.
 | Variable | Default |
 |----------|---------|
 | `aac_result_pg_host` | `{{ pg_host }}` |
-| `aac_result_pg_port` | `{{ pg_port \| default(5433) }}` |
+| `aac_result_pg_port` | `{{ pg_port }}` |
 | `aac_result_pg_user` | `{{ pg_user \| default('postgres') }}` |
-| `aac_result_pg_password` | `{{ pg_password \| default(compliance_db_password) }}` |
+| `aac_result_pg_password` | `{{ pg_password }}` |
 | `aac_result_pg_db` | `{{ pg_db \| default('compliance') }}` |
 | `aac_result_delegate_to` | `localhost` |
 

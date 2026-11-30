@@ -26,16 +26,18 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     # Demo default. Override per environment with -e / an AAP survey or extra_vars.
     target_host: "demo-rhel9"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
     - name: Close the most recent OPEN ticket for {{ target_host }}
       community.postgresql.postgresql_query:
         login_host:     "{{ pg_host }}"
-        login_port:     "{{ pg_port | default(5432) }}"
+        login_port:     "{{ pg_port }}"
         login_user:     "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db:             "{{ pg_db }}"

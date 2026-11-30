@@ -41,6 +41,9 @@
     # ── SAFETY GATE — default CLOSED (dry-run) ──
     apply_remediations: false
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Read ComplianceRemediations for the scan
       kubernetes.core.k8s_info:
@@ -108,8 +111,6 @@
         aac_result_framework: "nerc_cip_ocp"
         aac_result_policy_version: "{{ ocp_scan_name }}"
         aac_result_hostname: "{{ cluster_name }}"
-        aac_result_pg_host: "{{ pg_host }}"
-        aac_result_pg_password: "{{ compliance_db_password }}"
         aac_result_total_controls: "{{ (pending | length) + (applied_already | length) }}"
         aac_result_failed_controls: "{{ pending | length }}"
         aac_result_passed_controls: "{{ applied_already | length }}"

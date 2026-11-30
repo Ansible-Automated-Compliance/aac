@@ -48,6 +48,9 @@
     report_exec: "{{ report_output_dir }}/m365_executive_summary-{{ report_tag }}.html"
     report_csv: "{{ report_output_dir }}/m365_results_export-{{ report_tag }}.csv"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load site configuration when present
       ansible.builtin.include_vars: "{{ item }}"
@@ -78,10 +81,10 @@
         - name: Find the tenant with the newest stored result
           community.postgresql.postgresql_query:
             login_host: "{{ pg_host | mandatory }}"
-            login_port: "{{ pg_port | default(5432) }}"
-            login_user: "{{ pg_user | default('postgres') }}"
-            login_password: "{{ compliance_db_password }}"
-            login_db: "{{ pg_database | default('compliance') }}"
+            login_port: "{{ pg_port }}"
+            login_user: "{{ pg_user }}"
+            login_password: "{{ pg_password }}"
+            login_db: "{{ pg_db }}"
             ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
             query: |
               SELECT hostname FROM compliance_results
@@ -108,10 +111,10 @@
     - name: Query latest stored result per section for the tenant
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host | mandatory }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
         query: |
           SELECT DISTINCT ON (policy_name)

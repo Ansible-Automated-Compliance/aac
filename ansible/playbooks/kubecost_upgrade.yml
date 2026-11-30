@@ -37,9 +37,9 @@
     helm_repo_url:   "https://kubecost.github.io/cost-analyzer/"
     helm_chart_ref:  "kubecost/cost-analyzer"
 
-    pg_db:       "compliance"
-    pg_user:     "postgres"
-    pg_password: "{{ compliance_db_password }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -192,7 +192,7 @@
     - name: Store upgrade audit to PostgreSQL
       community.postgresql.postgresql_query:
         login_host:     "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user:     "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db:             "{{ pg_db }}"

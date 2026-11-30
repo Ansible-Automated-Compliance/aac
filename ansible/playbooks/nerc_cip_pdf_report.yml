@@ -11,7 +11,7 @@
 # FAILS the job. Unset, the files stay in the EE and the summary says so.
 #
 # AAP Job Template: "NERC/AMI - Generate Audit PDF"
-# Credentials: Ansible Vault (compliance_db_password) or an attached credential
+# Credentials: Ansible Vault (pg_password) or an attached credential
 # EE: AAC Compliance EE (connection: local — runs on controller)
 
 - name: Generate NERC-CIP Audit Report PDF
@@ -20,7 +20,6 @@
   gather_facts: true
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     report_date: "{{ ansible_date_time.date }}"
     # SSH-reachable host that keeps the generated files. Empty = leave them in the EE.
     report_persist_host: ""
@@ -30,10 +29,13 @@
     data_path:   "/tmp/nerc_cip_report_data_{{ ansible_date_time.date }}.json"
     script_path: "{{ playbook_dir }}/../../scripts/generate_nerc_cip_pdf.py"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # site_config.yml / vault_secrets.yml are gitignored and absent from AAP
     # project checkouts — load them when present, and let extra_vars or an
-    # attached credential supply pg_host / compliance_db_password otherwise.
+    # attached credential supply pg_host / pg_password otherwise.
     - name: Load optional local config
       ansible.builtin.include_vars: "{{ item }}"
       with_first_found:
@@ -53,10 +55,10 @@
     - name: Query latest NERC CIP result
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432, true) }}"
-        login_user: "{{ pg_user | default('postgres', true) }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
-        login_db: "{{ pg_db | default('compliance', true) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT policy_name, policy_version, compliance_percentage,
                  passed_controls, failed_controls, total_controls,
@@ -69,10 +71,10 @@
     - name: Query latest NERC CIP-015 INSM result
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432, true) }}"
-        login_user: "{{ pg_user | default('postgres', true) }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
-        login_db: "{{ pg_db | default('compliance', true) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT policy_name, policy_version, compliance_percentage,
                  violations, metadata, evaluation_timestamp
@@ -84,10 +86,10 @@
     - name: Query latest AMI results per utility and framework
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432, true) }}"
-        login_user: "{{ pg_user | default('postgres', true) }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
-        login_db: "{{ pg_db | default('compliance', true) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT DISTINCT ON (metadata->>'utility', policy_name)
                  metadata->>'utility'   AS utility,

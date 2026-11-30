@@ -1249,7 +1249,7 @@ ansible-playbook ansible/playbooks/postgres_database_init.yml \
 
 > **Verify:**
 > ```bash
-> psql -W -h <ELASTIC_IP> -p 5433 -U postgres compliance \
+> psql -W -h <ELASTIC_IP> -p 5432 -U postgres compliance \
 >   -c "\dt"
 > # Expected: compliance_results, compliance_facts, remediation_rates,
 > #           technical_debt_items, technical_debt_summary, sidecar_datasets

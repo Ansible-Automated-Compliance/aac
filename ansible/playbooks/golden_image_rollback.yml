@@ -11,7 +11,7 @@
 #
 # ── Required extra_vars ─────────────────────────────────────────────────────
 #   target_host                          Inventory hostname (baseline key).
-#   pg_host / pg_user / pg_db / pg_password (or compliance_db_password)
+#   pg_host / pg_user / pg_db / pg_password
 # ── Optional ────────────────────────────────────────────────────────────────
 #   golden_file_key     Default selinux_config.
 #                       The destination comes from a map FIXED IN THIS FILE and
@@ -29,6 +29,9 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load site config if present
       ansible.builtin.include_vars: "{{ item }}"
@@ -63,10 +66,10 @@
     - name: Fetch the current baseline for {{ target_host }}
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT id, baseline_label, golden_files
           FROM golden_image_baselines
@@ -155,6 +158,9 @@
   gather_facts: false
   vars:
     rollback_ok: "{{ (hostvars[target_host].gi_after_text | trim) == (gi_baseline_content | trim) }}"
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Publish the rollback outcome as workflow stats
       ansible.builtin.set_stats:
@@ -166,10 +172,10 @@
     - name: Record what was changed
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           INSERT INTO remediation_log
             (hostname, control_id, control_name, action_taken, result, playbook_name, before_state, after_state)

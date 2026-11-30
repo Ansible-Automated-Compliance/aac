@@ -19,7 +19,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password:         "{{ compliance_db_password }}"
     opa_server_url:      "{{ opa_security_url }}"
     # Survey / extra_vars: cis_windows_level (1 or 2, default 2),
     # cis_windows_next_generation (default false), cis_windows_attestations

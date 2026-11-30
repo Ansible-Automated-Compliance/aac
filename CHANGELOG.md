@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Changed — one name and one definition for the database connection settings
+
+- The connection settings are `pg_host`, `pg_port`, `pg_db`, `pg_user` and `pg_password`. Their defaults live in the new `aac_db_connection` role and nowhere else. Every play that talks to the database lists the role; the roles that do (`aac_compliance_db`, `aac_store_results`, `aac_store_certification`, `aac_findings_sync`, `aac_oscap_ingest`) depend on it. Reference: `ansible/roles/aac_db_connection/README.md`.
+- **One default port.** 18 playbooks and the certification role defaulted to 5433 while the rest defaulted to 5432, the port the installer publishes. A job run with no `pg_port` set now uses 5432 everywhere. A site whose database listens on another port sets `pg_port` once.
+- **The inventory now wins.** About 120 play-level lines such as `pg_db: "compliance"` and `pg_user: "postgres"` were removed. A play variable outranks the inventory in Ansible, so those lines overrode a value the operator had set. Literal `login_user: postgres` and `login_db: compliance` on tasks now read the settings too.
+- Other spellings are gone from playbooks and roles: `db_*`, `postgres_*`, `pg_database`, `sweep_db*`, `compliance_db_*`. `pg_database` was read by 17 tasks in ten report and export playbooks and by `aac_findings_sync`, so those ignored a `pg_db` set anywhere. The older `compliance_db_*` names are still accepted as inputs, in the role only, so existing vaults and credentials keep working.
+- 24 database tasks named a host and no port, so they ignored `pg_port`. They now pass it.
+- `pg_host` and `pg_password` have no guessable default. A task that uses one unset stops with a message that says where to set it. `pg_host` falls back to `aac_host` in one place instead of in three playbooks.
+- Four OpenShift playbooks passed the owner's password to `aac_store_results` while the role picked the evidence writer as the user. They now leave the choice to the role.
+- `scripts/check_db_connection.py` (run by `tests/test_db_connection_settings.py`) fails on a second spelling, a play-level definition, a fallback at a use, a play without the role, or a table created in two files.
+
+### Changed — `compliance_results` has one definition
+
+- The table and its indexes are defined in `ansible/roles/aac_compliance_db/files/compliance_results.sql`. The role and `scripts/install_postgres.sh` both run that file; before, each carried its own copy.
+
+### Removed — jobs written for an earlier data model
+
+- `store_compliance_facts.yml`, `store_compliance_results.yml`, `compliance-assessment.yml` and `scripts/compliance_dashboard.py` read and wrote tables that nothing in this repository creates (`systems`, `system_facts`, `compliance_assessments`, `compliance_violations`, `compliance_frameworks`, `cis_policies`, `remediation_tasks`, `audit_log`), two of them in a database named `compliance_automation`. They could not run on a database built from this repository. Assessment playbooks store through `aac_store_results`; facts are stored by `aac_gather_facts.yml`.
+- `opa-policy-deployment.yml` no longer tries to register policies in `cis_policies`.
+
+### Fixed — the trending report
+
+- `compliance_trending_report.yml` read a `policy_violations` table that does not exist, connected to `localhost` with no password, and used a fact that is only present when facts are gathered. It now reads `compliance_results` and `compliance_findings` with the shared connection settings. Run against PostgreSQL 14 with sample rows.
+
 ### Added — waivers carry a mitigation and can be held to site rules
 
 - Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.

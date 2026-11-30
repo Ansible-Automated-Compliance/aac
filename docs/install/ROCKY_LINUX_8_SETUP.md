@@ -206,8 +206,8 @@ Assessment reports saved to `/tmp/compliance_assessments/`:
 
 Compatible with PostgreSQL historical trending:
 
-1. Use `store_compliance_facts.yml` to store facts
-2. Use `store_compliance_results.yml` to store results
+1. The assessment playbook stores its own result: every assessment writes one row to `compliance_results` through the `aac_store_results` role
+2. Nightly facts are stored by `aac_gather_facts.yml`
 3. Query trends via `compliance_trending_report.yml`
 
 ### AAP Job Template

@@ -18,4 +18,7 @@ galaxy_info:
     - caa
     - audit
 
-dependencies: []
+# The connection settings (pg_host, pg_port, pg_db, pg_user, pg_password) have
+# one definition, in aac_db_connection. It runs no tasks.
+dependencies:
+  - role: aac_db_connection
