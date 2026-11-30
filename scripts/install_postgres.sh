@@ -10,7 +10,8 @@
 # PostgreSQL 15+ is required (JSONB + GIN). Stores historical assessment data.
 #
 # Usage: ./install_postgres.sh [OPTIONS]
-#   --password PASSWORD   DB password for the admin/owner user (prompted if omitted)
+#   --password PASSWORD   DB password for the admin/owner user. Prefer the
+#                         AAC_PG_PASSWORD environment variable; prompted if neither is given
 #   --init-schema         Initialize the compliance schema (compliance_results +
 #                         compliance_reader role)
 #   --pg-host HOST        EXTERNAL DB host. When set, no container is deployed;
@@ -19,7 +20,8 @@
 #   --pg-user USER        Admin/owner login (default: postgres)
 #   --pg-image IMAGE      PostgreSQL image for the local-container mode
 #                         (default: registry.redhat.io/rhel9/postgresql-15)
-#   --reader-password PW  Password for the read-only compliance_reader role
+#   --reader-password PW  Password for the read-only compliance_reader role. Prefer
+#                         the AAC_READER_PASSWORD environment variable
 #   --help                Show this help message
 #
 # Local container details (default mode):
@@ -46,9 +48,11 @@ PG_VOLUME="compliance_pgdata"
 PG_PORT=5432
 PG_USER="postgres"
 PG_DATABASE="compliance"
-PG_PASSWORD=""
+# Passwords: the AAC_PG_PASSWORD / AAC_READER_PASSWORD environment variables are
+# preferred over the flags, because an argument is visible in the process list.
+PG_PASSWORD="${AAC_PG_PASSWORD:-}"
 PG_HOST=""            # empty = local container mode; set = external DB mode
-READER_PASSWORD=""
+READER_PASSWORD="${AAC_READER_PASSWORD:-${READER_PASSWORD:-}}"
 INIT_SCHEMA=false
 
 while [[ $# -gt 0 ]]; do
@@ -117,7 +121,7 @@ init_schema() {
     # deployment shares, and this role is what Grafana authenticates with.
     if [[ -z "${READER_PASSWORD:-}" ]]; then
         log_error "READER_PASSWORD is not set."
-        echo "       Pass --reader-password <value>, or export READER_PASSWORD." >&2
+        echo "       Export AAC_READER_PASSWORD (preferred), or pass --reader-password <value>." >&2
         return 1
     fi
     # Double any single quote: the value lands inside a SQL string literal, and

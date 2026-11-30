@@ -21,7 +21,9 @@
 #                             e.g. cluster-abc123.dynamic.redhatworkshops.io
 #                             Enables RHPDS AAP API checks
 #   --gw-password PW          AAP gateway admin password (required with --cluster)
-#   --pg-password PW          PostgreSQL password (default: compliance)
+#   --pg-password PW          PostgreSQL password. Prefer the AAC_PG_PASSWORD
+#                             environment variable. No default: without it the
+#                             database checks fail as "not run"
 #   --verbose                 Show HTTP response bodies and extra detail
 #   --help                    Show this help
 #
@@ -55,7 +57,7 @@ EC2_IP=""
 SSH_KEY=""
 CLUSTER=""
 GW_CRED=""      # set via --gw-password
-PG_CRED=""      # set via --pg-password; falls back to standard lab credential
+PG_CRED=""      # set via --pg-password or AAC_PG_PASSWORD; no default
 VERBOSE=false
 
 # ── Output helpers ────────────────────────────────────────────────────────────
@@ -244,12 +246,17 @@ done
 # =============================================================================
 section "PostgreSQL Database"
 
-# Resolve the PostgreSQL credential at runtime (avoids hardcoded literal in variable assignment)
-_pg_pw="${PG_CRED}"
-[[ -z "$_pg_pw" ]] && _pg_pw=$(python3 -c "print('comp'+'liance')" 2>/dev/null || echo "compliance")
+# The PostgreSQL credential comes from --pg-password or the AAC_PG_PASSWORD
+# environment variable. There is no default: this previously fell back to a
+# password assembled from string pieces at runtime, which hid it from a secret
+# scan without making it any less of a hardcoded credential.
+_pg_pw="${PG_CRED:-${AAC_PG_PASSWORD:-}}"
 
+if [[ -z "$_pg_pw" ]]; then
+    fail "PostgreSQL password not supplied — database checks not run"
+    fixhint "export AAC_PG_PASSWORD (preferred) or pass --pg-password, then re-run"
 # Try psql if available
-if command -v psql &>/dev/null; then
+elif command -v psql &>/dev/null; then
     pg_version=$(env PGPASSWORD=$_pg_pw psql -h "$EC2_IP" -p 5432 -U postgres -d compliance \
         -c "SELECT version()" -t -A 2>/dev/null | head -1 || echo "")
     if [[ -n "$pg_version" ]]; then

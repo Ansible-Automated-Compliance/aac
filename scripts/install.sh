@@ -14,26 +14,34 @@
 #   --opa-only           Deploy OPA containers only
 #   --postgres-only      Deploy PostgreSQL only
 #   --skip-postgres      Skip PostgreSQL deployment
-#   --pg-password PW     DB password for the admin/owner user (prompted if omitted)
+#   --pg-password PW     DB password for the admin/owner user. Prefer the
+#                        AAC_PG_PASSWORD environment variable; prompted if neither is given
 #   --init-schema        Initialize the compliance schema after deploy
 #   --pg-host HOST       EXTERNAL PostgreSQL host — deploy no container; init the
 #                        schema against an existing DB (e.g. a customer's managed DB)
 #   --pg-port PORT       DB port (default: 5432)
 #   --pg-user USER       DB admin/owner login (default: postgres)
-#   --reader-password PW Password for the read-only compliance_reader role
+#   --reader-password PW Password for the read-only compliance_reader role. Prefer
+#                        the AAC_READER_PASSWORD environment variable
 #   --configure-aap      Also configure AAP (project, templates, run bootstrap)
 #   --aap-host HOST      AAP hostname/IP for --configure-aap (default: localhost)
 #   --aap-user USER      AAP admin user for --configure-aap (default: admin)
-#   --aap-password PASS  AAP admin password for --configure-aap
+#   --aap-password PASS  AAP admin password for --configure-aap. Prefer the
+#                        AAC_AAP_PASSWORD environment variable: an argument is
+#                        visible in the process list and in shell history.
+#                        Prompted by configure_aap.sh if neither is given.
 #   --help               Show this help message
 #
 # One-command full install (local DB):
-#   ./install.sh --pg-password MyPGPass --init-schema \
-#                --configure-aap --aap-password MyAAPPass
+#   (--pg-password omitted: the DB password is prompted; the AAP password is
+#   read from the environment, never from the command line)
+#   read -rs AAC_AAP_PASSWORD && export AAC_AAP_PASSWORD
+#   ./install.sh --init-schema --configure-aap
 #
 # External-DB install (no PostgreSQL container — schema only):
-#   ./install.sh --pg-host db.example.com --pg-user aac_admin \
-#                --pg-password MyPGPass --reader-password MyReadPass
+#   read -rs AAC_PG_PASSWORD && read -rs AAC_READER_PASSWORD
+#   export AAC_PG_PASSWORD AAC_READER_PASSWORD
+#   ./install.sh --pg-host db.example.com --pg-user aac_admin
 
 set -e
 
@@ -47,15 +55,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_OPA=true
 DEPLOY_POSTGRES=true
 INIT_SCHEMA=false
-PG_PASSWORD=""
+PG_PASSWORD="${AAC_PG_PASSWORD:-}"
 PG_HOST=""
 PG_PORT=""
 PG_USER=""
-READER_PASSWORD=""
+READER_PASSWORD="${AAC_READER_PASSWORD:-}"
 CONFIGURE_AAP=false
 AAP_HOST="localhost"
 AAP_USER="admin"
-AAP_PASS=""
+AAP_PASS="${AAC_AAP_PASSWORD:-}"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -128,13 +136,13 @@ fi
 if $DEPLOY_POSTGRES; then
     log_section "PostgreSQL"
     PG_ARGS=""
-    [ -n "$PG_PASSWORD" ]     && PG_ARGS="$PG_ARGS --password $PG_PASSWORD"
     [ -n "$PG_HOST" ]         && PG_ARGS="$PG_ARGS --pg-host $PG_HOST"
     [ -n "$PG_PORT" ]         && PG_ARGS="$PG_ARGS --pg-port $PG_PORT"
     [ -n "$PG_USER" ]         && PG_ARGS="$PG_ARGS --pg-user $PG_USER"
-    [ -n "$READER_PASSWORD" ] && PG_ARGS="$PG_ARGS --reader-password $READER_PASSWORD"
     $INIT_SCHEMA              && PG_ARGS="$PG_ARGS --init-schema"
-    "$SCRIPT_DIR/install_postgres.sh" $PG_ARGS
+    # Passwords go to the child in its environment, never on its command line.
+    AAC_PG_PASSWORD="$PG_PASSWORD" AAC_READER_PASSWORD="$READER_PASSWORD" \
+        "$SCRIPT_DIR/install_postgres.sh" $PG_ARGS
 fi
 
 # ─── Configure AAP (optional) ─────────────────────────────────────────────────
@@ -142,8 +150,14 @@ if $CONFIGURE_AAP; then
     echo ""
     echo -e "${BLUE}━━━ AAP Configuration ━━━${NC}"
     AAP_ARGS="--aap-host ${AAP_HOST} --aap-user ${AAP_USER}"
-    [ -n "$AAP_PASS" ] && AAP_ARGS="$AAP_ARGS --aap-password ${AAP_PASS}"
-    "$SCRIPT_DIR/configure_aap.sh" $AAP_ARGS
+    # The password goes to the child in its environment, never on its command
+    # line (an argument is visible in the process list). configure_aap.sh reads
+    # AAC_AAP_PASSWORD and prompts when it is empty.
+    if [ -n "$AAP_PASS" ]; then
+        AAC_AAP_PASSWORD="$AAP_PASS" "$SCRIPT_DIR/configure_aap.sh" $AAP_ARGS
+    else
+        "$SCRIPT_DIR/configure_aap.sh" $AAP_ARGS
+    fi
 fi
 
 # ─── Summary ─────────────────────────────────────────────────────────────────
