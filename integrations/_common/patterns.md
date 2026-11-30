@@ -113,7 +113,7 @@ AAC's compliance PostgreSQL via the read-only `compliance_reader` role.
 - Customer wants to call OPA from their own code
 
 **Existing examples in the repo:**
-- `ansible/roles/aac_portal_bridge/` — deploys the FastAPI bridge that wraps the compliance reader with tenant auth for outside callers
+- The Customer Portal is not a pull customer: it never calls into a customer environment. The customer's AAC pushes to it (`docs/integration/PORTAL_INVENTORY_PUSH.md`).
 - Grafana dashboards under `grafana/dashboards/` — direct compliance DB datasource (internal)
 - The `compliance_reader` PostgreSQL role itself
 
@@ -121,9 +121,8 @@ AAC's compliance PostgreSQL via the read-only `compliance_reader` role.
 only; no writes are possible. That makes the DB the right surface for
 external pulls. OPA HTTP endpoints, by contrast, are unauthenticated —
 fine for internal callers on the AAC network, but **never expose
-8181/8182/8183 directly to a customer or third-party**. Wrap them in
-the portal bridge (or an equivalent auth proxy) if external evaluation
-is needed.
+8181/8182/8183 directly to a customer or third-party**. Put an
+authenticating proxy in front of them if external evaluation is needed.
 
 **Complexity:** Low — just give the customer credentials + a network path. The catch is **schema stability**: if you rename a column, every pull-customer's dashboards break.
 

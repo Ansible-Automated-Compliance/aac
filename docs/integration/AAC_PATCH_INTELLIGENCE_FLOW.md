@@ -1,10 +1,12 @@
 # AAC Patch Intelligence — From Compliance Audit to Per-Customer Patch Plan
 
-**Version:** v1.1
-**Date:** 2026-07-21
+**Version:** v1.2
+**Date:** 2026-11-30
 **Audience:** AAC platform + Customer Portal stakeholders; customer-facing where noted.
 **Authors:** Tim Coulter; Claude (Anthropic).
-**Status:** Proven live end-to-end (see §0.1).
+**Status:** Proven live end-to-end (see §0.1). The inventory leg was proven with the bridge pull described there; it has since been replaced by a customer-initiated push (see the direction note below).
+
+> **Direction rule (2026-11-30).** Every connection between AAC and the Portal starts on the customer side. The customer's AAC sends the inventory catalog to the Portal (`push_inventory_to_portal.yml`, see `docs/integration/PORTAL_INVENTORY_PUSH.md`) and fetches the patch manifest and signed bundles from it. The Portal never connects inward, so the bridge service and the Portal's inventory puller described in the 2026-07-21 evidence below no longer exist. Where this document says the bridge serves or the Portal pulls the catalog, read it as the push.
 
 ---
 
@@ -21,8 +23,8 @@ The entire chain was executed with **real code and real data** — not mocked:
 | Stage | Evidence |
 |---|---|
 | Audit → inventory | `host_facts` → `installed_inventory` **33,113 rows / 98 hosts** → `inventory_catalog` matview **3,921 rows / 2,808 products** |
-| AAC Portal Bridge | Built in-cluster and **deployed to OpenShift** (Deployment/Service/Route); serving over HTTPS with token auth (401 without token; paginated) |
-| Portal inventory puller | The real `src.feeds.runner pull_inventory` pulled **3,921 rows** into `tenant_inventory_catalog` (`status: success, bridge_version: 1.0.0`) |
+| AAC Portal Bridge (retired 2026-11-30) | Built in-cluster and **deployed to OpenShift** (Deployment/Service/Route); serving over HTTPS with token auth (401 without token; paginated) |
+| Portal inventory puller (replaced by the customer push) | The real `src.feeds.runner pull_inventory` pulled **3,921 rows** into `tenant_inventory_catalog` (`status: success, bridge_version: 1.0.0`) |
 | Portal matcher | The real `src.feeds.runner match` produced the per-customer patch list |
 
 **The resulting prioritized patch list** (tenant "Acme Utilities (lab)"):
@@ -64,12 +66,12 @@ The compliance history (PostgreSQL) means this is also **longitudinal** — you 
  │        ▼                                                             │
  │  installed_inventory ─▶ inventory_catalog (materialized view)        │
  │        │                                                             │
- │  AAC Portal Bridge  GET /api/aac/v1/inventory_catalog  (token-auth)  │
+ │  push_inventory_to_portal.yml  (customer-initiated, HTTPS, token)    │
  └────────┼────────────────────────────────────────────────────────────┘
-          │  nightly pull (per tenant, scope: inventory_pull)
+          │  nightly push (per tenant, scope: inventory_push)
  ┌─ AAC CUSTOMER PORTAL (operator-hosted, multi-tenant) ───────────────┐
           ▼                                                             │
- │  inventory_puller ─▶ tenant_inventory_catalog  (per customer)        │
+ │  inventory push endpoint ─▶ tenant_inventory_catalog  (per customer) │
  │        │                                                             │
  │  matcher  ──join {cpe | vendor+product}──▶  CVE feeds (NVD + CISA KEV)│
  │        │                                    + vendor advisories       │
@@ -96,11 +98,11 @@ The compliance history (PostgreSQL) means this is also **longitudinal** — you 
 - **`installed_inventory`** — per-host rows normalized from host_facts (`hostname, package_name, package_version, package_vendor, cpe, os_*, architecture, source`).
 - **`manual_product_declarations`** — operator-declared products package_facts can't see (appliance firmware, network-OS versions, agents).
 - **`inventory_catalog`** (materialized view) — the normalized, host-count-aggregated catalog: `{vendor, product, version, cpe, host_count, source, first_seen_at, last_seen_at}`. Rebuilt by **`refresh_inventory_catalog.yml`**.
-- **AAC Portal Bridge** — read-only API (`/api/aac/v1/inventory_catalog`, `/whoami`, `/healthz`), token-auth'd, cursor-paginated. Holds no state; connects read-only.
+- **`push_inventory_to_portal.yml`** — reads `inventory_catalog` through a read-only session and sends it to the Portal in batches under one snapshot id. Replaces the retired Portal bridge (an inbound read-only API). The customer opens the connection.
 
 ### 4.2 Portal side (operator-hosted, multi-tenant)
-- **`tenants` / `tenant_tokens`** — one row per customer; the bridge URL + pull tokens (scopes `inventory_pull`, `cve_feed`).
-- **`inventory_puller`** — nightly, per tenant: pulls the bridge catalog into **`tenant_inventory_catalog`**.
+- **`tenants` / `tenant_tokens`** — one row per customer; push tokens (scope `inventory_push`) and pull tokens.
+- **Inventory push endpoint** — accepts the customer's batches into **`tenant_inventory_catalog`** and retires rows absent from a finished snapshot (the former `inventory_puller` is removed).
 - **CVE feeds** — NVD + CISA KEV; vendor catalog with CPE keys + advisory references (RHSA/USN/MSRC).
 - **`matcher`** — intersects each tenant's inventory with CVE events, by CPE or by vendor+product name; emits the affected products per CVE.
 - **Enrollment** — `tenant_enrollments` (buckets), `tenant_vendor_subscriptions` (per-vendor opt-in/out), `framework_enrollments`; plus severity/KEV delivery preferences.
@@ -140,13 +142,13 @@ The compliance history (PostgreSQL) means this is also **longitudinal** — you 
 | Compliance audit collects full installed inventory (Linux + Windows) | ✅ live |
 | `installed_inventory` + `inventory_catalog` schema | ✅ live (codified in repo) |
 | `refresh_inventory_catalog.yml` (host_facts → catalog) | ✅ proven: 33k rows / 98 hosts → 2,808 products |
-| AAC Portal Bridge (`/api/aac/v1/inventory_catalog`) | ✅ **deployed to OpenShift**, proven live over HTTPS route |
-| Portal inventory_puller (bridge → tenant_inventory_catalog) | ✅ **proven live**: 3,921 rows pulled by the real puller |
+| AAC Portal Bridge (`/api/aac/v1/inventory_catalog`) | Retired 2026-11-30 (it was inbound). Replaced by `push_inventory_to_portal.yml`; the unit tests cover the contract, a live run against the Portal is the next proof |
+| Portal inventory_puller (bridge → tenant_inventory_catalog) | Removed on the Portal side; historic evidence: 3,921 rows pulled by the real puller (2026-07-21) |
 | Portal matcher → per-customer patch list | ✅ **proven live**: KEV-first patch list produced |
 | CPE enrichment on catalog rows | 🔨 follow-up (matching precision) |
 | Available-updates collection (`dnf updateinfo` / `apt`/ Windows) | 🔨 optional: host-truth of applicable patches |
 | Full NVD + CISA-KEV feed pull (vs the seed fixture) | 🔨 productionize before customer use |
-| Read-only DB user for the bridge (`compliance_reader`) | 🔨 switch from `postgres` before it leaves the lab |
+| Read-only DB user for the push (`compliance_reader`) | 🔨 the push reads in a read-only session; point `pg_user` at `compliance_reader` before it leaves the lab |
 | AAP patch-execution job (portal-triggered) | 🔨 the execution half of the flow |
 
 ---

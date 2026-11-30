@@ -1,14 +1,15 @@
 # AAP Customer Integrations — Reference Overview
 
 **Drafted:** 2026-06-01
-**Version:** v1.2
+**Version:** v1.3
 
 ## Revision history
 
 | Version | Date | Change |
 |---|---|---|
 | v1.0 | 2026-06-01 | Initial AAP-first overview covering 7 integrations (BigPanda, xMatters, Terraform Enterprise, HashiCorp Vault Enterprise, Kubernetes CAPI, Metal3 / Ironic, AWS SSM). AAC framed as secondary. |
-| v1.1 | 2026-06-02 | Patterns.md: fixed dead refs (`aac_portal_feed.yml` → `compliance_scheduled_drift.yml`; `containers/aac-portal-bridge/` → `ansible/roles/aac_portal_bridge/`) and tightened OPA security wording per Copilot review on PR #211. |
+| v1.3 | 2026-11-30 | The Portal bridge reference in patterns.md is replaced by the direction rule: the customer's AAC opens every connection to the Portal. |
+| v1.1 | 2026-06-02 | Patterns.md: fixed dead refs (`aac_portal_feed.yml` → `compliance_scheduled_drift.yml`; a dead container-directory reference for the Portal bridge, since retired) and tightened OPA security wording per Copilot review on PR #211. |
 | v1.2 | 2026-06-02 | **BigPanda**: certified `bigpanda.incident` collection added in Automation Hub — replaces hand-rolled `uri` integration; cited Pete Cruz's note that the collection also ships an EDA event-source plugin, so the BigPanda integration is **bidirectional** (push outbound + EDA inbound). Added "verify certified-collection status at engagement kickoff" banner pointing at the Red Hat Certified Content catalog. Updated `_common/certified_collections.md` accordingly. |
 
 ---

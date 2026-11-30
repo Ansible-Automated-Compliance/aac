@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added — the inventory goes to the Portal by a customer-initiated push; the inbound bridge is removed
+
+- **Direction rule.** Every connection between AAC and the Customer Portal starts on the customer side. The customer's AAC pushes data to the Portal and fetches signed bundles and manifests from it; the Portal never calls a customer endpoint, launches a customer job or reads a customer database. There are no lab or demo exceptions. `CLAUDE.md` states it as a non-negotiable.
+- **New job template "AAC - Push Inventory to Portal"** (`ansible/playbooks/push_inventory_to_portal.yml`, role `aac_portal_inventory_push`). It reads `inventory_catalog` (the same rows and fields the bridge served) in a read-only session and POSTs it to `{portal_url}/api/portal/v1/tenants/{tenant_id}/inventory` in contiguous batches (at most 5000 rows and 1.5 MB per request) under a new snapshot id per run, with `final: true` on the last batch. Every row is checked against the Portal contract first; a bad row fails the job naming the row and field, and nothing is truncated. A network error or 5xx resends the same batch with bounded backoff; `replayed` and `already_final` count as success; 429 waits; 401, 403, 409, 413 and 422 fail with the likely cause. TLS is verified (`portal_validate_certs`, then `aac_validate_certs`; blank means on). `--check` reads and validates and sends nothing. An empty catalog is sent as one empty final batch, so the Portal retires every inventory row it holds for the tenant. Operator page: `docs/integration/PORTAL_INVENTORY_PUSH.md`.
+- **Seeder `seed_portal_inventory_push.yml`** ("AAC - Seed Portal Inventory Push") creates the credential type "AAC - Portal Inventory Push (extra_vars)" (portal URL, tenant id, token id, token secret), the credential, the job template and a daily schedule created disabled.
+
+### Removed — the Portal bridge (the Portal no longer calls into a customer)
+
+- `services/aac_portal_bridge/` (FastAPI service, Containerfile, OpenShift manifest) is deleted. It served `GET /api/aac/v1/inventory_catalog`, `/whoami` and `/healthz` to the Portal; nothing else used it. The `api-portal-bridge` host and the `bridge` kind are removed from `ansible/inventory/aac_inventory_template.yml`. Documents that described the old direction are corrected.
+- `tests/test_no_inbound_portal_path.py` fails if the route, the service, its inventory host, its token variables or a listener built for the Portal come back.
+- **Upgrading an installation that deployed the bridge:**
+  1. Seed and run the push (run "AAC - Seed Portal Inventory Push", launch "AAC - Push Inventory to Portal" with Job type Check, then for real, then enable the schedule). Until then the Portal's copy of the tenant inventory stops updating. Provide `portal_url`, `portal_tenant_id`, and a token with scope `inventory_push` and its token id (from the Portal operator) through the new credential or the vault; never on a command line.
+  2. Delete the bridge objects where it ran (OpenShift: Route, Service, Deployment and Secret named `aac-portal-bridge` in the install namespace).
+  3. Remove `api-portal-bridge` and `aac_bridge_url` from your inventory, and any firewall or route rule that exposed the bridge.
+  4. Ask the Portal operator to revoke the old `inventory_pull` tokens.
+- Not covered here: the Portal does not yet receive anything else by push (posture and results), and no customer-initiated CVE feed fills `cve_events_received`; `pull_patch_worklist.yml` and `mythos_closed_loop_trigger.yml` already start on the customer side.
+
 ### Added — waivers carry a mitigation and can be held to site rules
 
 - Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.

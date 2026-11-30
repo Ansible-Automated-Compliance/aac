@@ -2,8 +2,9 @@
 # refresh_inventory_catalog.yml — rebuild the AAC software-inventory catalog
 #
 # Transforms the latest host_facts installed-package inventory into the normalized
-# installed_inventory table and refreshes the inventory_catalog materialized view
-# that the AAC Portal Bridge serves (GET /api/aac/v1/inventory_catalog).
+# installed_inventory table and refreshes the inventory_catalog materialized view.
+# push_inventory_to_portal.yml sends that catalog to the Portal; the customer's AAC
+# opens that connection, the Portal never calls in.
 #
 # Run after aac_gather_facts (which populates host_facts). Idempotent: it ensures
 # the schema, fully rebuilds installed_inventory from host_facts_latest, and
@@ -12,7 +13,7 @@
 # AAP Job Template: "AAC - Refresh Inventory Catalog (patch intelligence)"
 # Credentials: Ansible Vault
 # EE: AAC Compliance EE (community.postgresql)
-# Schedule: nightly, after the fact-collection job.
+# Schedule: nightly, after the fact-collection job; the Portal push runs after it.
 
 - name: Rebuild AAC inventory catalog from host_facts
   hosts: localhost
@@ -88,7 +89,7 @@
         #    Everything downstream of installed_inventory is source-agnostic —
         #    the catalog aggregates on (vendor, product, version) regardless of
         #    origin — so adding these rows makes application dependencies flow
-        #    through the bridge, matcher, patch manifest, worklist, closure
+        #    through the Portal push, matcher, patch manifest, worklist, closure
         #    verification and support-status resolver with NO further change.
         #
         #    `package_vendor` carries the NAMESPACE, not a copy of the name:
@@ -146,7 +147,7 @@
                  LATERAL jsonb_array_elements(hf.facts->'app_deps'->'node') d
            WHERE jsonb_typeof(hf.facts->'app_deps'->'node') = 'array'
              AND (d->>'name') IS NOT NULL AND (d->>'version') IS NOT NULL
-        # 5) refresh the catalog the bridge serves
+        # 5) refresh the catalog that push_inventory_to_portal.yml sends
         - "REFRESH MATERIALIZED VIEW inventory_catalog"
       loop_control:
         label: "{{ item[:60] }}"
@@ -171,4 +172,4 @@
         msg:
           - "inventory_rows: {{ stats.query_result[0].inventory_rows }} across {{ stats.query_result[0].hosts }} hosts"
           - "catalog_rows: {{ stats.query_result[0].catalog_rows }} | distinct_products: {{ stats.query_result[0].distinct_products }}"
-          - "Catalog served at: GET /api/aac/v1/inventory_catalog (AAC Portal Bridge)"
+          - "Next: 'AAC - Push Inventory to Portal' (push_inventory_to_portal.yml) sends this catalog to the Portal"

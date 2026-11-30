@@ -1,0 +1,74 @@
+---
+# aac_portal_inventory_push: read inventory_catalog from the customer's own
+# database and send it to the Portal. The connection starts here; the Portal
+# never calls in. The batching, validation, retry and response handling are in
+# library/aac_portal_inventory_push.py.
+#
+# The module task is no_log (it holds the token); the module also scrubs the
+# token from every message, so the visible fail task below can show the reason.
+
+- name: Assert required configuration is present
+  ansible.builtin.assert:
+    that:
+      - aac_portal_push_url | length > 0
+      - aac_portal_push_url is match('^https://')
+      - aac_portal_push_tenant_id | length > 0
+      - aac_portal_push_token | length > 0
+      - aac_portal_push_token != 'PLACEHOLDER'
+      - aac_portal_push_token_id | length > 0
+      - aac_portal_push_token_id != 'PLACEHOLDER'
+      - aac_portal_push_db_host | length > 0
+      # A typo such as "treu" must fail, not coerce to false and switch TLS
+      # verification off.
+      - aac_portal_push_validate_certs_raw | string | lower in ['true', 'false', 'yes', 'no', '1', '0']
+    fail_msg: >-
+      The Portal inventory push is not configured. Needed: portal_url (https),
+      portal_tenant_id, portal_inventory_push_token, portal_inventory_push_token_id
+      and the database host (pg_host). Supply them from the job template's
+      credential, survey, or site_config.yml and the vault; see
+      ansible/roles/aac_portal_inventory_push/README.md.
+    quiet: true
+
+- name: Send the inventory catalog to the Portal
+  aac_portal_inventory_push:
+    portal_url: "{{ aac_portal_push_url }}"
+    tenant_id: "{{ aac_portal_push_tenant_id }}"
+    token: "{{ aac_portal_push_token }}"
+    token_id: "{{ aac_portal_push_token_id }}"
+    validate_certs: "{{ aac_portal_push_validate_certs }}"
+    db_host: "{{ aac_portal_push_db_host }}"
+    db_port: "{{ aac_portal_push_db_port | int }}"
+    db_name: "{{ aac_portal_push_db_name }}"
+    db_user: "{{ aac_portal_push_db_user }}"
+    db_password: "{{ aac_portal_push_db_password }}"
+    max_items: "{{ aac_portal_push_max_items | int }}"
+    max_body_bytes: "{{ aac_portal_push_max_body_bytes | int }}"
+    max_retries: "{{ aac_portal_push_max_retries | int }}"
+    max_rate_limit_waits: "{{ aac_portal_push_max_rate_limit_waits | int }}"
+    retry_base_seconds: "{{ aac_portal_push_retry_base_seconds | float }}"
+    retry_max_seconds: "{{ aac_portal_push_retry_max_seconds | float }}"
+    timeout: "{{ aac_portal_push_timeout | int }}"
+  register: _portal_push
+  no_log: true
+  ignore_errors: true
+
+- name: Report the push (counts and the Portal's status, never the token)
+  ansible.builtin.debug:
+    msg: "{{ [_portal_push.msg | default('')] + (_portal_push.log | default([])) }}"
+  when: _portal_push is not skipped
+
+- name: Fail with the reason when the push did not complete
+  ansible.builtin.fail:
+    msg: >-
+      Inventory push failed ({{ _portal_push.failure_kind | default('module error') }}):
+      {{ _portal_push.msg | default('the module did not return a message') }}
+  when: _portal_push is failed
+
+- name: Publish the run summary as job artifacts
+  ansible.builtin.set_stats:
+    data:
+      portal_inventory_push_snapshot_id: "{{ _portal_push.snapshot_id | default('') }}"
+      portal_inventory_push_rows: "{{ _portal_push.rows | default(0) }}"
+      portal_inventory_push_batches: "{{ _portal_push.batches | default(0) }}"
+      portal_inventory_push_rows_retired: "{{ _portal_push.rows_retired | default(0) }}"
+  when: not ansible_check_mode

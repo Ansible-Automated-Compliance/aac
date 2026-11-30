@@ -1,0 +1,56 @@
+---
+# push_inventory_to_portal.yml: send the inventory catalog to the AAC Customer Portal
+#
+# Direction rule: every connection between AAC and the Portal starts on the
+# customer side. This job reads inventory_catalog from the customer's own
+# compliance database (built by refresh_inventory_catalog.yml) and POSTs it to
+# the Portal in batches. The Portal does not call a customer endpoint, launch a
+# customer job or read a customer database.
+#
+#   POST {portal_url}/api/portal/v1/tenants/{tenant_id}/inventory
+#
+# Run after "AAC - Refresh Inventory Catalog (patch intelligence)". Each run
+# sends the full catalog under a new snapshot id; the Portal retires rows that
+# are absent from a snapshot when its final batch is accepted. An empty catalog
+# therefore retires every row the Portal holds for the tenant.
+#
+# AAP Job Template: "AAC - Push Inventory to Portal" (seeded by
+# seed_portal_inventory_push.yml). Credentials: Ansible Vault, AAC Compliance DB
+# Password, AAC - Portal Inventory Push (injects portal_url, portal_tenant_id,
+# portal_inventory_push_token, portal_inventory_push_token_id).
+# EE: AAC Compliance EE (psycopg2).
+#
+# Check mode (--check, or Job type: Check in AAP): reads and validates the
+# catalog, sends nothing, reports how many rows and batches it would send.
+#
+# Operator page: docs/integration/PORTAL_INVENTORY_PUSH.md
+
+- name: Send the inventory catalog to the Portal
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  pre_tasks:
+    # site_config.yml / vault_secrets.yml are gitignored and absent from an AAP
+    # project checkout; there the values come from the credential and the
+    # job template. Both are optional here.
+    - name: Load optional site configuration
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found:
+        - files:
+            - ../vars/site_config.yml
+          skip: true
+      tags: [aac_portal_push]
+
+    - name: Load optional vault secrets
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found:
+        - files:
+            - ../vars/vault_secrets.yml
+          skip: true
+      no_log: true
+      tags: [aac_portal_push]
+
+  roles:
+    - role: aac_portal_inventory_push
+      tags: [aac_portal_push]

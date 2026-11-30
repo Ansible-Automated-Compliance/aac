@@ -6,7 +6,8 @@
 -- OWNERSHIP. These two tables belong to the AAC evidence database (this role),
 -- not to the customer portal. The portal keeps its own `cve_events` and its own
 -- `cve_vendor_remediations` (keyed by vendor_id, api/migrations/005 there) in
--- its own database; it DELIVERS rows into this cache over the bridge. The two
+-- its own database; rows reach this cache only when the customer's AAC fetches them
+-- from the Portal (the Portal never writes into this database). The two
 -- `cve_vendor_remediations` share a name and nothing else: this one carries
 -- the vendor as text and is keyed (cve_id, vendor). A CVE may carry one fix
 -- per vendor; identify_affected_components.yml and simulate_patch_lifecycle.yml
@@ -14,7 +15,8 @@
 -- preferring the installed package's vendor), never a bare join on cve_id.
 -- They never live in the same database, so there is one owner per table.
 --
--- Populated by: the portal bridge, the EDA CVE webhook, or — for a demo —
+-- Populated by: a customer-initiated feed (nothing in this repository fills it
+-- from the Portal yet), the EDA CVE webhook, or — for a demo —
 -- ansible/files/demo_cve_fixture.sql (synthetic ids, source='demo_seed'),
 -- applied ONLY by ansible/playbooks/seed_demo_cve_fixture.yml on request.
 -- This schema file creates empty tables and never seeds data.

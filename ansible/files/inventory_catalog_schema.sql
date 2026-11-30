@@ -1,14 +1,15 @@
 -- inventory_catalog_schema.sql — AAC software-inventory / patch-intelligence schema
 --
--- Feeds the AAC Portal Bridge (GET /api/aac/v1/inventory_catalog), which the
--- AAC Customer Portal pulls per tenant into tenant_inventory_catalog and matches
--- against CVE feeds. Derives a normalized {vendor, product, version, cpe} catalog
--- from the host_facts installed-package inventory, plus operator-declared products.
+-- Feeds push_inventory_to_portal.yml, which sends the catalog to the AAC Customer
+-- Portal (the customer's AAC opens the connection). The Portal stores it per tenant
+-- in tenant_inventory_catalog and matches it against CVE feeds. Derives a normalized
+-- {vendor, product, version, cpe} catalog from the host_facts installed-package
+-- inventory, plus operator-declared products.
 --
 -- Objects:
 --   installed_inventory          — per-host installed package rows (from host_facts)
 --   manual_product_declarations  — operator-declared products not visible to package_facts
---   inventory_catalog (matview)  — the normalized, host-count-aggregated catalog the bridge serves
+--   inventory_catalog (matview)  — the normalized, host-count-aggregated catalog sent to the Portal
 --
 -- Idempotent — all DDL uses IF NOT EXISTS. Apply once per compliance DB.
 
@@ -71,7 +72,7 @@ CREATE TABLE IF NOT EXISTS manual_product_declarations (
 );
 
 -- ── inventory_catalog (materialized view) ────────────────────────────────────
--- The normalized catalog the AAC Portal Bridge serves. Auto rows aggregate the
+-- The normalized catalog sent to the Portal. Auto rows aggregate the
 -- installed inventory to {vendor, product, version} with a host_count; manual
 -- rows add operator declarations. REFRESH after each inventory rebuild.
 CREATE MATERIALIZED VIEW IF NOT EXISTS inventory_catalog AS
@@ -103,7 +104,7 @@ SELECT * FROM manual;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_catalog_unique ON inventory_catalog (vendor, product, version, source);
 CREATE INDEX IF NOT EXISTS idx_catalog_cpe ON inventory_catalog (cpe) WHERE cpe IS NOT NULL;
 
--- The bridge reads read-only; grant SELECT to the compliance_reader role if present.
+-- Readers use a read-only session; grant SELECT to the compliance_reader role if present.
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'compliance_reader') THEN

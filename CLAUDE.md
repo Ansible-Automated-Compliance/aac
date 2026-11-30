@@ -32,7 +32,7 @@ separate, approved step.
 | `collections/` | The one collections root: `aac.cis_facts`, `aac.m365` |
 | `policies/` | Git submodule → the shared Rego library. Change policy there, then bump the pointer here |
 | `extensions/eda/` | Event-Driven Ansible rulebooks |
-| `services/` | Portal bridge and the AAP MCP server |
+| `services/` | The AAP MCP server |
 | `install/`, `examples/`, `integrations/`, `grafana/` | Install paths, examples, consumer integrations, dashboards |
 | `scripts/` | CI gates and tooling (`check_*.py`, `validate_*.py`) |
 | `docs/` | Documentation by audience; `docs/CHANGE_GOVERNANCE.md` is how a change reaches `main` |
@@ -62,7 +62,11 @@ as a `product/` submodule. Nothing under `ansible/` may read from `demos/` at ru
    writers to the evidence tables. No inline SQL in playbooks.
 7. **Fail closed.** A missing fact, an undefined Rego field or an unknown framework key must fail
    the job, not store an empty result that looks green.
-8. **Count, don't quote.** Policy counts, control coverage and tool counts drift. Measure them
+8. **The customer's AAC opens every connection to the Customer Portal.** It pushes data (inventory:
+   `push_inventory_to_portal.yml`) and fetches signed bundles and manifests. The product never
+   listens for the Portal, never exposes a catalog or a token check to it, and no job template or
+   route exists so that the Portal can call in. No lab or demo exceptions.
+9. **Count, don't quote.** Policy counts, control coverage and tool counts drift. Measure them
    at the pinned submodule commit when a document needs them.
 
 ## 4. Rego rules (the library enforces these in its own CI)

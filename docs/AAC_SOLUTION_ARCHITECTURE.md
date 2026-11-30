@@ -1,7 +1,7 @@
 # Ansible Automated Compliance (AAC) — Solution Architecture & Capabilities
 
-**Version:** v1.0
-**Date:** 2026-07-09
+**Version:** v1.1
+**Date:** 2026-11-30
 **Audience:** Sales engineering, solution architects, field enablement, CISO/compliance stakeholders
 **Companion to:** *The Compliance Revenue Multiplier* briefing deck; *AAC Hybrid Certified-Tools Architecture* (v1.1)
 
@@ -197,14 +197,14 @@ AAC (the engine, in the customer's environment) and the **AAC Customer Portal** 
    │  compliance_results,      │     (read model)      │   cost heat-maps, drift trend │
    │  technical_debt, facts    │                    │   audit-evidence export        │
    │                           │  ◀── signed bundles ──│   framework bundles (CIS…),   │
-   │  AAC bridge (pull)        │     CVE feeds,        │   CVE intelligence, policy    │
+   │  AAC opens every call     │     CVE feeds,        │   CVE intelligence, policy    │
    │                           │     enrollment-gated  │   updates, enrollment control │
    └───────────────────────────┘                    └──────────────────────────────┘
              data stays in the customer's environment for assessment
 ```
 
-- **Distribution (Portal → engine).** The on-site AAC **bridge pulls** operator-published, **ed25519-signed framework bundles** (CIS RHEL 9, CIS Windows, etc.), **classified CVE feeds**, and policy updates over authenticated, scope-gated, **enrollment-gated** endpoints. A revoked or paused enrollment stops future bytes — the Portal never reaches *into* the customer environment.
-- **Visibility (engine → Portal).** The Portal renders **per-product** (not just per-host) compliance posture, **cost heat-maps** (from `remediation_rates` / `remediation_budgets`), and **drift trending** over the 13-month window — the CISO's board-level view — plus **exported, auditor-ready reports.**
+- **Distribution (Portal → engine).** The on-site AAC **pulls** operator-published, **ed25519-signed framework bundles** (CIS RHEL 9, CIS Windows, etc.), **classified CVE feeds**, and policy updates over authenticated, scope-gated, **enrollment-gated** endpoints. A revoked or paused enrollment stops future bytes — the Portal never reaches *into* the customer environment: the customer's AAC opens every connection, for pulls and for pushes alike.
+- **Visibility (engine → Portal).** The customer's AAC pushes its software inventory (`push_inventory_to_portal.yml`, see `docs/integration/PORTAL_INVENTORY_PUSH.md`). The Portal renders **per-product** (not just per-host) compliance posture, **cost heat-maps** (from `remediation_rates` / `remediation_budgets`), and **drift trending** over the 13-month window — the CISO's board-level view — plus **exported, auditor-ready reports.**
 - **Multi-tenant Compliance-as-a-Service.** Per-tenant token issuance with scoped API access (bcrypt-hashed secrets) lets MSPs serve many customers from one Portal; every tenant query is tenant-scoped.
 - **AI narrative.** MCP-driven executive/board summaries are embedded in Portal reports.
 
