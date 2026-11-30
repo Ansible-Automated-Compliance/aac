@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed — STIG Linux and Oracle Database 19c collectors: numbers as numbers, audit rules from their own sources
+
+- **Numeric limits reach the policy as numbers.** The library now accepts a numeric limit only as a JSON number. `stig_linux_build_opa_input.yml` sent every `auditd_config.*` and `ssh_config.*` value as text, so RHEL-09-255095, RHEL-09-255100 and RHEL-09-653095 reported "evidence invalid" on every host; `oracle_db_build_opa_input.yml` sent the `dba_profiles` limits and `max_idle_time` as text (five more Open on the 19c fixture, 43 of 96 became 38). A value that is only digits is now sent as a number; words (`UNLIMITED`, `DEFAULT`, `email`), paths and values with a unit stay text and no key is dropped. `auditd_config.space_left` and `admin_space_left` stay text on purpose (the policy needs the `%`).
+- **STIG audit rules from their two sources.** `audit_rules` is now the loaded rules (`auditctl -l`, `auditd_active_rules_raw`) and the new `audit_rules_d` the uncommented lines of `/etc/audit/rules.d` (`auditd_ondisk_rules_raw`), each only when its block is complete. The one-text `auditd_rules_raw` (`auditctl -l || cat rules.d/*`) is no longer read, because the running list could silently be the on-disk file. `audit_rules_file` (`/etc/audit/audit.rules`) is not collected yet.
+- `tests/stig_mapper/test_mapper_typing.py` and `fixture_linux_min.json` keep the types and sources true.
+
 ### Added — check mode for the playbooks that change managed hosts
 
 - `--check` is supported for `apply_remediation.yml`, `crypto_miner_detection_remediation.yml`, `remediate_ocp_nerc_cip.yml` and the five Windows Server 2022 hardening playbooks; `docs/reference/CHECK_MODE.md` says what each previews and what it cannot. Assessment playbooks are out of scope.
