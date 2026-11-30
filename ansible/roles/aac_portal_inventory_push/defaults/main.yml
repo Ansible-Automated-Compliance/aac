@@ -1,0 +1,57 @@
+---
+# aac_portal_inventory_push role defaults
+#
+# This role ships NO environment-specific values. Everything below is either a
+# structural default or an empty value the caller MUST supply (credential,
+# inventory, site_config.yml or survey; see README.md).
+#
+# Two naming schemes work, as in aac_bundle_consumer: the canonical
+# aac_portal_push_* names and the short portal_* names. The defaults fall back
+# to the short names lazily; aac_portal_push_* wins when both are set.
+
+# ── REQUIRED (the role asserts on these) ─────────────────────────────────────
+
+# Portal base URL, https only, e.g. https://<portal-host>
+aac_portal_push_url: "{{ portal_url | default('') }}"
+
+# Tenant id the token was issued for.
+aac_portal_push_tenant_id: "{{ portal_tenant_id | default('') }}"
+
+# Token with scope inventory_push, issued by the Portal operator.
+# SUPPLY FROM VAULT OR AN AAP CREDENTIAL, never plaintext in a file.
+aac_portal_push_token: "{{ portal_inventory_push_token | default(vault_portal_inventory_push_token | default('')) }}"
+
+# Token id (sent as X-Token-Id).
+aac_portal_push_token_id: "{{ portal_inventory_push_token_id | default(vault_portal_inventory_push_token_id | default('')) }}"
+
+# Compliance database the catalog is read from (read-only session).
+aac_portal_push_db_host: "{{ pg_host | default(aac_host | default('', true), true) }}"
+aac_portal_push_db_user: "{{ pg_user | default('postgres', true) }}"
+
+# ── Structural defaults ──────────────────────────────────────────────────────
+
+aac_portal_push_db_port: "{{ pg_port | default(5432, true) }}"
+aac_portal_push_db_name: "{{ pg_db | default('compliance', true) }}"
+# Empty for trust or certificate authentication.
+aac_portal_push_db_password: "{{ pg_password | default(compliance_db_password | default('', true), true) }}"
+
+# TLS verification of the Portal. Resolved from portal_validate_certs, then the
+# repo-wide aac_validate_certs; unset or blank means true. Only an explicit
+# false turns verification off.
+aac_portal_push_validate_certs_raw: >-
+  {{ portal_validate_certs
+     if (portal_validate_certs | default('') | string | length > 0)
+     else (aac_validate_certs | default(true, true)) }}
+aac_portal_push_validate_certs: "{{ aac_portal_push_validate_certs_raw | bool }}"
+
+# Batch limits. The Portal accepts at most 5000 items and 2 MiB per request;
+# the byte default leaves headroom.
+aac_portal_push_max_items: 5000
+aac_portal_push_max_body_bytes: 1500000
+
+# Retry policy for one batch.
+aac_portal_push_max_retries: 5
+aac_portal_push_max_rate_limit_waits: 10
+aac_portal_push_retry_base_seconds: 2
+aac_portal_push_retry_max_seconds: 60
+aac_portal_push_timeout: 60

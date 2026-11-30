@@ -128,9 +128,9 @@ all:
 
     # ═════════════════════════════════════════════════════════════════════════
     # API ENDPOINTS — reached by URL, never by SSH. Typed so a caller can find
-    # "every OPA" or "the portal bridge" without knowing a hostname.
+    # "every OPA" or "the Portal" without knowing a hostname.
     #
-    #   aac_api_kind    opa | controller | portal | bridge | mcp | grafana | db
+    #   aac_api_kind    opa | controller | portal | mcp | grafana | db
     #   aac_api_url     resolved from the active profile
     #   aac_api_health  path appended to aac_api_url for a liveness probe
     #   aac_api_auth    none | bearer | basic | service_account
@@ -185,10 +185,4 @@ all:
           aac_api_kind: portal
           aac_api_url: "{{ portal_base_url | default('') }}"
           aac_api_health: "/health"
-          aac_api_auth: bearer
-
-        api-portal-bridge:
-          aac_api_kind: bridge
-          aac_api_url: "{{ aac_bridge_url | default('') }}"
-          aac_api_health: "/api/aac/v1/healthz"
           aac_api_auth: bearer

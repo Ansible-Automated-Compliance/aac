@@ -14,6 +14,7 @@ Roles under `ansible/roles/` are the product's shared building blocks. Playbooks
 | `aac_opa_containers` | Deploy and manage the three purpose-specific OPA containers |
 | `aac_oscap_ingest` | Parse an ARF (oscap or any ARF 1.1 emitter) and store the normalised result through `aac_store_results` |
 | `aac_oscap_scan` | Run a read-only OpenSCAP XCCDF evaluation on a target host and fetch the ARF for ingest |
+| `aac_portal_inventory_push` | Send the inventory catalog from the customer's database to the Customer Portal (customer-initiated, batched, validated; the Portal never calls in) |
 | `aac_post_boot` | Post-boot configuration of a freshly provisioned assessment host |
 | `aac_store_certification` | The single authoritative INSERT into `compliance_certifications` (Certifiable Audit Artifact row with provenance and integrity hash) |
 | `aac_store_results` | The single authoritative INSERT into `compliance_results`; every assessment playbook stores through it |

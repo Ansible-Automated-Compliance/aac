@@ -17,6 +17,8 @@ Check mode is supported for the playbooks that change managed hosts. Assessment 
 
 In AAP, set **Job type: Check** on the job template, or enable "Prompt on launch" for the job type.
 
+`push_inventory_to_portal.yml` (inventory push to the Customer Portal) also honours `--check`, but it is not in the table because it changes no managed host: it changes the Portal. Under `--check` it reads the catalog from the database (a read-only session), validates every row, sends nothing, and reports how many rows and batches it would send. See `docs/integration/PORTAL_INVENTORY_PUSH.md`.
+
 ## Limits
 
 - A task that runs a command (`shell`, `command`, `win_shell`) cannot say what it would change, so Ansible skips it under `--check`. The Windows hardening playbooks set password, lockout, audit, Defender and firewall policy with `secedit`, `auditpol`, `net accounts` and `Set-MpPreference`; those settings are not previewed. Each playbook prints how many of its tasks are skipped for this reason.
