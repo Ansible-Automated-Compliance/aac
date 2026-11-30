@@ -41,11 +41,19 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install "ansible-core>=2.16" pyyaml pytest cryptography requests openpyxl dnspython
+          pip install "ansible-core>=2.16" pyyaml pytest pytest-cov cryptography requests openpyxl dnspython
 
       - name: Run the tests
         run: |
-          python -m pytest tests scripts integrations ansible/roles collections -q -rs | tee "$RUNNER_TEMP/pytest.out"
+          # Coverage floor: measured 38% over these four trees on 2026-11-30
+          # (10,635 statements; most of the gap is report generators with no
+          # tests at all). The floor sits two points under the measurement so
+          # a module losing its tests fails the build. Raise it when tests are
+          # added; never lower it to make a PR pass.
+          set -o pipefail
+          python -m pytest tests scripts integrations ansible/roles collections -q -rs \
+            --cov=scripts --cov=integrations --cov=ansible --cov=collections \
+            --cov-report=term --cov-fail-under=36 | tee "$RUNNER_TEMP/pytest.out"
 
       # Tripwires: a suite that silently stops running must fail, not pass.
       #

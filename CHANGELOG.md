@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed — CI: read-only token on every workflow, and a coverage floor on the Python tests
+
+- `ansible-validation`, `approval-check`, `catalog-consistency`, `install-config-hygiene` and `policy-validation` had no top-level `permissions:` block, so their jobs ran with the repository's default token permissions. Each now declares `contents: read`; the two jobs that comment on a pull request keep their own wider block.
+- The Python tests run under `pytest-cov` with `--cov-fail-under=36` over `scripts`, `integrations`, `ansible` and `collections`. Measured on 2026-11-30: 38% of 10,635 statements, 362 tests. The floor is there to catch a module losing its tests, not to claim the figure is good.
+
 ### Added — check mode for the playbooks that change managed hosts
 
 - `--check` is supported for `apply_remediation.yml`, `crypto_miner_detection_remediation.yml`, `remediate_ocp_nerc_cip.yml` and the five Windows Server 2022 hardening playbooks; `docs/reference/CHECK_MODE.md` says what each previews and what it cannot. Assessment playbooks are out of scope.
