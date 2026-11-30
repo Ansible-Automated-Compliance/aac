@@ -14,6 +14,7 @@ derives a count from the number of findings again:
 The set_fact and fail tasks are rendered with Ansible's own templating engine, the
 way tests/stig_mapper does for the mappers: no playbook run, no hosts, no OPA.
 """
+import ast
 import pathlib
 import re
 
@@ -49,8 +50,37 @@ def _task(name, task_name):
     return next(t for t in _tasks(name) if t.get("name") == task_name)
 
 
+try:  # ansible-core 2.19+ only renders strings marked as trusted templates
+    from ansible.template import trust_as_template
+except ImportError:  # older ansible-core renders every string
+    def trust_as_template(value):
+        return value
+
+
+def _trust(obj):
+    """Mark the playbook's own expressions as templates (the test context stays as given)."""
+    if isinstance(obj, str):
+        return trust_as_template(obj)
+    if isinstance(obj, dict):
+        return {k: _trust(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_trust(v) for v in obj]
+    return obj
+
+
 def _template(expr, ctx):
-    return Templar(loader=DataLoader(), variables=ctx).template(expr)
+    return Templar(loader=DataLoader(), variables=ctx).template(_trust(expr))
+
+
+def _as_data(value):
+    """A template that renders a list or dict as text (2.22 does for multi-statement
+    templates; 2.15 converted it) is read back the way Ansible's own result conversion does."""
+    if isinstance(value, str) and value[:1] in "[{":
+        try:
+            return ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            return value
+    return value
 
 
 def _with_vars(task, ctx):
@@ -63,7 +93,7 @@ def _with_vars(task, ctx):
 def _render_facts(task, ctx):
     ctx = _with_vars(task, ctx)
     facts = task.get("set_fact") or task["ansible.builtin.set_fact"]
-    return {k: _template(v, ctx) for k, v in facts.items()}
+    return {k: _as_data(_template(v, ctx)) for k, v in facts.items()}
 
 
 def _is_none(v):
