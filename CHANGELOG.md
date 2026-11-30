@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed — `aac.host_facts` role docs describe the fact gathered, not the benchmark wording
+
+- The role READMEs, `defaults/main.yml` and task comments under `collections/ansible_collections/aac/host_facts/roles/` carried CIS recommendation titles verbatim. They now keep the recommendation number and say in our own words what the role reads (file, directive, command or service state). No task, default value or fact changed.
+
 ### Added — check mode for the playbooks that change managed hosts
 
 - `--check` is supported for `apply_remediation.yml`, `crypto_miner_detection_remediation.yml`, `remediate_ocp_nerc_cip.yml` and the five Windows Server 2022 hardening playbooks; `docs/reference/CHECK_MODE.md` says what each previews and what it cannot. Assessment playbooks are out of scope.

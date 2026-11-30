@@ -113,15 +113,15 @@ host_auditd_facts:
 
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
-- **4.1.1.1**: Ensure auditd is installed
-- **4.1.1.2**: Ensure auditd service is enabled and running
-- **4.1.1.3**: Ensure auditing for processes that start prior to auditd is enabled
-- **4.1.1.4**: Ensure audit_backlog_limit is sufficient
-- **4.1.2.1**: Ensure audit log storage size is configured
-- **4.1.2.2**: Ensure audit logs are not automatically deleted
-- **4.1.2.3**: Ensure system is disabled when audit logs are full
+- **4.1.1.1**: whether the audit package is installed (rpm query)
+- **4.1.1.2**: the enabled state and active state of the auditd service
+- **4.1.1.3**: whether the kernel command line carries audit=1, read with grubby
+- **4.1.1.4**: the audit_backlog_limit value on the kernel command line, read with grubby
+- **4.1.2.1**: the log-size settings in the auditd configuration file
+- **4.1.2.2**: the log-rotation (max_log_file_action) setting in the auditd configuration file
+- **4.1.2.3**: the disk-full and disk-error action settings in the auditd configuration file
 - **4.1.3.1 - 4.1.3.20**: Various audit rules for system events
-- **4.1.4.1**: Ensure the running and on disk configuration is the same
+- **4.1.4.1**: whether the count of rules loaded by auditctl equals the count of rules in the rules directory
 
 **Total: 25 controls**
 

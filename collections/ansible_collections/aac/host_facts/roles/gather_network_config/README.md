@@ -210,24 +210,24 @@ host_network_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 3.1.x - Network Parameters (Host Only) (2 controls):**
-- **3.1.1**: Ensure IP forwarding is disabled
-- **3.1.2**: Ensure packet redirect sending is disabled
+- **3.1.1**: the current and expected value of net.ipv4.ip_forward and net.ipv6.conf.all.forwarding
+- **3.1.2**: the current and expected value of net.ipv4.conf.{all,default}.send_redirects
 
 **Section 3.2.x - Network Parameters (Host and Router) (9 controls):**
-- **3.2.1**: Ensure source routed packets are not accepted
-- **3.2.2**: Ensure ICMP redirects are not accepted
-- **3.2.3**: Ensure secure ICMP redirects are not accepted
-- **3.2.4**: Ensure suspicious packets are logged
-- **3.2.5**: Ensure broadcast ICMP requests are ignored
-- **3.2.6**: Ensure bogus ICMP responses are ignored
-- **3.2.7**: Ensure Reverse Path Filtering is enabled
-- **3.2.8**: Ensure TCP SYN Cookies is enabled
-- **3.2.9**: Ensure IPv6 router advertisements are not accepted
+- **3.2.1**: the current and expected value of accept_source_route for IPv4 and IPv6, on the all and default interfaces
+- **3.2.2**: the current and expected value of accept_redirects for IPv4 and IPv6, on the all and default interfaces
+- **3.2.3**: the current and expected value of net.ipv4.conf.{all,default}.secure_redirects
+- **3.2.4**: the current and expected value of net.ipv4.conf.{all,default}.log_martians
+- **3.2.5**: the current and expected value of net.ipv4.icmp_echo_ignore_broadcasts
+- **3.2.6**: the current and expected value of net.ipv4.icmp_ignore_bogus_error_responses
+- **3.2.7**: the current and expected value of net.ipv4.conf.{all,default}.rp_filter
+- **3.2.8**: the current and expected value of net.ipv4.tcp_syncookies
+- **3.2.9**: the current and expected value of net.ipv6.conf.{all,default}.accept_ra
 
 **Section 3.3.x - IPv6 (3 controls):**
-- **3.3.1**: Ensure IPv6 is disabled (if not used)
-- **3.3.2**: Ensure wireless interfaces are disabled (informational)
-- **3.3.3**: Ensure IPv6 forwarding is disabled
+- **3.3.1**: whether IPv6 is disabled on the host, and the IPv6 addresses present on each interface
+- **3.3.2**: interfaces whose names match wireless_interface_prefixes (informational)
+- **3.3.3**: the current and expected value of net.ipv6.conf.all.forwarding
 
 **Additional Network Security (~6 controls):**
 - Persistent sysctl configuration validation
