@@ -44,6 +44,9 @@
     _framework_items: "{{ aac_freshness_frameworks | default([], true) }}"
     _fact_hosts: "{{ aac_freshness_fact_hosts | default([], true) }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     - name: Refuse to run with nothing to check
@@ -57,9 +60,9 @@
       ansible.builtin.assert:
         that:
           - pg_host is defined and pg_host | string | length > 0
-          - compliance_db_password is defined and compliance_db_password | string | length > 0
+          - pg_password is defined and pg_password | string | length > 0
         fail_msg: >-
-          pg_host and compliance_db_password must be set — from
+          pg_host and pg_password must be set — from
           ansible/vars/site_config.yml / vault_secrets.yml or an AAP credential.
       no_log: "{{ aac_no_log | default(true) | bool }}"
 
@@ -91,10 +94,10 @@
     - name: Read the newest result for each expectation
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT e.framework,
                  e.hostname,
@@ -119,10 +122,10 @@
     - name: Read the newest facts for each expected host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT e.hostname,
                  MAX(f.collected_at)::text AS newest,

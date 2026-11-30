@@ -24,14 +24,14 @@
     grafana_admin_user:  "admin"
     grafana_admin_pass:  "{{ grafana_admin_password }}"
 
-    pg_db:       "compliance"
-    pg_user:     "postgres"
-    pg_password: "{{ compliance_db_password }}"
 
     # When set via extra_vars, deploy only the specified dashboard file.
     # Leave unset (empty) to deploy the full default set.
     # dashboard_file: <set via extra_vars / survey / inventory>
     # dashboard_uid: <set via extra_vars / survey / inventory>
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # -------------------------------------------------------------------------

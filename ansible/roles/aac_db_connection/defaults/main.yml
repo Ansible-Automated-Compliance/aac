@@ -1,0 +1,28 @@
+---
+# aac_db_connection: the one definition of how AAC reaches its PostgreSQL
+# database. A play that talks to the database lists this role and then uses the
+# five names below. Nothing else in the repository gives them a default.
+#
+#   pg_host  pg_port  pg_db  pg_user  pg_password
+#
+# These are role defaults, the lowest precedence in Ansible, so a value from
+# anywhere else wins: the inventory, a profile under ansible/vars/profiles/,
+# site_config.yml, the "Postgresql" credential in AAP (which injects all five
+# as extra vars), or -e on the command line.
+#
+# The compliance_db_* names on the right are the older spelling. They are read
+# here, and only here, so an existing vault or credential keeps working. New
+# configuration should set the pg_* names.
+#
+# pg_host falls back to aac_host, the host the installer puts the database on.
+# Beyond that, pg_host and pg_password have no default. A task that uses one of them when
+# it is not set stops with the hint below. A play that treats the database as
+# optional can still test for it: "pg_host | default('', true) | length > 0".
+
+pg_host: >-
+  {{ compliance_db_host | default(aac_host | default(undef(hint='pg_host is not set. Set pg_host in the inventory, in a profile or site_config.yml, or attach the Postgresql credential to the job template.')), true) }}
+pg_port: "{{ compliance_db_port | default(5432, true) }}"
+pg_db: "{{ compliance_db_name | default('compliance', true) }}"
+pg_user: "{{ compliance_db_user | default('postgres', true) }}"
+pg_password: >-
+  {{ compliance_db_password | default(undef(hint='pg_password is not set. Supply it from the vault (pg_password, or the older compliance_db_password) or attach the Postgresql credential to the job template. Never put it on a command line.')) }}

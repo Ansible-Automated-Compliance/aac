@@ -35,12 +35,11 @@
   vars:
     grafana_user:     "admin"
     grafana_password: "{{ grafana_admin_password | mandatory }}"
-    pg_port:          5432
-    pg_user:          "compliance"
-    pg_db:            "compliance"
-    pg_password:      "{{ compliance_db_password | mandatory }}"
     fail_on_gap:      true
     store_result:     true
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Run the dashboard coverage checker (as the compliance datasource role)

@@ -27,6 +27,9 @@
     aac_tool_version: "1.0.0"
     export_timestamp: "{{ ansible_date_time.iso8601 }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # site_config.yml / vault_secrets.yml are gitignored and absent from project
     # checkouts — load them OPTIONALLY (as export_sarif_assessment.yml does);
@@ -76,9 +79,10 @@
       # query stays fully bound with no dynamic WHERE construction.
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_user: postgres
-        login_password: "{{ compliance_db_password }}"
-        login_db: compliance
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT DISTINCT ON (hostname)
             hostname, framework, policy_name, policy_version,

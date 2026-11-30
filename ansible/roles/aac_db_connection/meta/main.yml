@@ -1,0 +1,18 @@
+---
+galaxy_info:
+  role_name: aac_db_connection
+  author: AAC
+  description: >
+    The one definition of the PostgreSQL connection settings (pg_host, pg_port,
+    pg_db, pg_user, pg_password). Defaults only; it runs no tasks.
+  license: Apache-2.0
+  min_ansible_version: "2.14"
+  platforms:
+    - name: EL
+      versions: ["8", "9"]
+  galaxy_tags:
+    - compliance
+    - postgresql
+    - aac
+
+dependencies: []

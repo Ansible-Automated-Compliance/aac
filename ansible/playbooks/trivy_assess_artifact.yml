@@ -51,10 +51,9 @@
     # Connection params for compliance DB (in-cluster Service URL when
     # running from the EE on CRC; seeder/template extra_vars overrides
     # for other topologies — see [[topology_agnostic_pattern]] memory).
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_user: "{{ compliance_db_user | default('postgres') }}"
-    pg_password: "{{ compliance_db_password | mandatory }}"
-    pg_db: "{{ compliance_db_name | default('compliance') }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Fail if artifact_path not provided

@@ -79,7 +79,6 @@
     # source control is a real-looking credential that turns a missing secret
     # into a silent connection attempt instead of a clear failure. Sourced from
     # vault_secrets.yml (tracked in this repo) or overridden via extra_vars.
-    pg_password: "{{ compliance_db_password }}"
     # Every host that actually produced facts in play 1, whatever the inventory
     # shape — group, pattern, single hostname or dynamic source.
     aac_hosts_with_facts: >-
@@ -87,16 +86,19 @@
          | selectattr('value.aac_core_facts', 'defined')
          | map(attribute='key') | list }}
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     - name: Require the database credential
       ansible.builtin.assert:
         that:
-          - compliance_db_password is defined
-          - compliance_db_password | length > 0
+          - pg_password is defined
+          - pg_password | length > 0
         fail_msg: >-
-          compliance_db_password is not set. Supply it via
-          ansible/vars/vault_secrets.yml or -e compliance_db_password=...
+          pg_password is not set. Supply it via
+          ansible/vars/vault_secrets.yml or the Postgresql credential.
           There is deliberately no default: a committed fallback password would
           turn a missing secret into a silent connection attempt rather than
           this message.
@@ -105,7 +107,7 @@
     - name: Store facts for each managed host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -148,7 +150,7 @@
     - name: Also store to legacy compliance_facts table (backward compatibility)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

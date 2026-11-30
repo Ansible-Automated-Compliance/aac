@@ -20,7 +20,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password:     "{{ compliance_db_password }}"
     report_date:     "{{ ansible_date_time.date }}"
     local_pdf_path:  "/tmp/digital_sovereignty_report_{{ ansible_date_time.date }}.pdf"
     local_data_path: "/tmp/ds_report_data_{{ ansible_date_time.date }}.json"
@@ -28,16 +27,19 @@
     host_pdf_path:   "/tmp/digital_sovereignty_report_{{ ansible_date_time.date }}.pdf"
     ssh_user:        "{{ aap_ssh_user | default('aapuser1') }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # ── Query latest DS result from PostgreSQL ──────────────────────────────
     - name: Query latest Digital Sovereignty result
       community.postgresql.postgresql_query:
         login_host:     "{{ pg_host }}"
-        login_port:     "{{ pg_port | default(5433) }}"
-        login_user:     "{{ pg_user | default('postgres') }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
         login_password: "{{ pg_password }}"
-        login_db:             "{{ pg_db | default('compliance') }}"
+        login_db:             "{{ pg_db }}"
         query: |
           SELECT policy_name, policy_version, compliance_percentage,
                  passed_controls, failed_controls, total_controls,

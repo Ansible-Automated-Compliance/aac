@@ -30,20 +30,23 @@
     cluster_name: "{{ ocp_cluster_name | default('crc') }}"
     nerc_cip_annotation: "control.compliance.openshift.io/NERC-CIP"
     authorized_ticket: "{{ drift_change_ticket | default('') }}"
-    aac_result_pg_host: "{{ pg_host }}"
     ocp_baseline_objects:
       - {api_version: "config.openshift.io/v1", kind: "OAuth",             name: "cluster"}
       - {api_version: "config.openshift.io/v1", kind: "APIServer",         name: "cluster"}
       - {api_version: "config.openshift.io/v1", kind: "Image",             name: "cluster"}
       - {api_version: "operator.openshift.io/v1", kind: "IngressController", name: "default", namespace: "openshift-ingress-operator"}
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load the most recent CIP-010 baseline row
       community.postgresql.postgresql_query:
-        login_host: "{{ aac_result_pg_host }}"
-        login_user: "postgres"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "compliance"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: >-
           SELECT metadata FROM compliance_results
           WHERE framework = 'nerc_cip_ocp_baseline' AND hostname = %(host)s
@@ -185,7 +188,6 @@
         aac_result_compliance_pct: "{{ (((baseline_checks | length) - (drift_violations | default([]) | length)) / ([baseline_checks | length, 1] | max) * 100) | round(2) }}"
         aac_result_compliant: "{{ (drift_violations | default([]) | length) == 0 }}"
         aac_result_violations: "{{ drift_violations | default([]) }}"
-        aac_result_pg_password: "{{ compliance_db_password }}"
         aac_result_metadata:
           record_type: "cip_010_drift"
           source: "openshift-compliance-operator"

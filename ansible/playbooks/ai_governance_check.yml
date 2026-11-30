@@ -25,9 +25,6 @@
 
   vars:
     opa_server_url: "{{ opa_ot_url }}"
-    db_host: "{{ pg_host }}"
-    db_name: "compliance"
-    db_user: "postgres"
 
     # Default values (override via extra_vars)
     # ai_action: <set via extra_vars / survey / inventory>   # default 'view_compliance_report'
@@ -38,6 +35,9 @@
     # production_access: <set via extra_vars / survey / inventory>   # default false
     # approval_obtained: <set via extra_vars / survey / inventory>   # default false
     # justification: <set via extra_vars / survey / inventory>   # default ''
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Generate trace ID
@@ -77,16 +77,18 @@
 
     - name: Ensure the AI governance decision-log schema exists
       community.postgresql.postgresql_script:
-        login_host: "{{ db_host }}"
-        login_db: "{{ db_name }}"
-        login_user: "{{ db_user }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
         path: "{{ playbook_dir }}/../files/ai_action_log_schema.sql"
 
     - name: Log AI action to database
       community.postgresql.postgresql_query:
-        login_host: "{{ db_host }}"
-        login_db: "{{ db_name }}"
-        login_user: "{{ db_user }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
         # Parameterized (%(name)s) — extra_vars are attacker-influencable text;
         # Jinja interpolation into SQL is an injection (Copilot High on #616).
         query: |
@@ -129,9 +131,10 @@
 
     - name: Create approval request if needed
       community.postgresql.postgresql_query:
-        login_host: "{{ db_host }}"
-        login_db: "{{ db_name }}"
-        login_user: "{{ db_user }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
         query: |
           INSERT INTO ai_approval_requests (
             trace_id, ai_action_log_id, action, risk_level, justification,

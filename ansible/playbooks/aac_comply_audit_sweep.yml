@@ -33,6 +33,9 @@
     project_dir:          "{{ playbook_dir }}/../../"
     sentinel_environment: "production"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # -------------------------------------------------------------------------
     # 1. Find all sentinel example playbooks
@@ -172,10 +175,10 @@
     - name: Query host_facts for blast radius (ADR-001 — no SSH needed)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
-        login_user: "postgres"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "compliance"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: >
           SELECT hostname, os_family, cloud_provider,
                  collected_at::date AS last_seen,

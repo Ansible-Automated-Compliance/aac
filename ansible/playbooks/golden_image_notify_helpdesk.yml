@@ -12,7 +12,7 @@
 # ── Required extra_vars ─────────────────────────────────────────────────────
 #   target_host   Hostname the ticket is filed against (helpdesk_tickets.hostname)
 # ── Database (all three) ────────────────────────────────────────────────────
-#   pg_host / pg_user / pg_db / pg_password (or compliance_db_password)
+#   pg_host / pg_user / pg_db / pg_password
 #                 Evidence database. From site_config.yml / vault_secrets.yml
 #                 when the checkout has them (gitignored; AAP project checkouts
 #                 do not), else from a credential or extra_vars. pg_host has no
@@ -49,6 +49,9 @@
          if (_drifted | bool)
          else ('Golden image enforcement ran on ' ~ target_host
                ~ ': no drift detected, baseline intact. No remediation required.') }}
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Load site config if present
@@ -91,10 +94,10 @@
     - name: OPEN — insert a new helpdesk ticket
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           INSERT INTO helpdesk_tickets
             (hostname, incident_type, severity, description,
@@ -131,10 +134,10 @@
     - name: CLOSE — update the most recent OPEN ticket for this host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           UPDATE helpdesk_tickets
           SET status          = 'AUTO_REMEDIATED',

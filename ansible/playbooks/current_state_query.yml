@@ -15,7 +15,7 @@
 # ── Required extra_vars ─────────────────────────────────────────────────────
 #   target_host   Hostname to report on (the hostname key in the evidence tables)
 # ── Database (all three) ────────────────────────────────────────────────────
-#   pg_host / pg_user / pg_db / pg_password (or compliance_db_password)
+#   pg_host / pg_user / pg_db / pg_password
 #                 Evidence database. From site_config.yml / vault_secrets.yml
 #                 when the checkout has them (gitignored; AAP project checkouts
 #                 do not), else from a credential or extra_vars. pg_host has no
@@ -32,6 +32,9 @@
 
   vars:
     package_names: "kernel,openssl,openssh-server,sudo,glibc"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Load site config if present
@@ -68,10 +71,10 @@
     - name: OS identity and collection freshness (host_facts_latest)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT os_family, os_distribution, os_version,
                  COALESCE(facts->'host'->>'kernel',
@@ -84,10 +87,10 @@
     - name: Selected package versions (installed_inventory)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT package_name, package_version, architecture, last_seen_at
           FROM installed_inventory
@@ -99,10 +102,10 @@
     - name: Package inventory size
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: "SELECT count(*) AS n FROM installed_inventory WHERE hostname = %s"
         positional_args: ["{{ target_host }}"]
       register: pkgcount_q
@@ -110,10 +113,10 @@
     - name: Pending patch work (patch_worklist — installed vs fixed)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT cve_id, severity, kev_member, product,
                  installed_version, fixed_version
@@ -125,10 +128,10 @@
     - name: Pending patch work — total count (the detail above is capped at 10)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: "SELECT count(*) AS n FROM patch_worklist WHERE hostname = %s"
         positional_args: ["{{ target_host }}"]
       register: patchcount_q
@@ -136,10 +139,10 @@
     - name: Latest compliance verdicts per framework
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT DISTINCT ON (framework) framework, compliant,
                  compliance_percentage, evaluation_timestamp
@@ -151,10 +154,10 @@
     - name: Golden-image baseline status
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT baseline_label, captured_at FROM golden_image_baselines
           WHERE hostname = %s AND is_current = true

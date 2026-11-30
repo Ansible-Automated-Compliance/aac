@@ -36,10 +36,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
     # Refuse to verify against inventory older than this. Set to 0 to override
     # deliberately (e.g. re-running a historical verification).
     #
@@ -55,6 +51,9 @@
     # work list is the same one being used to confirm it changed. Raising this
     # weakens exactly the check that makes closure evidence worth anything.
     max_inventory_age_hours: "{{ max_inventory_age | default(24) | int }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Ensure the closure-evidence schema exists

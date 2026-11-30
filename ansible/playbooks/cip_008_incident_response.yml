@@ -31,13 +31,13 @@
   gather_facts: false
 
   vars:
-    db_host: "{{ compliance_db_host | default('localhost') }}"
-    db_name: "{{ compliance_db_name | default('compliance') }}"
-    db_user: "{{ compliance_db_user | default('postgres') }}"
     response_timestamp: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
 
   vars_files:
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # Inputs resolved EAGERLY here — a lazy play-var like
@@ -163,14 +163,15 @@
 
     - name: Store CIP-008 incident to PostgreSQL
       community.postgresql.postgresql_query:
-        login_host: "{{ db_host }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
         # evidence write: the least-privilege writer when configured (docs/EVIDENCE_IMMUTABILITY.md)
-        login_user: "{{ aac_evidence_writer_user | default(db_user, true) }}"
+        login_user: "{{ aac_evidence_writer_user | default(pg_user, true) }}"
         login_password: >-
           {{ compliance_writer_password
              if (aac_evidence_writer_user | default('', true) | length > 0)
-             else (compliance_db_password) }}
-        login_db: "{{ db_name }}"
+             else pg_password }}
+        login_db: "{{ pg_db }}"
         # Columns match the REAL compliance_results schema (hostname/
         # policy_name/compliance_percentage/...); the previous column list
         # (host/score/captured_at/...) never existed and this store had never

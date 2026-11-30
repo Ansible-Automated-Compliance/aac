@@ -56,6 +56,9 @@
       "PQC CNSA 2.0": high
       "PQC Input Contract": high
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # site_config.yml / vault_secrets.yml / pqc_attestations.yml are gitignored
     # and absent from a synced AAP project checkout — load them OPTIONALLY so
@@ -86,9 +89,9 @@
           - opa_framework_map is defined
           - opa_endpoints is defined
           - framework in opa_framework_map
-          - (compliance_db_password | default('', true)) | length > 0
+          - (pg_password | default('', true)) | length > 0
         fail_msg: >-
-          opa_framework_map / opa_endpoints / compliance_db_password are not set, or
+          opa_framework_map / opa_endpoints / pg_password are not set, or
           '{{ framework }}' is not in opa_framework_map: provide ansible/vars/site_config.yml
           and vault_secrets.yml in the checkout, or pass them as extra_vars / a credential
           (site_config.yml.example maps pqc to the compliance engine).
@@ -250,7 +253,6 @@
       include_role:
         name: aac_store_results
       vars:
-        pg_password:               "{{ compliance_db_password }}"
         aac_result_framework:      "{{ framework }}"
         aac_result_policy_name:    "{{ pqc_policy_label }}"
         aac_result_policy_version: "{{ pqc_policy_version }}"

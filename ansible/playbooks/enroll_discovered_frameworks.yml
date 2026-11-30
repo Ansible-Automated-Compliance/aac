@@ -26,7 +26,10 @@
   vars:
     tenant_id: "{{ enroll_tenant_id | default('default') }}"
     pg_login_host: "{{ aac_result_pg_host | default(pg_host | default('', true), true) | mandatory }}"
-    pg_login_password: "{{ compliance_db_password | default('') | mandatory }}"
+    pg_login_password: "{{ pg_password }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Load optional local config
@@ -45,9 +48,10 @@
     - name: Read discovered OS / cloud signals from host_facts_latest
       community.postgresql.postgresql_query:
         login_host: "{{ pg_login_host }}"
-        login_user: "{{ pg_user | default('postgres') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ pg_login_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_db: "{{ pg_db }}"
         query: >
           SELECT DISTINCT os_family, os_distribution, os_version, cloud_provider
           FROM host_facts_latest
@@ -57,9 +61,10 @@
     - name: Read discovered products from inventory_catalog (best-effort)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_login_host }}"
-        login_user: "{{ pg_user | default('postgres') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ pg_login_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_db: "{{ pg_db }}"
         query: >
           SELECT DISTINCT package_vendor AS vendor, product
           FROM inventory_catalog
@@ -111,9 +116,10 @@
     - name: Upsert discovered frameworks into customer_frameworks (add-only)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_login_host }}"
-        login_user: "{{ pg_user | default('postgres') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ pg_login_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_db: "{{ pg_db }}"
         query: >
           INSERT INTO customer_frameworks (tenant_id, loader_key, enabled, enabled_by, notes)
           VALUES (%(tenant_id)s, %(loader_key)s, true, 'discovery',

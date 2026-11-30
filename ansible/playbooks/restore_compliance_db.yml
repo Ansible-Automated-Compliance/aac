@@ -26,9 +26,10 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_db:    "compliance"
-    pg_user:  "postgres"
     aap_user: "{{ aap_ssh_user }}"
+
+  roles:
+    - role: aac_db_connection
 
   pre_tasks:
 
@@ -57,7 +58,7 @@
         name:  "{{ pg_db }}"
         state: absent
         login_user: "{{ pg_user }}"
-        login_password: "{{ compliance_db_password }}"
+        login_password: "{{ pg_password }}"
         login_host: "127.0.0.1"
       delegate_to: "{{ aac_ssh_delegate }}"
 
@@ -66,7 +67,7 @@
         name:  "{{ pg_db }}"
         state: present
         login_user: "{{ pg_user }}"
-        login_password: "{{ compliance_db_password }}"
+        login_password: "{{ pg_password }}"
         login_host: "127.0.0.1"
       delegate_to: "{{ aac_ssh_delegate }}"
 
@@ -74,7 +75,7 @@
       changed_when: true
       shell: >
         gunzip -c {{ backup_file }} |
-        PGPASSWORD="{{ compliance_db_password }}"
+        PGPASSWORD="{{ pg_password }}"
         psql -U {{ pg_user }} -h 127.0.0.1 {{ pg_db }}
       delegate_to: "{{ aac_ssh_delegate }}"
       when: backup_file | regex_search('\.gz$')
@@ -84,7 +85,7 @@
     - name: Restore from plain SQL backup
       changed_when: true
       shell: >
-        PGPASSWORD="{{ compliance_db_password }}"
+        PGPASSWORD="{{ pg_password }}"
         psql -U {{ pg_user }} -h 127.0.0.1 {{ pg_db }} < {{ backup_file }}
       delegate_to: "{{ aac_ssh_delegate }}"
       when: not (backup_file | regex_search('\.gz$'))

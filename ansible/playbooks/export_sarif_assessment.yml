@@ -30,7 +30,10 @@
     # DB connection resolves from optional site_config/vault (loaded below) or
     # extra_vars; mandatory so a missing value fails loudly, not silently.
     pg_login_host: "{{ aac_result_pg_host | default(pg_host | default('', true), true) | mandatory }}"
-    pg_login_password: "{{ compliance_db_password | default('') | mandatory }}"
+    pg_login_password: "{{ pg_password }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # site_config.yml / vault_secrets.yml are gitignored and absent from project
@@ -86,9 +89,10 @@
       # query stays fully bound with no dynamic WHERE construction.
       community.postgresql.postgresql_query:
         login_host: "{{ pg_login_host }}"
-        login_user: "{{ pg_user | default('postgres') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ pg_login_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT DISTINCT ON (hostname)
             hostname, framework, policy_name, policy_version,

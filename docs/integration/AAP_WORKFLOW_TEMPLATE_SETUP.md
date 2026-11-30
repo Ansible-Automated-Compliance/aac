@@ -4,6 +4,16 @@
 > Treat specifics as unreliable until reviewed — see
 > `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
 
+> [!IMPORTANT]
+> **The storage playbooks this guide names were removed.** `store_compliance_facts.yml` and
+> `store_compliance_results.yml` wrote to a database (`compliance_automation`) and tables
+> (`systems`, `system_facts`, `compliance_assessments`, `audit_log`) that nothing in this repository
+> creates. Today every assessment playbook stores its own result through the `aac_store_results`
+> role, nightly facts are stored by `aac_gather_facts.yml`, and `compliance_trending_report.yml`
+> reads `compliance_results` and `compliance_findings`. The connection settings are `pg_host`,
+> `pg_port`, `pg_db`, `pg_user` and `pg_password` (`ansible/roles/aac_db_connection/README.md`).
+> The steps below are kept for reference until this guide is rewritten.
+
 # AAP Workflow Template Setup Guide
 ## Ansible Automated Compliance (AAC) - PostgreSQL Integration
 

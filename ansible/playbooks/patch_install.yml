@@ -29,12 +29,11 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
     target_host: "{{ target_hostname | default('') }}"
     cve_id: "{{ cve | default('') }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 

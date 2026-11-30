@@ -31,11 +31,10 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
     eol_api_base: "https://endoflife.date/api"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Ensure the support-status schema exists

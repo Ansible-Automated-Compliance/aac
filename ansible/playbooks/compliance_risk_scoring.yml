@@ -37,6 +37,9 @@
     risk_json: "{{ risk_output_dir }}/risk_scored_findings-{{ risk_tag }}.json"
     risk_csv: "{{ risk_output_dir }}/risk_scored_findings-{{ risk_tag }}.csv"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load site configuration when present
       ansible.builtin.include_vars: "{{ item }}"
@@ -70,10 +73,10 @@
     - name: Query open findings joined with blast radius
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host | mandatory }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
         query: |
           SELECT f.framework, f.control_id, f.subject, f.finding_type,

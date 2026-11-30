@@ -40,9 +40,9 @@
     store_results:    true
     target_hostname:  "assessment-host"
 
-    pg_db:       "compliance"
-    pg_user:     "postgres"
-    pg_password: "{{ compliance_db_password | mandatory }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -273,7 +273,8 @@
           {{ compliance_writer_password
              if (aac_evidence_writer_user | default('', true) | length > 0)
              else (pg_password) }}
-        login_host: "{{ pg_host | default(aac_host, true) }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
         query: |
           INSERT INTO compliance_results (
             hostname, framework, policy_name, policy_version,

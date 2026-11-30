@@ -38,11 +38,9 @@
       - ynotbhatc/rego_policy_libraries
       - ansible-automated-compliance/aac
 
-    db_login_host:     "{{ pg_host }}"
-    db_login_port:     "{{ pg_port }}"
-    db_login_user:     "{{ pg_user }}"
-    db_login_password: "{{ compliance_db_password }}"
-    db_name:           "{{ pg_db }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -50,11 +48,11 @@
 
     - name: Create github_traffic table if not exists
       community.postgresql.postgresql_query:
-        login_host:     "{{ db_login_host }}"
-        login_port:     "{{ db_login_port }}"
-        login_user:     "{{ db_login_user }}"
-        login_password: "{{ db_login_password }}"
-        login_db:             "{{ db_name }}"
+        login_host:     "{{ pg_host }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           CREATE TABLE IF NOT EXISTS github_traffic (
             id            SERIAL PRIMARY KEY,
@@ -72,11 +70,11 @@
 
     - name: Create github_referrers table if not exists
       community.postgresql.postgresql_query:
-        login_host:     "{{ db_login_host }}"
-        login_port:     "{{ db_login_port }}"
-        login_user:     "{{ db_login_user }}"
-        login_password: "{{ db_login_password }}"
-        login_db:             "{{ db_name }}"
+        login_host:     "{{ pg_host }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           CREATE TABLE IF NOT EXISTS github_referrers (
             id          SERIAL PRIMARY KEY,
@@ -149,11 +147,11 @@
 
     - name: Upsert daily traffic rows into PostgreSQL
       community.postgresql.postgresql_query:
-        login_host:     "{{ db_login_host }}"
-        login_port:     "{{ db_login_port }}"
-        login_user:     "{{ db_login_user }}"
-        login_password: "{{ db_login_password }}"
-        login_db:             "{{ db_name }}"
+        login_host:     "{{ pg_host }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           INSERT INTO github_traffic
             (repo, metric_date, views, unique_visitors, clones, unique_cloners, captured_at)
@@ -202,11 +200,11 @@
 
     - name: Store referrer snapshots
       community.postgresql.postgresql_query:
-        login_host:     "{{ db_login_host }}"
-        login_port:     "{{ db_login_port }}"
-        login_user:     "{{ db_login_user }}"
-        login_password: "{{ db_login_password }}"
-        login_db:             "{{ db_name }}"
+        login_host:     "{{ pg_host }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           INSERT INTO github_referrers (repo, referrer, count, uniques, captured_at)
           VALUES (%(repo)s, %(referrer)s, %(count)s, %(uniques)s, NOW());
@@ -231,11 +229,11 @@
 
     - name: Query all-time totals per repo
       community.postgresql.postgresql_query:
-        login_host:     "{{ db_login_host }}"
-        login_port:     "{{ db_login_port }}"
-        login_user:     "{{ db_login_user }}"
-        login_password: "{{ db_login_password }}"
-        login_db:             "{{ db_name }}"
+        login_host:     "{{ pg_host }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           SELECT
             repo,
@@ -253,11 +251,11 @@
 
     - name: Query last 14 days per repo
       community.postgresql.postgresql_query:
-        login_host:     "{{ db_login_host }}"
-        login_port:     "{{ db_login_port }}"
-        login_user:     "{{ db_login_user }}"
-        login_password: "{{ db_login_password }}"
-        login_db:             "{{ db_name }}"
+        login_host:     "{{ pg_host }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           SELECT
             repo,
@@ -273,11 +271,11 @@
 
     - name: Query top referrers (last 30 days)
       community.postgresql.postgresql_query:
-        login_host:     "{{ db_login_host }}"
-        login_port:     "{{ db_login_port }}"
-        login_user:     "{{ db_login_user }}"
-        login_password: "{{ db_login_password }}"
-        login_db:             "{{ db_name }}"
+        login_host:     "{{ pg_host }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           SELECT repo, referrer, SUM(count) AS hits, SUM(uniques) AS unique_hits
           FROM github_referrers

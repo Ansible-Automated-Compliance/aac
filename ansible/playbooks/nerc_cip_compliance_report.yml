@@ -23,6 +23,9 @@
     report_timestamp: "{{ lookup('pipe', 'date +%Y%m%d_%H%M%S') }}"
     report_path: "/tmp/nerc_cip_report_{{ report_timestamp }}.json"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load assessment data from YAML file
       set_fact:

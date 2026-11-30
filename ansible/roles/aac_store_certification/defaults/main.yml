@@ -48,14 +48,14 @@ aac_caa_signing_algorithm:    "cosign-ecdsa-p256"
 
 # ── DB connection (inherit from site_config vars) ─────────────────────────────
 aac_caa_pg_host:     "{{ pg_host }}"
-aac_caa_pg_port:     "{{ pg_port | default(5433) }}"
+aac_caa_pg_port:     "{{ pg_port }}"
 # Same writer selection as aac_store_results: the evidence writer when configured.
-aac_caa_pg_user:     "{{ aac_evidence_writer_user | default(pg_user | default('postgres'), true) }}"
+aac_caa_pg_user:     "{{ aac_evidence_writer_user | default(pg_user, true) }}"
 aac_caa_pg_password: >-
   {{ compliance_writer_password
      if (aac_evidence_writer_user | default('', true) | length > 0)
-     else (pg_password | default(compliance_db_password)) }}
-aac_caa_pg_db:       "{{ pg_db | default('compliance') }}"
+     else pg_password }}
+aac_caa_pg_db:       "{{ pg_db }}"
 
 # ── Behaviour ─────────────────────────────────────────────────────────────────
 aac_caa_delegate_to: localhost

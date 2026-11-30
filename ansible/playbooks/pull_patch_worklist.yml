@@ -41,15 +41,14 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
 
     # Severity floor for the pull. Leave empty to take everything.
     # patch_severity: <set via extra_vars / survey / inventory>
     # Server caps this at 2000. We surface it if we hit the cap (see below).
     patch_limit: 2000
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Fail early when the Portal connection is not configured

@@ -36,9 +36,6 @@
     report_dir: "{{ playbook_dir }}/../../reports"
     timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
     facts_schema_version: "2.0"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password | mandatory }}"
 
   tasks:
     - name: Ensure report directory exists

@@ -20,7 +20,6 @@
     - ../vars/framework_catalog.yml
 
   vars:
-    aac_db_password: "{{ compliance_db_password }}"
     tenant_id: "default"
 
     # One entry per loadable bundle in load_opa_policies.yml.
@@ -1051,11 +1050,14 @@
         enabled_by_default: false
         opa_keys: [nist_ai_rmf]
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Upsert framework_catalog entries
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -1093,7 +1095,7 @@
     - name: Seed customer_frameworks with enabled_by_default entries (skip existing)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -1114,7 +1116,7 @@
     - name: Migrate — translate retired cis_benchmarks (system-seeded) to per-platform CIS keys
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -1134,7 +1136,7 @@
     - name: Migrate — remove retired cis_benchmarks customer_frameworks rows (system-seeded only)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -1145,7 +1147,7 @@
     - name: Migrate — remove orphaned cis_benchmarks framework_catalog row (if unreferenced)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -1157,7 +1159,7 @@
     - name: Migrate — reconcile remaining system-seeded rows to the new enabled_by_default
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"
@@ -1172,7 +1174,7 @@
     - name: Count catalog and customer entries
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
         login_db: "{{ pg_db }}"

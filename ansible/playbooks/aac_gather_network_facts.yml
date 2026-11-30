@@ -23,7 +23,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     sim_host: "{{ network_sim_host | default(aac_host) }}"
 
     device_endpoints:
@@ -71,6 +70,9 @@
         ansible_port: "{{ pfsense_ssh_port | default(22) }}"
         ansible_user: "{{ pfsense_ssh_user | default('admin') }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # ── Collect facts from each device ────────────────────────────────────────
@@ -92,7 +94,7 @@
     - name: Store network device facts to host_facts
       community.postgresql.postgresql_query:
         login_host:     "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user:     "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db:             "{{ pg_db }}"
@@ -147,7 +149,7 @@
     - name: Store VyOS facts to host_facts
       community.postgresql.postgresql_query:
         login_host:     "{{ pg_host }}"
-        login_port:     "{{ pg_port | default(5433) }}"
+        login_port:     "{{ pg_port }}"
         login_user:     "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db:             "{{ pg_db }}"
@@ -205,7 +207,7 @@
     - name: Store pfSense facts to host_facts
       community.postgresql.postgresql_query:
         login_host:     "{{ pg_host }}"
-        login_port:     "{{ pg_port | default(5433) }}"
+        login_port:     "{{ pg_port }}"
         login_user:     "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db:             "{{ pg_db }}"

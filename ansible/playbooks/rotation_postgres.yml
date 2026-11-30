@@ -20,11 +20,13 @@
 
   vars:
     # aap_host: <set via extra_vars / survey / inventory>   # default aac_host
-    pg_port:      5432
     rotation_dir: "/tmp/aac_cred_rotation"
 
     # Survey default — override at workflow level
     rotate_postgres: false
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -42,7 +44,7 @@
         login_host: "{{ pg_host }}"
         login_port: "{{ pg_port }}"
         login_user: postgres
-        login_password: "{{ compliance_db_password }}"
+        login_password: "{{ pg_password }}"
         name: postgres
         password: "{{ new_pg_password }}"
       no_log: true

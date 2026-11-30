@@ -37,6 +37,9 @@
     vault_file:    "{{ project_dir }}/ansible/vars/vault_secrets.yml"
     vault_pass:    "/home/{{ aap_user }}/.vault_pass"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # Until 2026-11-19 the push target was written into this playbook as the
@@ -98,7 +101,7 @@
 
         credential_map = {
             'aap_token': 'mcp_token.env',
-            'compliance_db_password':    'pg_password.env',
+            'pg_password':    'pg_password.env',
             'grafana_admin_password':    'grafana_password.env',
         }
 

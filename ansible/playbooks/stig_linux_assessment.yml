@@ -34,8 +34,6 @@
     report_dir: "{{ playbook_dir }}/../../reports"
     timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
     facts_schema_version: "2.0"
-    pg_db: "compliance"
-    pg_user: "postgres"
     # distribution → framework key (the key must exist in opa_framework_map and
     # opa_framework_path; the path is the Rego package below data.)
     _stig_by_distribution:
@@ -48,6 +46,9 @@
       stig_rhel8:           "DISA STIG RHEL 8"
       stig_oracle_linux_9:  "DISA STIG Oracle Linux 9"
       stig_oracle_linux_8:  "DISA STIG Oracle Linux 8"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # site_config.yml / vault_secrets.yml are gitignored and absent from a synced
@@ -73,9 +74,9 @@
           - opa_framework_map is defined
           - opa_framework_path is defined
           - opa_endpoints is defined
-          - (compliance_db_password | default('', true)) | length > 0
+          - (pg_password | default('', true)) | length > 0
         fail_msg: >-
-          opa_framework_map / opa_framework_path / opa_endpoints / compliance_db_password
+          opa_framework_map / opa_framework_path / opa_endpoints / pg_password
           are not set: provide ansible/vars/site_config.yml and vault_secrets.yml in the
           checkout, or pass them as extra_vars / a credential.
 
@@ -240,7 +241,6 @@
       include_role:
         name: aac_store_results
       vars:
-        pg_password:               "{{ compliance_db_password }}"
         aac_result_framework:      "{{ framework }}"
         aac_result_policy_name:    "{{ _stig_labels[framework] }}"
         aac_result_policy_version: "{{ stig_title }}{{ (' ' ~ stig_version) if stig_version else '' }}"

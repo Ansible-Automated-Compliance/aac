@@ -13,14 +13,18 @@ aac_db_image: "docker.io/postgres:15"
 aac_db_container_name: "postgresql"
 aac_db_volume: "compliance_pgdata"
 
-# Networking
-aac_db_port: 5432
+# Networking. The published port is the port every job connects to, so it is
+# taken from the shared connection settings (role aac_db_connection).
+aac_db_port: "{{ pg_port }}"
 
 # Database credentials — passwords are expected from Ansible Vault.
-# compliance_db_password and compliance_reader_password must be set in vault_secrets.yml.
-aac_db_name: "compliance"
-aac_db_user: "postgres"
-aac_db_password: "{{ compliance_db_password }}"
+# pg_password (or the older compliance_db_password) and compliance_reader_password
+# must be set in vault_secrets.yml.
+# The database, owner and password the container is created with are the ones
+# every job connects with, so they come from the shared connection settings.
+aac_db_name: "{{ pg_db }}"
+aac_db_user: "{{ pg_user }}"
+aac_db_password: "{{ pg_password }}"
 # Superuser used ONLY to grant CREATEROLE to the application role when it lacks
 # it (customer installs connect as the database owner, e.g. `compliance`, which
 # the postgresql image creates without CREATEROLE). Supply postgres_password

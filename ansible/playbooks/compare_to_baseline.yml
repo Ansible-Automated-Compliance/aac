@@ -29,8 +29,10 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password:   "{{ compliance_db_password }}"
     # snapshot_date: <set via extra_vars / survey / inventory>   # default 'latest'
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -44,7 +46,7 @@
     - name: Fetch baseline snapshot for host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -72,7 +74,7 @@
     - name: Fetch current snapshot for host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -272,7 +274,7 @@
     - name: Check which changes are already authorized
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

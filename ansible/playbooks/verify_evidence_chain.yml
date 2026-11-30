@@ -31,6 +31,9 @@
     evidence_chain_since_hours: 24
     _writer: "{{ aac_evidence_writer_user | default('', true) }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # site_config.yml / vault_secrets.yml are gitignored and absent from an AAP
@@ -53,18 +56,18 @@
     - name: Resolve the connection
       ansible.builtin.set_fact:
         _pg:
-          login_host: "{{ pg_host | default(aac_host | default('', true), true) }}"
-          login_port: "{{ pg_port | default(5432) }}"
-          login_user: "{{ pg_user | default('postgres') }}"
-          login_password: "{{ pg_password | default(compliance_db_password | default('', true), true) }}"
-          db: "{{ pg_db | default('compliance') }}"
+          login_host: "{{ pg_host | default('', true) }}"
+          login_port: "{{ pg_port }}"
+          login_user: "{{ pg_user }}"
+          login_password: "{{ pg_password | default('', true) }}"
+          db: "{{ pg_db }}"
       no_log: true
 
     - name: Require a database host
       ansible.builtin.assert:
         that:
           - _pg.login_host | length > 0
-        fail_msg: "pg_host is required (site_config.yml, or extra_vars from AAP). The password comes from pg_password / compliance_db_password; trust- or cert-authenticated installs may leave it empty."
+        fail_msg: "pg_host is required (site_config.yml, or extra_vars from AAP). The password comes from pg_password; trust- or cert-authenticated installs may leave it empty."
         quiet: true
 
     - name: Walk the chain

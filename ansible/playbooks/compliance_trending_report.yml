@@ -1,6 +1,8 @@
 ---
 # Generate Compliance Trending Report from Historical Data
-# Queries PostgreSQL for compliance history and generates trend analysis
+# Queries PostgreSQL for compliance history and generates trend analysis.
+# Reads compliance_results (one row per evaluation) and compliance_findings
+# (one row per control per subject, kept current by the findings sync).
 
 - name: Generate Compliance Trending Report
   hosts: localhost
@@ -8,32 +10,30 @@
   connection: local
 
   vars:
-    postgres_host: "localhost"
-    postgres_port: "5432"
-    postgres_db: "compliance"
-    postgres_user: "postgres"
-    # postgres_password: <set via extra_vars / survey / inventory>
-
     # Report parameters
     target_hostname: "{{ hostname | default('all', true) }}"
     days_back: "{{ lookback_days | default(30, true) | int }}"
-    report_output: "/tmp/compliance_trend_report_{{ ansible_date_time.epoch }}.json"
+    report_output: "/tmp/compliance_trend_report_{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}.json"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Query compliance history for trending
       community.postgresql.postgresql_query:
-        login_host: "{{ postgres_host }}"
-        login_port: "{{ postgres_port }}"
-        login_db: "{{ postgres_db }}"
-        login_user: "{{ postgres_user }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
         # survey filters are bound parameters, never spliced into SQL text
         named_args:
           days_back: "{{ days_back | int }}"
           target_hostname: "{{ target_hostname }}"
         query: |
           SELECT
-            cf.hostname,
-            cf.platform,
+            cr.hostname,
+            cr.framework,
             cr.policy_name,
             cr.policy_version,
             cr.evaluation_timestamp,
@@ -41,16 +41,14 @@
             cr.passed_controls,
             cr.failed_controls,
             cr.compliance_percentage,
-            cr.violations,
-            cf.collection_timestamp
+            cr.violations
           FROM compliance_results cr
-          JOIN compliance_facts cf ON cr.facts_id = cf.id
           WHERE
             cr.evaluation_timestamp >= NOW() - make_interval(days => %(days_back)s)
             {% if target_hostname != 'all' %}
-            AND cf.hostname = %(target_hostname)s
+            AND cr.hostname = %(target_hostname)s
             {% endif %}
-          ORDER BY cf.hostname, cr.evaluation_timestamp DESC;
+          ORDER BY cr.hostname, cr.evaluation_timestamp DESC;
       register: compliance_history
 
     - name: Calculate trending statistics
@@ -76,30 +74,32 @@
 
     - name: Query violation trends
       community.postgresql.postgresql_query:
-        login_host: "{{ postgres_host }}"
-        login_port: "{{ postgres_port }}"
-        login_db: "{{ postgres_db }}"
-        login_user: "{{ postgres_user }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
         # survey filters are bound parameters, never spliced into SQL text
         named_args:
           days_back: "{{ days_back | int }}"
           target_hostname: "{{ target_hostname }}"
         query: |
           SELECT
-            pv.control_id,
-            pv.severity,
-            COUNT(*) as occurrence_count,
-            MIN(cr.evaluation_timestamp) as first_seen,
-            MAX(cr.evaluation_timestamp) as last_seen
-          FROM policy_violations pv
-          JOIN compliance_results cr ON pv.result_id = cr.id
-          JOIN compliance_facts cf ON cr.facts_id = cf.id
+            f.framework,
+            f.control_id,
+            f.severity,
+            COUNT(*) AS affected_subjects,
+            SUM(f.times_seen) AS occurrence_count,
+            MIN(f.first_seen) AS first_seen,
+            MAX(f.last_seen) AS last_seen
+          FROM compliance_findings f
           WHERE
-            cr.evaluation_timestamp >= NOW() - make_interval(days => %(days_back)s)
+            f.finding_type = 'violation'
+            AND f.last_seen >= NOW() - make_interval(days => %(days_back)s)
             {% if target_hostname != 'all' %}
-            AND cf.hostname = %(target_hostname)s
+            AND f.subject = %(target_hostname)s
             {% endif %}
-          GROUP BY pv.control_id, pv.severity
+          GROUP BY f.framework, f.control_id, f.severity
           ORDER BY occurrence_count DESC
           LIMIT 20;
       register: violation_trends
@@ -108,7 +108,7 @@
       set_fact:
         full_report:
           metadata:
-            generated_at: "{{ ansible_date_time.iso8601 }}"
+            generated_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
             lookback_period_days: "{{ days_back }}"
             target_systems: "{{ target_hostname }}"
             total_records: "{{ compliance_history.query_result | length }}"

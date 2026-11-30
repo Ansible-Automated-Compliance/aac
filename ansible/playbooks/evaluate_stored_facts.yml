@@ -32,7 +32,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     # target_hostname: <set via extra_vars / survey / inventory>   # default 'all'
     # target_policy: <set via extra_vars / survey / inventory>   # default 'all'
     # facts_snapshot: <set via extra_vars / survey / inventory>   # default 'latest'
@@ -82,6 +81,9 @@
         os_distributions: ["Windows"]
         os_version_prefix: "2022"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # ── Step 1: Determine which hosts to evaluate ─────────────────────────────
@@ -89,7 +91,7 @@
     - name: Query hosts with stored facts
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -225,7 +227,7 @@
     - name: Store evaluation results to compliance_results
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         # evidence write: the least-privilege writer when configured (docs/EVIDENCE_IMMUTABILITY.md)
         login_user: "{{ aac_evidence_writer_user | default(pg_user, true) }}"
         login_password: >-
@@ -274,7 +276,7 @@
     - name: Upsert remediation_status for each result
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -332,7 +334,7 @@
     - name: Query updated remediation_status for report
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
