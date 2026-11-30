@@ -75,3 +75,16 @@ def test_the_customer_side_push_exists():
     assert (ROOT / "ansible" / "playbooks" / "push_inventory_to_portal.yml").is_file()
     assert (ROOT / "ansible" / "roles" / "aac_portal_inventory_push" / "library"
             / "aac_portal_inventory_push.py").is_file()
+
+
+def test_seeder_checks_every_credential_by_type_and_organization():
+    import yaml
+    plays = yaml.safe_load((ROOT / "ansible" / "playbooks" / "seed_portal_inventory_push.yml").read_text())
+    text = (ROOT / "ansible" / "playbooks" / "seed_portal_inventory_push.yml").read_text()
+    uris = [t["ansible.builtin.uri"]["url"] for t in plays[0]["tasks"]
+            if "ansible.builtin.uri" in t and "/credentials/?name=" in str(t["ansible.builtin.uri"].get("url", ""))]
+    assert len(uris) == 2
+    for url in uris:
+        assert "credential_type=" in url and "organization=" in url
+    assert "obj.vault_cred" not in text and "obj.db_cred" not in text
+    assert text.count("Refusing to attach") >= 2

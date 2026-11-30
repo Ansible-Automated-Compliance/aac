@@ -38,7 +38,7 @@ Each run sends the **full** catalog under a new snapshot id (`inv-<UTC time>-<ra
 | `portal_tenant_id` | The credential, or `site_config.yml` |
 | `portal_inventory_push_token_id` | The credential, or the vault (`vault_portal_inventory_push_token_id`) |
 | `portal_inventory_push_token` | The credential, or the vault (`vault_portal_inventory_push_token`). Never a plain file, never a command line |
-| `pg_host`, `pg_port`, `pg_db`, `pg_user`, `pg_password` / `compliance_db_password` | As for the other database playbooks. The job only reads, in a read-only session; `pg_user` can be `compliance_reader` |
+| `pg_host`, `pg_port`, `pg_db`, `pg_user`, `pg_password` / `compliance_db_password` | As for the other database playbooks (in AAP, the variables of the job template's inventory; or `site_config.yml`). The job only reads, in a read-only session; `pg_user` can be `compliance_reader` |
 | `aac_portal_push_max_items`, `aac_portal_push_max_body_bytes`, `aac_portal_push_max_retries`, `aac_portal_push_max_rate_limit_waits` | Optional limits; see `ansible/roles/aac_portal_inventory_push/defaults/main.yml` |
 
 The `aac_portal_push_*` names win over the short `portal_*` names when both are set.
@@ -63,6 +63,7 @@ The `aac_portal_push_*` names win over the short `portal_*` names when both are 
 | `still rate limited (HTTP 429)` | The Portal limits requests per client address. The job waits and retries; run again later if it gives up |
 | `no response from the Portal` / `kept answering HTTP 5xx` | Network or Portal failure after the retries (the same batch is resent each time). Run again; a new run uses a new snapshot id, and rows the failed run already upserted are simply refreshed |
 | `TLS verification of the Portal failed` | The certificate is not trusted by the execution environment. Install the CA there |
+| `HTTP 3xx` | The Portal URL redirected. Redirects are never followed, so the token cannot be sent elsewhere; set `portal_url` to the final `https://` address |
 | `portal_url must start with https://` or `The Portal inventory push is not configured` | A required value is missing; see Configuration |
 | `psycopg2 is not available` / `cannot connect to the compliance database` | Use the AAC Compliance EE, and check the database host and credentials |
 

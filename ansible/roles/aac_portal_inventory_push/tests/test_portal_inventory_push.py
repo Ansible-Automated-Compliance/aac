@@ -472,3 +472,41 @@ def test_module_task_holds_the_token_with_no_log_and_defaults_carry_no_values():
     assert not re.search(r"https?://[A-Za-z0-9]", defaults.replace("https://<portal-host>", ""))
     assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", defaults)
     assert re.search(r"portal_inventory_push_token\b", defaults)
+
+
+# ── Redirects and clear text ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_redirect_is_a_final_error_without_a_second_request(status):
+    fake = FakePortal([(status, {"location": "https://evil.example.invalid/steal?t=" + TOKEN}, b""),
+                       ok()])
+    with pytest.raises(push.PushError) as caught:
+        run_push(push.validate_rows(rows(1)), fake)
+    assert caught.value.kind == "redirect" and "HTTP %d" % status in caught.value.message
+    assert len(fake.calls) == 1
+    assert TOKEN not in caught.value.message and "evil.example" not in caught.value.message
+
+
+def test_transport_never_follows_redirects(monkeypatch):
+    import ansible.module_utils.urls as urls
+    seen = {}
+
+    class Resp:
+        headers = {}
+        def getcode(self): return 200
+        def read(self): return b"{}"
+
+    def fake_open_url(url, **kw):
+        seen.update(kw)
+        return Resp()
+
+    monkeypatch.setattr(urls, "open_url", fake_open_url)
+    push.http_transport(URL, {}, b"{}", True, 5)
+    assert seen["follow_redirects"] == "none" and seen["validate_certs"] is True
+
+
+def test_http_portal_url_is_rejected_before_anything_is_read_or_sent(monkeypatch):
+    result = _call_main(monkeypatch, extra={"portal_url": "http://portal.example.invalid"})
+    assert result["failed"] is True and "https://" in result["msg"] and TOKEN not in json.dumps(result)
+    result = _call_main(monkeypatch, extra={"portal_url": "http://portal.example.invalid"}, check=True)
+    assert result["failed"] is True and "https://" in result["msg"]

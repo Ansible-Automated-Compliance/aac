@@ -405,6 +405,10 @@ def send_batch(transport, url, headers, body, sequence, first_row, sleep=time.sl
             if response.get("sequence") not in (None, sequence):
                 raise PushError("bad_response", "batch %d: the Portal answered for sequence %r" % (sequence, response.get("sequence")))
             return status, response
+        if 300 <= status < 400:
+            raise PushError("redirect", "HTTP %d: the Portal URL answered with a redirect. Redirects are never followed "
+                                        "(the token would be sent to another address). Set portal_url to the final "
+                                        "https:// address of the Portal." % status, http_status=status)
         if status == 429:
             waits += 1
             if waits > max_rate_limit_waits:
@@ -491,7 +495,9 @@ def http_transport(url, headers, body, validate_certs, timeout):
     from ansible.module_utils.urls import SSLValidationError, open_url
     try:
         response = open_url(url, data=body, headers=headers, method="POST",
-                            validate_certs=validate_certs, timeout=timeout)
+                            validate_certs=validate_certs, timeout=timeout,
+                            # never follow a redirect: the bearer token must go only to the configured URL
+                            follow_redirects="none")
         return response.getcode(), {k.lower(): v for k, v in response.headers.items()}, response.read()
     except HTTPError as exc:
         return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}, exc.read() or b""
@@ -558,6 +564,8 @@ def main():
     p = module.params
     notes = []
     try:
+        if not p["portal_url"].startswith("https://"):
+            raise PushError("config", "portal_url must start with https:// (the token is never sent in clear text)")
         rows = read_catalog(p["db_host"], p["db_port"], p["db_name"], p["db_user"], p["db_password"])
         items = validate_rows(rows)
         if module.check_mode:

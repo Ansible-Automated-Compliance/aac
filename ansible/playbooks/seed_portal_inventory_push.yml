@@ -38,6 +38,11 @@
     pip_credential_name: "AAC Portal Inventory Push"
     pip_project_name: "Compliance Automation (main)"
     pip_project_branch: "main"
+    # Organization the credential is created in and every credential must belong to.
+    pip_org_id: "{{ aap_organization_id | default(1) | int }}"
+    # Managed credential type of the Ansible Vault credential, and the type of the DB credential.
+    pip_vault_type_name: "{{ aap_vault_credential_type_name | default('Vault') }}"
+    pip_db_type_name: "{{ aap_db_credential_type_name | default('AAC - Compliance DB (extra_vars)') }}"
     # 05:30 UTC daily; set it after your catalog refresh finishes.
     pip_rrule: "DTSTART:20261201T053000Z RRULE:FREQ=DAILY;INTERVAL=1"
     pip_schedule_enabled: false
@@ -169,12 +174,25 @@
     - name: Look up the credential
       ansible.builtin.uri:
         use_proxy: false
-        url: "{{ aap_api }}/credentials/?name={{ pip_credential_name | urlencode }}"
+        url: "{{ aap_api }}/credentials/?name={{ pip_credential_name | urlencode }}&credential_type={{ pip_ct_id | int }}&organization={{ pip_org_id | int }}"
         headers: "{{ aap_headers }}"
         validate_certs: "{{ _validate_certs }}"
       no_log: "{{ aac_no_log | default(true) | bool }}"
       register: pip_cred_lookup
       failed_when: pip_cred_lookup.json.count > 1
+
+    - name: Require an existing credential to be of the expected type and organization
+      ansible.builtin.assert:
+        that:
+          - pip_cred_lookup.json.results[0].name == pip_credential_name
+          - pip_cred_lookup.json.results[0].credential_type | int == pip_ct_id | int
+          - pip_cred_lookup.json.results[0].organization | int == pip_org_id | int
+        fail_msg: >-
+          A credential named "{{ pip_credential_name }}" was found that is not of type
+          "{{ pip_credential_type_name }}" (id {{ pip_ct_id }}) in organization {{ pip_org_id }}.
+          Refusing to attach it to the job template.
+        quiet: true
+      when: pip_cred_lookup.json.count == 1
 
     - name: Require the Portal values only when the credential has to be created
       ansible.builtin.assert:
@@ -203,7 +221,7 @@
         body:
           name: "{{ pip_credential_name }}"
           description: "Token (scope inventory_push) for sending inventory to the Portal"
-          organization: 1
+          organization: "{{ pip_org_id | int }}"
           credential_type: "{{ pip_ct_id | int }}"
           inputs:
             portal_url: "{{ portal_url }}"
@@ -232,8 +250,6 @@
         - { key: project,    endpoint: projects,               name: "{{ pip_project_name }}" }
         - { key: inventory,  endpoint: inventories,            name: "{{ _inventory_name }}" }
         - { key: ee,         endpoint: execution_environments, name: "{{ _ee_name }}" }
-        - { key: vault_cred, endpoint: credentials,            name: "{{ _vault_cred_name }}" }
-        - { key: db_cred,    endpoint: credentials,            name: "{{ _db_cred_name }}" }
       loop_control:
         label: "{{ item.endpoint }} '{{ item.name }}'"
       register: lookups
@@ -243,6 +259,63 @@
       ansible.builtin.set_fact:
         obj: "{{ dict(lookups.results | map(attribute='item.key')
                  | zip(lookups.results | map(attribute='json.results.0'))) }}"
+
+    - name: Require the project to belong to the credentials' organization
+      ansible.builtin.assert:
+        that:
+          - obj.project.organization | int == pip_org_id | int
+        fail_msg: "Project organization {{ obj.project.organization }} differs from the expected organization {{ pip_org_id }}."
+        quiet: true
+
+    # Credentials are looked up by name AND type AND organization, and each result
+    # is checked again before use: a same-named credential of another type or
+    # organization must never be attached.
+    - name: Look up the credential types of the Vault and database credentials
+      ansible.builtin.uri:
+        use_proxy: false
+        url: "{{ aap_api }}/credential_types/?name={{ item | urlencode }}"
+        headers: "{{ aap_headers }}"
+        validate_certs: "{{ _validate_certs }}"
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+      loop: ["{{ pip_vault_type_name }}", "{{ pip_db_type_name }}"]
+      register: ct_lookups
+      failed_when: ct_lookups.json.count != 1 or ct_lookups.json.results[0].name != item
+
+    - name: Look up the Vault and database credentials by name, type and organization
+      ansible.builtin.uri:
+        use_proxy: false
+        url: >-
+          {{ aap_api }}/credentials/?name={{ item.name | urlencode }}&credential_type={{ item.type_id | int }}&organization={{ pip_org_id | int }}
+        headers: "{{ aap_headers }}"
+        validate_certs: "{{ _validate_certs }}"
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+      loop:
+        - { key: vault_cred, name: "{{ _vault_cred_name }}", type_id: "{{ ct_lookups.results[0].json.results[0].id }}" }
+        - { key: db_cred,    name: "{{ _db_cred_name }}",    type_id: "{{ ct_lookups.results[1].json.results[0].id }}" }
+      loop_control:
+        label: "credential '{{ item.name }}'"
+      register: cred_lookups
+      failed_when: cred_lookups.json.count != 1
+
+    - name: Require each credential to be of the expected type and organization
+      ansible.builtin.assert:
+        that:
+          - item.json.results[0].name == item.item.name
+          - item.json.results[0].credential_type | int == item.item.type_id | int
+          - item.json.results[0].organization | int == pip_org_id | int
+        fail_msg: >-
+          Credential "{{ item.item.name }}" is not of credential type id {{ item.item.type_id }}
+          in organization {{ pip_org_id }}. Refusing to attach it.
+        quiet: true
+      loop: "{{ cred_lookups.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Index the verified credentials
+      ansible.builtin.set_fact:
+        cred_ids:
+          vault_cred: "{{ cred_lookups.results[0].json.results[0].id }}"
+          db_cred: "{{ cred_lookups.results[1].json.results[0].id }}"
 
     - name: Require the project to track the main branch explicitly
       ansible.builtin.assert:
@@ -322,7 +395,7 @@
           id: "{{ item | int }}"
         status_code: [204]
       no_log: "{{ aac_no_log | default(true) | bool }}"
-      loop: "{{ [obj.vault_cred.id, obj.db_cred.id, pip_cred_id | int] | difference(attached.json.results | map(attribute='id') | list) }}"
+      loop: "{{ [cred_ids.vault_cred | int, cred_ids.db_cred | int, pip_cred_id | int] | difference(attached.json.results | map(attribute='id') | list) }}"
       loop_control:
         label: "credential {{ item }}"
 
