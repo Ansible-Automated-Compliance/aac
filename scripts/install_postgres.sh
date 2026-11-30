@@ -52,7 +52,7 @@ PG_DATABASE="compliance"
 # preferred over the flags, because an argument is visible in the process list.
 PG_PASSWORD="${AAC_PG_PASSWORD:-}"
 PG_HOST=""            # empty = local container mode; set = external DB mode
-READER_PASSWORD="${AAC_READER_PASSWORD:-${READER_PASSWORD:-}}"
+READER_PASSWORD="${AAC_READER_PASSWORD:-}"
 INIT_SCHEMA=false
 
 while [[ $# -gt 0 ]]; do

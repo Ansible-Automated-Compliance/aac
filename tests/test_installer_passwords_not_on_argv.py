@@ -43,4 +43,5 @@ def test_demo_check_has_no_default_database_password():
     code = _code("scripts/check_rhpds_demo.sh")
     assert "'comp'+'liance'" not in code
     assert not re.search(r'_pg_pw=.*echo\s+"?compliance', code)
-    assert '_pg_pw="${PG_CRED:-${AAC_PG_PASSWORD:-}}"' in code
+    assert '_pg_pw="${PG_CRED:-}"' in code
+    assert '_pg_pw="${AAC_PG_PASSWORD:-}"' in code

@@ -250,7 +250,8 @@ section "PostgreSQL Database"
 # environment variable. There is no default: this previously fell back to a
 # password assembled from string pieces at runtime, which hid it from a secret
 # scan without making it any less of a hardcoded credential.
-_pg_pw="${PG_CRED:-${AAC_PG_PASSWORD:-}}"
+_pg_pw="${PG_CRED:-}"
+[[ -z "$_pg_pw" ]] && _pg_pw="${AAC_PG_PASSWORD:-}"
 
 if [[ -z "$_pg_pw" ]]; then
     fail "PostgreSQL password not supplied — database checks not run"
