@@ -10,7 +10,7 @@ pandas==3.1.1
 numpy==2.5.5
 
 # Visualization
-plotly==7.1.0
+plotly==7.2.0
 matplotlib==3.11.2
 seaborn==0.13.2
 
@@ -37,7 +37,7 @@ click==8.5.1
 
 # Excel export support (optional)
 openpyxl==3.1.5
-xlsxwriter==3.3.2
+xlsxwriter==3.3.4
 
 # Email reporting uses smtplib from the standard library; nothing to install.
 
@@ -45,7 +45,7 @@ xlsxwriter==3.3.2
 tqdm==4.70.1
 
 # YAML configuration support
-PyYAML==6.0.3
+PyYAML==6.0.4
 
 # Rich formatting for console output
 rich==15.0.0
@@ -60,7 +60,7 @@ uvicorn==0.54.0
 cryptography==50.0.2
 
 # Caching
-redis==8.1.0
+redis==8.2.0
 
 # Task scheduling
 celery==5.7.0
