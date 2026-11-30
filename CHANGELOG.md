@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed — installer passwords never travel on a command line; no default database password in the demo check
+
+- `scripts/install.sh` forwarded the AAP, database and reader passwords to `configure_aap.sh` and `install_postgres.sh` as arguments, where they were visible in the process list. They now go to the child in its environment (`AAC_AAP_PASSWORD`, `AAC_PG_PASSWORD`, `AAC_READER_PASSWORD`). The three variables are also the preferred way to give the passwords to `install.sh` itself; the `--aap-password`, `--pg-password` and `--reader-password` flags still work, and the usage examples no longer show them.
+- `install_postgres.sh` reads `AAC_PG_PASSWORD` and `AAC_READER_PASSWORD`. It used to reset `READER_PASSWORD` to empty at start, so the "export READER_PASSWORD" hint in its own error message could not work.
+- `fresh_install_05_install_aac.yml` passes the vaulted database password to `install.sh` in the environment, not as `--pg-password`.
+- `scripts/check_rhpds_demo.sh` fell back to a database password assembled from string pieces at runtime when `--pg-password` was not given. There is no default now: without `--pg-password` or `AAC_PG_PASSWORD` the database checks fail as "not run".
+- `tests/test_installer_passwords_not_on_argv.py` keeps these true.
+- `.github/dependabot.yml`: the weekly Python group no longer filters on update type, so range (`>=`) requirements join the one grouped pull request (ten separate ones arrived on 2026-11-30). `.github/CODEOWNERS`: the rule for `/demos/`, a directory that no longer exists, is removed.
+
 ### Added — check mode for the playbooks that change managed hosts
 
 - `--check` is supported for `apply_remediation.yml`, `crypto_miner_detection_remediation.yml`, `remediate_ocp_nerc_cip.yml` and the five Windows Server 2022 hardening playbooks; `docs/reference/CHECK_MODE.md` says what each previews and what it cannot. Assessment playbooks are out of scope.
