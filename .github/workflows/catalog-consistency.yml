@@ -32,6 +32,12 @@ on:
       - 'ansible/playbooks/seed_framework_catalog.yml'
       - '.github/workflows/catalog-consistency.yml'
 
+# Least privilege: the token can read the repository and nothing else. A job
+# that needs more (a pull-request comment) asks for it in its own
+# `permissions:` block, which replaces this one for that job.
+permissions:
+  contents: read
+
 jobs:
   catalog-consistency:
     name: Loader keys have catalog rows
