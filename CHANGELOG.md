@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed — stored results: the policy's own counts, the IEC 62443 report, stored-facts profiles
+
+- **Generic framework store.** `generic_framework_assessment.yml` derived `passed`, `failed` and the percentage from the number of findings (`total_controls - violation_count`). The library fixes `total_controls` as a property of the standard and counts distinct failed controls, so a report with more findings than controls stored a negative passed count and percentage (306 findings over 55 controls: passed -251, percentage -456.4). It now stores the report's own `total_controls`, `passed_controls` and `failed_controls`, fails the job naming the framework and the missing field when the report does not state them, stores a null `compliance_percentage` as NULL (never 0), and gives a report with no percentage key the share of its applicable controls it says passed. The finding count stays the finding count (`violation_count`, `violations`).
+- **IEC 62443.** `iec_62443_assessment.yml` posted to the root package and read keys that package does not define, so every run stored "0 violations, score 0". It now resolves the endpoint through `opa_framework_map` and queries `iec_62443/main/compliance_report`, reads the real fields and fails when `total_controls` is absent.
+- **Stored facts.** `evaluate_stored_facts.yml`: the Ubuntu 22.04 and Amazon Linux 2023 rows now carry a profile (`cis_linux_profile`, default `level1_server`, checked against that benchmark's own policy files, plus `cis_linux_attestations`); the percentage and counts are the report's own, a null percentage is NULL and a report without counts is not stored; the CIS Windows Server 2022 row is skipped with a message instead of being fed the Linux-shaped input (use the Windows assessment playbook).
+- The generic playbook header states that `assessment_input` is posted as OPA's `input` unchanged (SOX facts sit under `sox`).
+- `tests/test_collector_consumers.py` keeps the three consumers on the report's counts.
+
 ### Fixed — STIG Linux and Oracle Database 19c collectors: numbers as numbers, audit rules from their own sources
 
 - **Numeric limits reach the policy as numbers.** The library now accepts a numeric limit only as a JSON number. `stig_linux_build_opa_input.yml` sent every `auditd_config.*` and `ssh_config.*` value as text, so RHEL-09-255095, RHEL-09-255100 and RHEL-09-653095 reported "evidence invalid" on every host; `oracle_db_build_opa_input.yml` sent the `dba_profiles` limits and `max_idle_time` as text (five more Open on the 19c fixture, 43 of 96 became 38). A value that is only digits is now sent as a number; words (`UNLIMITED`, `DEFAULT`, `email`), paths and values with a unit stay text and no key is dropped. `auditd_config.space_left` and `admin_space_left` stay text on purpose (the policy needs the `%`).
