@@ -13,6 +13,10 @@
 #   - AAP — gateway, controller, template count, credential count
 #   - EDA — activation count and status
 #   - EC2 lab — instance state and IPs (if lab inventory source configured)
+#   - AAP scheduled jobs — every schedule's most recent run in the look-back
+#     window succeeded; no enabled schedule is left with no next run; every
+#     template named in health_expected_schedules has an enabled schedule.
+#     A scheduled job that fails tells nobody. This check is what tells.
 #
 # AAP Job Template: "AAC - Daily Health Check"
 # Schedule: Daily at 06:00 UTC
@@ -67,6 +71,18 @@
     min_opa_ot_policies: 0
     min_aap_templates: 20
     min_pg_rows: 5
+
+    # Scheduled jobs. The look-back is a little over a day so a daily job that
+    # ran just before yesterday's check is still seen.
+    health_scheduled_lookback_hours: 26
+    # Templates (job or workflow, by name) that must have an enabled schedule.
+    # A job that should run every week and has no schedule is the failure this
+    # catches: it never fails, it just stops being run.
+    health_expected_schedules: []
+    # End the job failed when a scheduled job failed, a schedule is dead or an
+    # expected schedule is missing, so the AAP notification on this template
+    # fires. Set false to report only.
+    health_fail_on_scheduled_job_problem: true
 
   tasks:
 
@@ -395,6 +411,70 @@
       no_log: true
 
     # =========================================================================
+    # AAP SCHEDULED JOBS
+    # =========================================================================
+    - name: Get the scheduled runs of the look-back window, newest first
+      uri:
+        use_proxy: false
+        url: >-
+          {{ aap_url }}/api/controller/v2/unified_jobs/?launch_type=scheduled&page_size=200&order_by=-finished&finished__gt={{
+             '%Y-%m-%dT%H:%M:%SZ' | strftime((now(utc=true).timestamp() | int) - (health_scheduled_lookback_hours | int) * 3600, utc=true) }}
+        method: GET
+        headers:
+          Authorization: "Bearer {{ aap_token | default((_aap_token_default | default('', true))) }}"
+        status_code: 200
+        validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+        timeout: 20
+      register: sched_runs
+      ignore_errors: true
+      no_log: true
+
+    - name: Get the schedules
+      uri:
+        use_proxy: false
+        url: "{{ aap_url }}/api/controller/v2/schedules/?page_size=200"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ aap_token | default((_aap_token_default | default('', true))) }}"
+        status_code: 200
+        validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+        timeout: 20
+      register: sched_list
+      ignore_errors: true
+      no_log: true
+
+    # The list is newest first, so the first entry seen for a template is its
+    # most recent scheduled run. A job that failed and then succeeded on its
+    # next run is not reported.
+    - name: Work out which scheduled jobs need attention
+      set_fact:
+        sched_checked: "{{ sched_runs is succeeded and sched_list is succeeded }}"
+        sched_failed: >-
+          {%- set seen = [] -%}
+          {%- set out = [] -%}
+          {%- for j in (sched_runs.json.results | default([])) if sched_runs is succeeded -%}
+          {%-   if j.name not in seen -%}
+          {%-     set _ = seen.append(j.name) -%}
+          {%-     if j.status != 'successful' -%}
+          {%-       set _ = out.append(j.name ~ ' (' ~ j.status ~ ', job ' ~ j.id ~ ')') -%}
+          {%-     endif -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ out }}
+        sched_dead: >-
+          {{ (sched_list.json.results | default([]))
+             | selectattr('enabled') | rejectattr('next_run') | map(attribute='name') | list
+             if sched_list is succeeded else [] }}
+        sched_missing: >-
+          {{ health_expected_schedules
+             | difference((sched_list.json.results | default([])) | selectattr('enabled')
+                          | map(attribute='summary_fields.unified_job_template.name') | list)
+             if sched_list is succeeded else [] }}
+        sched_enabled_count: >-
+          {{ (sched_list.json.results | default([])) | selectattr('enabled') | list | length
+             if sched_list is succeeded else 0 }}
+
+    # =========================================================================
     # DERIVE COMPUTED STATE
     # =========================================================================
     - name: Set derived state facts
@@ -474,6 +554,15 @@
             (['EDA: no activations running'] if (eda_activations is succeeded and eda_running_count | int == 0) else [])
           }}
 
+    - name: Add the scheduled-job findings to the warnings
+      set_fact:
+        health_warnings: >-
+          {{ health_warnings
+             + ([] if (sched_checked | bool) else ['AAP scheduled jobs could NOT be checked (API call failed)'])
+             + (sched_failed | map('regex_replace', '^', 'Scheduled job FAILED: ') | list)
+             + (sched_dead | map('regex_replace', '^', 'Schedule enabled but has NO next run: ') | list)
+             + (sched_missing | map('regex_replace', '^', 'Expected schedule MISSING for: ') | list) }}
+
     # =========================================================================
     # PRINT REPORT
     # =========================================================================
@@ -519,6 +608,11 @@
           - "━━━ EC2 Lab Instances ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "{% if ec2_host_list | length > 0 %}{% for h in ec2_host_list %}  {{ '%-35s' | format(h.name) }} {{ (h.variables | from_json).get('ansible_host', 'no IP') }}
 {% endfor %}{% else %}  (no compliance-lab EC2 hosts in inventory — lab may be stopped){% endif %}"
+          - ""
+          - "━━━ AAP Scheduled Jobs (last {{ health_scheduled_lookback_hours }} h) ━━━━━━━━━━━━━━━━━━━━━━━━"
+          - "  {{ '✅' if (sched_checked | bool and sched_failed | length == 0) else '❌' }} Enabled schedules: {{ sched_enabled_count }} | most recent run not successful: {{ sched_failed | length }}"
+          - "  {{ '✅' if (sched_dead | length == 0) else '❌' }} Enabled schedules with no next run: {{ sched_dead | length }}"
+          - "  {{ '✅' if (sched_missing | length == 0) else '❌' }} Expected schedules missing: {{ sched_missing | length }} of {{ health_expected_schedules | length }}"
           - ""
           - "━━━ Warnings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "{% if health_warnings | length == 0 %}  🟢 All checks passed — AAC is healthy{% else %}{% for w in health_warnings %}  ⚠️  {{ w }}
@@ -594,3 +688,17 @@
       fail:
         msg: "CRITICAL: {{ critical_failures | length }} service(s) down — {{ critical_failures | join(', ') }}"
       when: critical_failures | length > 0
+
+    # A scheduled job that fails reports to nobody. This job ending failed is
+    # what makes it visible: attach a notification to this template.
+    - name: Fail job when a scheduled job needs attention
+      fail:
+        msg: >-
+          Scheduled jobs need attention.
+          Most recent run not successful: {{ sched_failed | join('; ') | default('none', true) }}.
+          Enabled with no next run: {{ sched_dead | join('; ') | default('none', true) }}.
+          Expected schedule missing: {{ sched_missing | join('; ') | default('none', true) }}.
+          {{ '' if (sched_checked | bool) else 'The AAP API could not be read, so this check did not run.' }}
+      when:
+        - health_fail_on_scheduled_job_problem | bool
+        - (not (sched_checked | bool)) or (sched_failed | length > 0) or (sched_dead | length > 0) or (sched_missing | length > 0)
