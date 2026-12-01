@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added — the daily health check watches the other scheduled jobs
+
+- `aac_daily_health_check.yml` reads the AAP schedules and the scheduled runs of the last 26 hours. It reports, and by default ends failed on: a schedule whose most recent run did not succeed, an enabled schedule with no next run, and a template named in `health_expected_schedules` that has no enabled schedule. A scheduled job that fails tells nobody; this job ending failed is what makes it visible. `health_fail_on_scheduled_job_problem=false` reports without failing.
+- New `seed_daily_health_check_schedule.yml` creates the "AAC - Daily Health Check" template, attaches its credentials, schedules it daily at 06:00 UTC and attaches the notification templates named in `hc_notification_names` to its error list. `hc_expected_schedules` names the jobs that must be scheduled.
+
 ### Added — waivers carry a mitigation and can be held to site rules
 
 - Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.
