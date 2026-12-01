@@ -2,6 +2,8 @@
 # Rebuild the "Friday CIS Compliance - Full Assessment" workflow
 #
 # Flow:
+#   [Load OPA Policies]      a failure here ends the run: nothing is started
+#        ↓ success
 #   [Start AWS Instances]
 #        ↓ success (parallel fan-out)            ↓ failure
 #   [RHEL 9] [Ubuntu 22.04] [Windows 2022]    [Stop AWS Instances]
@@ -26,6 +28,12 @@
 # stop node hangs off the start node's failure edge (the pattern in
 # seed_nightly_lab_pipeline.yml).
 #
+# The policy load comes first because OPA holds policies in memory: after the
+# OPA host or container restarts it answers every query with an empty result
+# until they are loaded again. An unattended weekly run must not depend on
+# someone having loaded them (lab, 2026-12-01: zero policies loaded, the RHEL 9
+# and Windows assessments refused to store a result).
+#
 # Everything is resolved BY NAME (the previous version carried ids that had
 # since been reused for other objects). Idempotent: existing nodes of THIS
 # workflow are removed and the graph is rebuilt.
@@ -46,6 +54,7 @@
   vars:
     wf_name: "Friday CIS Compliance - Full Assessment"
     jt_names:
+      load_policies: "AAC - Load OPA Policies"
       manage: "AWS Lab - Manage Instances"
       rhel9: "CIS RHEL 9 Compliance Assessment"
       ubuntu: "CIS Ubuntu 22.04 Assessment"
@@ -132,6 +141,18 @@
       loop_control:
         label: "{{ item.id }}"
 
+    - name: Node — load the policies into OPA (first, so every assessment has an engine that can answer)
+      ansible.builtin.uri:
+        url: "{{ _api }}/workflow_job_templates/{{ wf_id }}/workflow_nodes/"
+        method: POST
+        headers: "{{ _headers }}"
+        validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+        body_format: json
+        body: "{{ {'unified_job_template': (jt.load_policies | int)} }}"
+        status_code: [201]
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+      register: _load
+
     - name: Node — start the AWS lab
       ansible.builtin.uri:
         url: "{{ _api }}/workflow_job_templates/{{ wf_id }}/workflow_nodes/"
@@ -180,6 +201,17 @@
       no_log: "{{ aac_no_log | default(true) | bool }}"
       loop: "{{ assessment_keys }}"
       register: _assess
+
+    - name: Edge — load policies → start (success only; a failed load starts nothing)
+      ansible.builtin.uri:
+        url: "{{ _api }}/workflow_job_template_nodes/{{ _load.json.id | int }}/success_nodes/"
+        method: POST
+        headers: "{{ _headers }}"
+        validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+        body_format: json
+        body: "{{ {'id': (_start.json.id | int)} }}"
+        status_code: [204]
+      no_log: "{{ aac_no_log | default(true) | bool }}"
 
     - name: Edges — start → each assessment (success)
       ansible.builtin.uri:
@@ -253,6 +285,6 @@
     - name: Rebuilt
       ansible.builtin.debug:
         msg: >-
-          Workflow '{{ wf_name }}' ({{ wf_id }}): start → {{ assessment_keys | join(', ') }} → (always, all converge) stop;
+          Workflow '{{ wf_name }}' ({{ wf_id }}): load policies → start → {{ assessment_keys | join(', ') }} → (always, all converge) stop;
           start → (failure) stop. Schedule '{{ cis_wf_schedule_name }}' (id {{ _schedule.json.id }}),
           enabled={{ cis_wf_schedule_enabled | bool }}, {{ cis_wf_rrule }}
