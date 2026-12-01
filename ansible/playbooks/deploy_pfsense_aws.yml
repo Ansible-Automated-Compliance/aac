@@ -1,11 +1,15 @@
 ---
 # deploy_opnsense_container.yml — Deploy OPNsense firewall as a Podman container
 #
-# Runs OPNsense (pfSense-compatible) as a container on the AAC host.
-# SSH exposed on port 2223. The cis_pfsense.rego policy assesses it.
+# Runs a SIMULATED OPNsense (pfSense-compatible) firewall as a container on the
+# AAC host: a container that holds the device's configuration documents. The
+# cis_pfsense policy assesses it. It is a stand-in for labs and demos. A real
+# pfSense or OPNsense is read with the pfsensible.core collection or the
+# device's own API, and the same policy applies.
 #
-# After deployment:
-#   ssh root@<aac-host> -p 2223   (password: opnsense — change immediately)
+# The container runs no SSH service, has no account password and publishes no
+# port. The assessment reads it with podman exec from the host that owns it.
+# (Earlier versions set a root password in this file and published SSH on 2223.)
 #
 # AAP Job Template: "Deploy pfSense on AWS"  (reused — no AWS needed)
 # Credentials: AAC Build Host (aapuser1) (ID 9)
@@ -21,25 +25,23 @@
 
   vars:
     opnsense_container_name: "opnsense-fw-01"
-    opnsense_base_image:     "docker.io/debian:bookworm-slim"
+    opnsense_base_image:     "registry.access.redhat.com/ubi9/ubi-minimal:latest"
     opnsense_local_image:    "localhost/opnsense-sim:latest"
-    opnsense_ssh_port:       2223
     opnsense_config_dir:     "/home/aapuser1/aac-opnsense"
 
-    # Containerfile — Debian base with openssh + pfSense-compatible config structure
+    # Containerfile: UBI 9 minimal with a pfSense-compatible config structure.
     opnsense_containerfile: |
-      FROM docker.io/debian:bookworm-slim
-      RUN apt-get update -qq && \
-          apt-get install -y --no-install-recommends openssh-server php-cli libxml2-utils && \
-          mkdir -p /run/sshd /cf/conf && \
-          echo 'root:opnsense' | chpasswd && \
-          sed -i 's/#PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config && \
-          sed -i 's/#PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+      FROM {{ opnsense_base_image }}
+      RUN microdnf install -y openssh-server && microdnf clean all && \
+          mkdir -p /cf/conf /usr/local/opnsense/version && \
+          sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config && \
+          sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
       COPY config.xml /cf/conf/config.xml
       COPY config.json /cf/conf/config.json
       COPY version /usr/local/opnsense/version/core
-      EXPOSE 22
-      CMD ["/usr/sbin/sshd", "-D", "-e"]
+      # openssh-server is installed only for its sshd_config, which the CIS
+      # audit reads as a file. No SSH service runs.
+      CMD ["sleep", "infinity"]
 
     # pfSense/OPNsense-compatible config.xml for CIS assessment
     opnsense_config_xml: |
@@ -176,7 +178,7 @@
         dest: "{{ opnsense_config_dir }}/version"
         mode: '0644'
 
-    - name: Pull Debian base image
+    - name: Pull the base image
       shell: podman pull {{ opnsense_base_image }}
       changed_when: true
 
@@ -195,17 +197,16 @@
         podman run -d \
           --name {{ opnsense_container_name }} \
           --restart=always \
-          -p {{ opnsense_ssh_port }}:22 \
           {{ opnsense_local_image }}
       changed_when: true
 
-    - name: Wait for SSH to be available
-      wait_for:
-        host: "{{ aac_host }}"
-        port: "{{ opnsense_ssh_port }}"
-        delay: 5
-        timeout: 60
-        state: started
+    - name: Confirm the device answers through podman exec
+      command: podman exec {{ opnsense_container_name }} test -r /cf/conf/config.json
+      changed_when: false
+      register: _device_ready
+      retries: 6
+      delay: 5
+      until: _device_ready.rc == 0
 
     - name: Generate user-level systemd unit for auto-restart on boot
       shell: |
@@ -224,8 +225,7 @@
           - "  OPNsense Firewall Container Deployed"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "  Container : {{ opnsense_container_name }}"
-          - "  SSH       : ssh root@{{ aac_host }} -p {{ opnsense_ssh_port }}"
-          - "  Password  : opnsense  (change immediately)"
+          - "  Access    : podman exec {{ opnsense_container_name }} ... (no SSH service, no password, no published port)"
           - "  Config    : {{ opnsense_config_dir }}/config.xml"
           - "  Note      : pfSense-compatible config — cis_pfsense.rego applies"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
