@@ -30,6 +30,12 @@
 # since been reused for other objects). Idempotent: existing nodes of THIS
 # workflow are removed and the graph is rebuilt.
 #
+# Schedule: the workflow is named for Friday and had no schedule, so it ran only
+# when someone remembered to launch it (on the lab it lapsed for three weeks).
+# This playbook now creates, or converges, one weekly schedule on the workflow.
+# Change the time with cis_wf_rrule, or set cis_wf_schedule_enabled=false to
+# keep the schedule defined but switched off.
+#
 # Inputs: aap_url, aap_token (AAP Token (extra_vars) credential inside AAP).
 
 - name: Rebuild CIS Compliance Workflow
@@ -48,6 +54,11 @@
       vyos: "CIS VyOS Assessment"
       pfsense: "CIS pfSense Assessment"
     assessment_keys: [rhel9, ubuntu, windows, amazon, vyos, pfsense]
+    # Fridays 15:00 UTC. Keep it clear of any job that stops the same hosts
+    # (the nightly lab pipeline runs at 04:00 UTC).
+    cis_wf_schedule_name: "Friday CIS Compliance - Full Assessment (weekly)"
+    cis_wf_rrule: "DTSTART:20261204T150000Z RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=FR"
+    cis_wf_schedule_enabled: true
     _api: >-
       {{ ((lookup('env', 'CONTROLLER_HOST') | default(lookup('env', 'AWX_HOST'), true))
           if (lookup('env', 'JOB_ID') | length > 0) else (aap_url | default('')))
@@ -209,6 +220,39 @@
       loop_control:
         label: "{{ item.item }}"
 
+    # ── Schedule: create, or converge the existing one ───────────────────
+
+    - name: Check whether the weekly schedule exists
+      ansible.builtin.uri:
+        url: "{{ _api }}/workflow_job_templates/{{ wf_id }}/schedules/?name={{ cis_wf_schedule_name | urlencode }}"
+        headers: "{{ _headers }}"
+        validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+      register: _schedule_check
+      failed_when: _schedule_check.json.count > 1
+
+    - name: Create or update the weekly schedule
+      ansible.builtin.uri:
+        url: >-
+          {{ _api ~ '/schedules/' ~ _schedule_check.json.results[0].id ~ '/'
+             if _schedule_check.json.count == 1
+             else _api ~ '/workflow_job_templates/' ~ wf_id ~ '/schedules/' }}
+        method: "{{ 'PATCH' if _schedule_check.json.count == 1 else 'POST' }}"
+        headers: "{{ _headers }}"
+        validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+        body_format: json
+        body:
+          name: "{{ cis_wf_schedule_name }}"
+          description: "Weekly CIS assessment of the lab hosts ({{ cis_wf_rrule }})"
+          enabled: "{{ cis_wf_schedule_enabled | bool }}"
+          rrule: "{{ cis_wf_rrule }}"
+        status_code: [200, 201]
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+      register: _schedule
+
     - name: Rebuilt
       ansible.builtin.debug:
-        msg: "Workflow '{{ wf_name }}' ({{ wf_id }}): start → {{ assessment_keys | join(', ') }} → (always, all converge) stop; start → (failure) stop"
+        msg: >-
+          Workflow '{{ wf_name }}' ({{ wf_id }}): start → {{ assessment_keys | join(', ') }} → (always, all converge) stop;
+          start → (failure) stop. Schedule '{{ cis_wf_schedule_name }}' (id {{ _schedule.json.id }}),
+          enabled={{ cis_wf_schedule_enabled | bool }}, {{ cis_wf_rrule }}
