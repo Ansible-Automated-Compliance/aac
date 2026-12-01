@@ -21,7 +21,9 @@
 
   vars_files:
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
-    - ../vars/site_config.yml
+    # Optional: site_config.yml is not in an AAP project checkout. The only
+    # value used from it is the syslog target written into the simulated config.
+    - [ "../vars/site_config.yml", "../vars/empty_fallback.yml" ]
 
   vars:
     opnsense_container_name: "opnsense-fw-01"
@@ -97,7 +99,7 @@
         </snmpd>
         <syslogd>
           <enable>1</enable>
-          <remoteserver>{{ syslog_server | default(aac_host) }}</remoteserver>
+          <remoteserver>{{ syslog_server | default(aac_host | default('syslog.example.com')) }}</remoteserver>
           <remoteserver2></remoteserver2>
         </syslogd>
         <unbound>
@@ -138,7 +140,7 @@
           ]
         },
         "snmpd": {"enable": "1", "rocommunity": "public"},
-        "syslogd": {"enable": "1", "remoteserver": "{{ syslog_server | default(aac_host) }}:514"},
+        "syslogd": {"enable": "1", "remoteserver": "{{ syslog_server | default(aac_host | default('syslog.example.com')) }}:514"},
         "unbound": {"enable": "on"},
         "vulnerability_scan": {"performed": true},
         "vulnerable_packages": [],

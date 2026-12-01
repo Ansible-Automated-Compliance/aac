@@ -20,7 +20,9 @@
 
   vars_files:
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
-    - ../vars/site_config.yml
+    # Optional: site_config.yml is not in an AAP project checkout. The only
+    # value used from it is the syslog target written into the simulated config.
+    - [ "../vars/site_config.yml", "../vars/empty_fallback.yml" ]
 
   vars:
     vyos_container_name: "vyos-router-01"
@@ -60,7 +62,7 @@
               server pool.ntp.org
           }
           syslog {
-              host {{ syslog_server | default(aac_host) }} {
+              host {{ syslog_server | default(aac_host | default('syslog.example.com')) }} {
                   facility all {
                       level info
                   }
@@ -124,7 +126,7 @@
             }
           },
           "ntp": {"server": {"time.cloudflare.com": {}, "pool.ntp.org": {}}},
-          "syslog": {"host": {"{{ syslog_server | default(aac_host) }}": {"facility": {"all": {"level": "info"}}}}},
+          "syslog": {"host": {"{{ syslog_server | default(aac_host | default('syslog.example.com')) }}": {"facility": {"all": {"level": "info"}}}}},
           "console": {"device": {"ttyS0": {"speed": "115200"}}}
         },
         "service": {
