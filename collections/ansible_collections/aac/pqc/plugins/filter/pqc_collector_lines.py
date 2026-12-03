@@ -82,6 +82,9 @@ _TAG_PROTOCOL = {
     "mypubkey": "other",
 }
 
+# No algorithm name, key type, store path or command name this collector reports needs these characters.
+_UNSAFE_FIELD = re.compile(r"""[{}()'"`$<>;]|[^\x20-\x7e]""")
+
 
 class _Out(object):
     """Collects protocol lines; every device string goes through nm()."""
@@ -91,13 +94,34 @@ class _Out(object):
         self._seen = set()
 
     def add(self, line):
+        # Every line leaves through here, the ones this plugin builds and the ones it passes through.
+        # A field that could be read as a template or a call (braces, parentheses, quotes, backtick, $, <, >,
+        # ;) or that holds a non-printable byte is
+        # replaced by unsafe:<hash> and noted, so no text a device or host chose can reach the
+        # templating engine as an expression. The row stays; the policy reports the name as unrecognised.
+        fields = str(line).split("|")
+        tag = fields[0]
+        clean = []
+        hit = False
+        for f in fields:
+            if _UNSAFE_FIELD.search(f):
+                hit = True
+                clean.append("unsafe:" + hashlib.sha256(f.encode("utf-8", "replace")).hexdigest()[:16])
+            else:
+                clean.append(f)
+        if hit:
+            note = "unsafe_name|%s" % (tag if re.fullmatch(r"[a-z0-9_]{1,32}", tag) else "line")
+            if note not in self._seen:
+                self._seen.add(note)
+                self.lines.append(note)
+        line = "|".join(clean)
         if line not in self._seen:
             self._seen.add(line)
             self.lines.append(line)
 
     def nm(self, value, tag):
         value = "" if value is None else str(value).strip()
-        if "|" in value or re.search(r"[^\x20-\x7e]", value):
+        if "|" in value or _UNSAFE_FIELD.search(value):
             self.add("unsafe_name|%s" % tag)
             return "unsafe:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:16]
         return value
@@ -640,7 +664,22 @@ def pqc_collector_lines(raw, platform):
     if platform not in PARSERS:
         raise ValueError("pqc_collector_lines: no parser for platform %r (have: %s)"
                          % (platform, ", ".join(sorted(PARSERS))))
-    return PARSERS[platform](raw)
+    return _mark_unsafe(PARSERS[platform](raw))
+
+
+def _mark_unsafe(lines):
+    """Return the lines marked unsafe for Ansible's templating.
+
+    The input arrives from a module result, which Ansible marks unsafe so that it is never
+    templated. Rebuilding strings in a filter drops that mark, so it is put back here: these
+    lines are data from a device or host and must never be evaluated as a Jinja expression.
+    Outside Ansible (the unit tests import this file directly) there is nothing to mark.
+    """
+    try:
+        from ansible.utils.unsafe_proxy import wrap_var
+    except ImportError:
+        return lines
+    return wrap_var(lines)
 
 
 class FilterModule(object):

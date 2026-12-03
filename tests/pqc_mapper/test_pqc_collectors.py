@@ -242,6 +242,39 @@ def test_hostile_device_string_is_hashed_not_copied():
     assert any(l.startswith("alg|ssh:kex|key_establishment|unsafe:") for l in lines)
 
 
+HOSTILE = "{{ lookup('pipe', 'id') }}"
+
+
+def test_template_text_from_a_device_never_leaves_the_parser():
+    """A device or host chooses the text it prints. Nothing that could be read as a Jinja expression may
+    come out of the filter: every field holding a brace is replaced by unsafe:<hash> and noted."""
+    ios = {
+        "show ip ssh": "KEX Algorithms:%s,ecdh-sha2-nistp384\nHostkey Algorithms:%s\n" % (HOSTILE, HOSTILE),
+        "show crypto ikev2 proposal": " IKEv2 proposal: %s\n     Encryption : %s\n     DH Group   : DH_GROUP_384_ECP/Group 20\n" % (HOSTILE, HOSTILE),
+    }
+    win = [
+        "suite|%s" % HOSTILE, "curve|%s" % HOSTILE, "cert|Cert:\\LocalMachine\\My\\AB|%s|2048||%s" % (HOSTILE, HOSTILE),
+        "kex|%s" % HOSTILE, "info|%s" % HOSTILE, "sshkey|%s|RSA|2048" % HOSTILE, "missing_cmd|%s" % HOSTILE,
+        "{%% set x = 1 %%}|a|b", "end:ok",
+    ]
+    for lines in (lines_for(ios, "ios"), lines_for(win, "windows")):
+        assert lines, "the parser returned nothing"
+        assert not any("{" in l or "}" in l for l in lines), [l for l in lines if "{" in l or "}" in l]
+        assert not any("lookup" in l for l in lines)
+        assert any(l.startswith("unsafe_name|") for l in lines)
+
+
+def test_filter_output_is_marked_unsafe_for_ansible():
+    """Rebuilding strings in a filter drops Ansible's unsafe mark; the filter must put it back."""
+    pytest.importorskip("ansible", reason="ansible-core is not installed here")
+    from ansible.utils.unsafe_proxy import AnsibleUnsafe
+
+    out = plugin.pqc_collector_lines(_ios_raw("ios_legacy"), "ios")
+    assert len(out) > 0 and all(isinstance(l, AnsibleUnsafe) for l in out)
+    out = plugin.pqc_collector_lines(_windows_raw("windows_legacy"), "windows")
+    assert len(out) > 0 and all(isinstance(l, AnsibleUnsafe) for l in out)
+
+
 def test_unknown_platform_is_refused():
     with pytest.raises(ValueError):
         lines_for({}, "nxos")
