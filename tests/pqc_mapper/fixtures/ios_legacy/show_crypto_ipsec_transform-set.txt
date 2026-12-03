@@ -1,0 +1,12 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+Transform set default: { esp-aes esp-sha-hmac  }
+   will negotiate = { Transport,  },
+
+Transform set TS-AES128: { esp-aes 128 esp-sha256-hmac  }
+   will negotiate = { Tunnel,  },
+
+Transform set TS-AES256-OLDFORM: { esp-256-aes esp-sha-hmac  }
+   will negotiate = { Tunnel,  },
+
+Transform set TS-3DES: { esp-3des esp-md5-hmac  }
+   will negotiate = { Tunnel,  },

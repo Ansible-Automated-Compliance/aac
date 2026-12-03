@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added — PQC Readiness: Windows and Cisco IOS / IOS-XE collectors
+
+- "AAC - PQC Readiness Assessment" now reads Linux hosts, Windows hosts and Cisco IOS / IOS-XE devices, choosing the collector from the inventory (`ansible_network_os: cisco.ios.ios`, otherwise `ansible_os_family`). Windows (`ansible/tasks/collect_pqc_windows_facts.yml`, `ansible.windows.win_powershell`, read-only): Schannel cipher suites, ECC curves and protocol versions, the certificates in `Cert:\LocalMachine\My`, the RDP and WinRM HTTPS listener certificates, OpenSSH for Windows. IOS (`ansible/tasks/collect_pqc_ios_facts.yml`, `cisco.ios.ios_command`, show commands only): SSH algorithm lists, key pairs, IKEv2 proposals, IKEv1 policies, IPsec transform sets, PKI certificates, the HTTPS server. Device text is parsed on the controller by the new `aac.pqc` collection (`aac.pqc.pqc_collector_lines`), which renames to the policy's spellings (IKE group numbers by the IANA registry, size-first AES names, HMAC names) and never classifies; other network operating systems are added there as sibling parsers. **Not run against a real Windows host or Cisco device: the parsers are tested against documentation-derived fixtures** (`tests/pqc_mapper/test_pqc_collectors.py`, through the mapper and the policy). Doc: `docs/frameworks/PQC_READINESS.md` v1.1.
+- `aac-compliance-ee` gains `cisco.ios`, `ansible.netcommon` and `ansible-pylibssh`. An image built before this change must be rebuilt before an IOS device can be read.
+
+### Changed — PQC Readiness: the profile is required; TLS 1.3 support is a fact
+
+- **The job now fails at the start unless the profile is stated.** The policy requires `input.pqc.profile` (`general`, `federal` or `nss`) and reports an absent one as a finding. The seeded survey asks for `pqc_profile` with no default; it may instead be `pqc_attestations.profile`. Re-run "AAC - Seed PQC Readiness Template" to get the survey question; a schedule or workflow that launches the template must pass `pqc_profile`.
+- New attestation `pqc_attestations.federal.tls_1_3_supported` (OMB M-26-15 section 4), in `pqc_attestations.yml.example`. Where a collector measures an endpoint without TLS 1.3 (Linux `openssl s_client -tls1_3` on the probed ports, Windows Schannel, the IOS HTTPS server) the fact is false for that target whatever was attested; a measured "supported" is recorded in `system_info.tls_1_3_measured` and does not replace the attestation.
+- The play no longer runs with `become` at play level (only the Linux collector task does) and gathers a minimal fact subset per platform; the report timestamp comes from the controller.
+- These changes take effect with a policy library that has the required-profile contract (rego library `fix/pqc-readiness` and later). The `policies/` pin is not moved by this change.
+
 ### Changed — policy library pinned to `60e7cc9f` (from `98c3291f`, 57 library commits)
 
 **Results change with this pin. Read this before you update.** The collector changes this pin needs are in the same release: numeric limits sent as numbers and reports read by their own counts (the entries below), and the PQC collector change.

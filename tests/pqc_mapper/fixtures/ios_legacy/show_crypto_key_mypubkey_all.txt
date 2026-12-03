@@ -1,0 +1,19 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+% Key pair was generated at: 10:21:42 UTC Apr 14 2026
+Key name: rtr-01.example.net
+Key type: RSA KEYS      2048 bits
+ Storage Device: private-config
+ Usage: General Purpose Key
+ Key is not exportable. Redundancy enabled.
+ Key Data:
+  30820122 300D0609 2A864886 F70D0101 01050003 82010F00 3082010A 02820101
+  [..truncated..]
+  9F020301 0001
+% Key pair was generated at: 10:03:05 UTC Apr 14 2026
+Key name: ecKey
+Key type: EC KEYS      p256 curve
+ Storage Device: private-config
+ Usage: Signature Key
+ Key is not exportable. Redundancy enabled.
+ Key Data:
+  [..truncated..]

@@ -1,11 +1,22 @@
 ---
 # PQC Readiness assessment (EO 14412 / OMB M-26-15, NIST IR 8547, FIPS 203/204/205,
-# CNSA 2.0) for Linux hosts, using the Rego library's frameworks/federal/pqc.
+# CNSA 2.0) for Linux hosts, Windows hosts and Cisco IOS / IOS-XE devices, using
+# the Rego library's frameworks/federal/pqc.
 #
-# Collect  — ../tasks/collect_pqc_crypto_facts.yml: the host's certificates,
-#            SSH host keys, sshd's effective key exchange and the key-exchange
-#            group its TLS listeners negotiate (read-only; names and algorithms
-#            only, no key material)
+# Collect  — one collector per platform, all read-only, all emitting the same
+#            line protocol (names and algorithms only, no key material):
+#              Linux    ../tasks/collect_pqc_crypto_facts.yml   certificates, SSH host
+#                       keys, sshd key exchange, TLS listener groups and TLS 1.3
+#              Windows  ../tasks/collect_pqc_windows_facts.yml  Schannel suites, curves
+#                       and protocols, machine certificates, RDP and WinRM HTTPS
+#                       listener certificates, OpenSSH for Windows
+#              IOS      ../tasks/collect_pqc_ios_facts.yml      show commands: SSH, key
+#                       pairs, IKEv2, IKEv1, IPsec transforms, PKI certificates, HTTPS
+#            The platform is taken from the inventory: ansible_network_os
+#            cisco.ios.ios selects IOS (no setup module is run on a network
+#            device); otherwise ansible_os_family from a minimal fact gather
+#            selects Windows or Linux. pqc_platform (linux | windows | ios) as a
+#            host or extra var overrides the detection.
 # Map      — ../tasks/pqc_build_opa_input.yml: collector lines + the site's
 #            attestations (ansible/vars/pqc_attestations.yml) → input.pqc.*
 #            (never fabricates; absent attestations stay absent)
@@ -14,12 +25,21 @@
 # Store    — compliance_results + a CAA row, every number from OPA's report
 #
 # AAP Job Template: "AAC - PQC Readiness Assessment"
-# Credentials: Compliance SSH Credential (machine), Ansible Vault
+# Credentials: Ansible Vault, plus the machine credential of the platform in the
+#   LIMIT (SSH for Linux, WinRM for Windows, network for IOS). One job, one
+#   platform credential: launch once per platform, or keep the connection
+#   variables per group in the inventory.
+# Inventory: Windows hosts carry their WinRM connection variables; IOS devices carry
+#   ansible_connection: ansible.netcommon.network_cli and
+#   ansible_network_os: cisco.ios.ios.
 # Survey / extra_vars:
-#   pqc_tls_probe_ports   — local TLS ports to probe when listening (default
+#   pqc_profile           — REQUIRED: general | federal | nss. The policy requires
+#                           input.pqc.profile; there is no default. May instead be
+#                           stated as pqc_attestations.profile.
+#   pqc_tls_probe_ports   — Linux: local TLS ports to probe when listening (default
 #                           443 636 6443 8443 9443); integers only
-#   pqc_extra_cert_dirs   — directories of *.crt / *.pem to read in addition to
-#                           /etc/pki/tls/certs
+#   pqc_extra_cert_dirs   — Linux: directories of *.crt / *.pem to read in addition
+#                           to /etc/pki/tls/certs
 #   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
 #                           system context for the hosts assessed (per host or
 #                           group); see ansible/vars/pqc_attestations.yml.example
@@ -30,25 +50,25 @@
 # ("AAC - Load OPA Policies") and have `pqc: compliance` in opa_framework_map
 # (ansible/vars/site_config.yml.example carries it).
 #
-# Scoring: the policy reports controls_evaluated (10, 14 or 18 by profile) and
-# a violation list in which the data-driven checks produce one entry per asset.
+# Scoring: the policy reports controls_evaluated for the profile and a violation
+# list in which the data-driven checks produce one entry per asset.
 # failed_controls is capped at controls_evaluated, so a host with many
 # quantum-vulnerable assets scores 0% on that control class rather than a
 # negative number; the asset counts themselves are stored in metadata.
 
-- name: PQC Readiness Assessment (Linux hosts)
+- name: PQC Readiness Assessment (Linux, Windows, Cisco IOS / IOS-XE)
   hosts: all
-  gather_facts: yes
-  become: yes
+  # Facts are gathered below, per platform: a network device has no setup module.
+  gather_facts: false
 
   vars:
     framework: pqc
     report_dir: "{{ playbook_dir }}/../../reports"
-    timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
     pqc_policy_label: "PQC Readiness"
     pqc_policy_version: "PQC Readiness v1.1 (FIPS 203/204/205, NIST IR 8547, EO 14412, OMB M-26-15, CNSA 2.0)"
     pqc_tls_probe_ports: [443, 636, 6443, 8443, 9443]
     pqc_extra_cert_dirs: []
+    pqc_ios_network_os: ["cisco.ios.ios", "ios"]
     # pg_* come from the profile / site_config.yml; the store role maps them.
     _severity_by_source:
       "PQC Crypto-Agility": medium
@@ -96,11 +116,35 @@
           and vault_secrets.yml in the checkout, or pass them as extra_vars / a credential
           (site_config.yml.example maps pqc to the compliance engine).
 
+    # The policy requires input.pqc.profile and the mapper has no default, so the
+    # job stops here, before any target is read, when the profile was not stated.
+    - name: Require the assessment profile (general, federal or nss)
+      vars:
+        _survey: "{{ pqc_profile | default('', true) | string }}"
+        _attested: "{{ (pqc_attestations | default({})).profile | default('', true) | string }}"
+      ansible.builtin.assert:
+        that:
+          - (_survey or _attested) in ['general', 'federal', 'nss']
+          - not (_survey and _attested) or _survey == _attested
+        fail_msg: >-
+          The PQC profile is not stated, is not one of general / federal / nss, or is stated
+          twice with different values (pqc_profile='{{ _survey }}',
+          pqc_attestations.profile='{{ _attested }}'). Set pqc_profile in the survey or as an
+          extra var: general = inventory, algorithm and agility checks; federal = + EO 14412 /
+          OMB M-26-15 / NIST IR 8547 timeline; nss = + CNSA 2.0. There is no default: the
+          policy treats an unstated profile as a finding, and which obligations apply is the
+          programme owner's statement to make.
+
     - name: Refuse non-numeric TLS probe ports
       ansible.builtin.assert:
         that:
           - pqc_tls_probe_ports | map('string') | map('regex_search', '^[0-9]{1,5}$') | select('none') | list | length == 0
         fail_msg: "pqc_tls_probe_ports must be a list of integers (got {{ pqc_tls_probe_ports }})"
+
+    - name: Fix the run timestamps
+      ansible.builtin.set_fact:
+        timestamp: "{{ now(utc=true).strftime('%Y%m%dT%H%M%S') }}"
+        assessment_timestamp: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
 
     - name: Ensure report directory exists
       file:
@@ -108,11 +152,50 @@
         state: directory
         mode: '0755'
       delegate_to: localhost
-      become: no
       run_once: true
 
-    - name: Collect the host cryptographic inventory
-      include_tasks: ../tasks/collect_pqc_crypto_facts.yml
+    # ── which collector reads this target ────────────────────────────────────
+    - name: Gather minimal facts (hosts only; a network device has no setup module)
+      ansible.builtin.setup:
+        gather_subset: ["!all", "min"]
+      when:
+        - pqc_platform is not defined
+        - (ansible_network_os | default('', true)) | length == 0
+
+    - name: Choose the collector by platform
+      ansible.builtin.set_fact:
+        pqc_platform_resolved: >-
+          {{ pqc_platform if pqc_platform is defined
+             else ('ios' if (ansible_network_os | default('', true)) in pqc_ios_network_os
+             else ('unsupported_network_os' if (ansible_network_os | default('', true)) | length > 0
+             else ('windows' if (ansible_os_family | default('')) == 'Windows' else 'linux'))) }}
+
+    - name: Refuse a platform this playbook has no collector task for
+      ansible.builtin.assert:
+        that:
+          - pqc_platform_resolved in ['linux', 'windows', 'ios']
+        fail_msg: >-
+          {{ inventory_hostname }}: platform '{{ pqc_platform_resolved }}'
+          (ansible_network_os='{{ ansible_network_os | default('') }}'). This playbook ships
+          collector tasks for Linux, Windows and cisco.ios.ios. Another network OS is read
+          with its own command module (cisco.nxos.nxos_command, cisco.asa.asa_command,
+          junipernetworks.junos.junos_command) and a sibling parser registered in
+          aac.pqc.pqc_collector_lines; the mapper and the policy do not change.
+
+    - name: Collect the cryptographic inventory (Linux)
+      ansible.builtin.include_tasks:
+        file: ../tasks/collect_pqc_crypto_facts.yml
+        apply:
+          become: true
+      when: pqc_platform_resolved == 'linux'
+
+    - name: Collect the cryptographic inventory (Windows)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_windows_facts.yml
+      when: pqc_platform_resolved == 'windows'
+
+    - name: Collect the cryptographic inventory (Cisco IOS / IOS-XE)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_ios_facts.yml
+      when: pqc_platform_resolved == 'ios'
 
     - name: Build PQC OPA input from collected facts and attestations
       include_tasks: ../tasks/pqc_build_opa_input.yml
@@ -124,16 +207,17 @@
         that:
           - opa_input.system_info.collector_ok | bool
         fail_msg: >-
-          The crypto inventory collector on {{ inventory_hostname }} did not end in end:ok
-          (notes: {{ opa_input.system_info.collector_notes }}; rc={{ pqc_raw.rc | default('n/a') }}).
-          Refusing to store a result built on partial evidence. Is openssl installed?
+          The crypto inventory collector ({{ pqc_platform_resolved }}) on {{ inventory_hostname }}
+          did not end in end:ok (notes: {{ opa_input.system_info.collector_notes }};
+          rc={{ pqc_raw.rc | default('n/a') }}). Refusing to store a result built on partial
+          evidence. Linux: is openssl installed? Windows: did Get-TlsCipherSuite and the
+          certificate store read run? IOS: did the credential run any of the show commands?
 
     - name: Save OPA input to local file
       copy:
         content: "{{ opa_input | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_{{ framework }}_facts_{{ timestamp }}.json"
       delegate_to: localhost
-      become: no
 
     - name: Resolve OPA endpoint
       include_tasks: ../tasks/resolve_opa_url.yml
@@ -155,7 +239,6 @@
         status_code: 200
       register: opa_response
       delegate_to: localhost
-      become: no
       failed_when: false
 
     - name: Refuse to fabricate a result when OPA did not answer
@@ -190,7 +273,6 @@
     - name: Extract report fields
       set_fact:
         compliance_result: "{{ opa_response.json.result }}"
-        assessment_timestamp: "{{ ansible_date_time.iso8601 }}"
         is_compliant: "{{ opa_response.json.result.compliant | default(false) | bool }}"
         total_controls: "{{ opa_response.json.result.controls_evaluated | int }}"
         failed_controls: "{{ [opa_response.json.result.violation_count | int, opa_response.json.result.controls_evaluated | int] | min }}"
@@ -209,7 +291,7 @@
               'framework': framework,
               'benchmark': pqc_policy_label,
               'benchmark_version': compliance_result.version | default(''),
-              'profile': compliance_result.profile | default('general'),
+              'profile': compliance_result.profile | default('not stated'),
               'opa_path': (opa_framework_path[framework] | default(framework)) ~ '/main/compliance_report'
             },
             'system_info': opa_input.system_info,
@@ -229,15 +311,15 @@
           } | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_{{ framework }}_report_{{ timestamp }}.json"
       delegate_to: localhost
-      become: no
 
     - name: Display compliance summary
       debug:
         msg: |
           ========================================
-          {{ pqc_policy_label }} — profile {{ compliance_result.profile | default('general') }}
+          {{ pqc_policy_label }} — profile {{ compliance_result.profile | default('not stated') }}
           ========================================
-          Hostname: {{ inventory_hostname }} ({{ ansible_distribution }} {{ ansible_distribution_version }}; openssl {{ opa_input.system_info.openssl_version }}; ML-KEM available: {{ opa_input.system_info.mlkem_available }}; crypto policy: {{ opa_input.system_info.crypto_policy }})
+          Target: {{ inventory_hostname }} ({{ pqc_platform_resolved }}{{ (' ' ~ ansible_distribution ~ ' ' ~ ansible_distribution_version) if ansible_distribution is defined else '' }}{{ ('; openssl ' ~ opa_input.system_info.openssl_version ~ '; ML-KEM available: ' ~ opa_input.system_info.mlkem_available ~ '; crypto policy: ' ~ opa_input.system_info.crypto_policy) if pqc_platform_resolved == 'linux' else '' }})
+          TLS 1.3 measured: {{ opa_input.system_info.tls_1_3_measured }}
           Inventory: {{ compliance_result.inventory_assets_total | default(0) }} assets, {{ compliance_result.inventory_assets_pqc | default(0) }} PQC, {{ compliance_result.inventory_assets_quantum_vulnerable | default(0) }} quantum-vulnerable
           Controls evaluated: {{ total_controls }} — violated: {{ failed_controls }} — violation entries: {{ pqc_violations | length }}
           Attestations on file: {{ 'yes (' ~ opa_input.system_info.attested_by ~ ')' if opa_input.system_info.attested_by else 'none' }}
@@ -262,7 +344,7 @@
         aac_result_failed_controls: "{{ failed_controls | int }}"
         aac_result_passed_controls: "{{ passed_controls | int }}"
         aac_result_compliance_pct:  "{{ compliance_score | float }}"
-        aac_result_metadata: "{{ {'hostname': inventory_hostname, 'distribution': ansible_distribution, 'distribution_version': ansible_distribution_version, 'assessment_time': assessment_timestamp, 'is_compliant': is_compliant, 'framework': framework, 'benchmark': pqc_policy_label, 'benchmark_version': compliance_result.version | default(''), 'profile': compliance_result.profile | default('general'), 'controls_evaluated': total_controls | int, 'violation_entries': pqc_violations | length, 'inventory_assets_total': compliance_result.inventory_assets_total | default(0), 'inventory_assets_pqc': compliance_result.inventory_assets_pqc | default(0), 'inventory_assets_quantum_vulnerable': compliance_result.inventory_assets_quantum_vulnerable | default(0), 'openssl_version': opa_input.system_info.openssl_version, 'mlkem_available': opa_input.system_info.mlkem_available, 'crypto_policy': opa_input.system_info.crypto_policy, 'fips_enabled': opa_input.system_info.fips_enabled, 'collector_notes': opa_input.system_info.collector_notes, 'attested_by': opa_input.system_info.attested_by, 'evaluation_endpoint': (opa_framework_path[framework] | default(framework)) ~ '/main/compliance_report'} }}"
+        aac_result_metadata: "{{ {'hostname': inventory_hostname, 'platform': pqc_platform_resolved, 'distribution': ansible_distribution | default(''), 'distribution_version': ansible_distribution_version | default(''), 'assessment_time': assessment_timestamp, 'is_compliant': is_compliant, 'framework': framework, 'benchmark': pqc_policy_label, 'benchmark_version': compliance_result.version | default(''), 'profile': compliance_result.profile | default('not stated'), 'controls_evaluated': total_controls | int, 'violation_entries': pqc_violations | length, 'inventory_assets_total': compliance_result.inventory_assets_total | default(0), 'inventory_assets_pqc': compliance_result.inventory_assets_pqc | default(0), 'inventory_assets_quantum_vulnerable': compliance_result.inventory_assets_quantum_vulnerable | default(0), 'openssl_version': opa_input.system_info.openssl_version, 'mlkem_available': opa_input.system_info.mlkem_available, 'crypto_policy': opa_input.system_info.crypto_policy, 'fips_enabled': opa_input.system_info.fips_enabled, 'collector_notes': opa_input.system_info.collector_notes, 'collector_info': opa_input.system_info.collector_info, 'tls_1_3_measured': opa_input.system_info.tls_1_3_measured, 'attested_by': opa_input.system_info.attested_by, 'evaluation_endpoint': (opa_framework_path[framework] | default(framework)) ~ '/main/compliance_report'} }}"
         aac_result_opa_server: "{{ opa_server_url }}"
         aac_caa_enabled: true
         aac_result_caa_framework_version: "{{ compliance_result.version | default('1.0') }}"
