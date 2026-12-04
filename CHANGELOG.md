@@ -15,6 +15,14 @@
 - **Numeric limits reach the policy as numbers.** The library now accepts a numeric limit only as a JSON number. `stig_linux_build_opa_input.yml` sent every `auditd_config.*` and `ssh_config.*` value as text, so RHEL-09-255095, RHEL-09-255100 and RHEL-09-653095 reported "evidence invalid" on every host; `oracle_db_build_opa_input.yml` sent the `dba_profiles` limits and `max_idle_time` as text (five more Open on the 19c fixture, 43 of 96 became 38). A value that is only digits is now sent as a number; words (`UNLIMITED`, `DEFAULT`, `email`), paths and values with a unit stay text and no key is dropped. `auditd_config.space_left` and `admin_space_left` stay text on purpose (the policy needs the `%`).
 - **STIG audit rules from their two sources.** `audit_rules` is now the loaded rules (`auditctl -l`, `auditd_active_rules_raw`) and the new `audit_rules_d` the uncommented lines of `/etc/audit/rules.d` (`auditd_ondisk_rules_raw`), each only when its block is complete. The one-text `auditd_rules_raw` (`auditctl -l || cat rules.d/*`) is no longer read, because the running list could silently be the on-disk file. `audit_rules_file` (`/etc/audit/audit.rules`) is not collected yet.
 - `tests/stig_mapper/test_mapper_typing.py` and `fixture_linux_min.json` keep the types and sources true.
+### Added — waivers carry a mitigation and can be held to site rules
+
+- Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.
+- The loader reads the waiver file under its own name, so entries and settings can each come from the file, the inventory or extra vars.
+
+### Fixed — a waived result leaked into the next result for the same host
+
+- `aac_store_results` kept the waiver outcome of an earlier call. When one result had a waived finding, the next result stored for the same host in the same play (another framework, or the stored-facts loop) was written with the first result's violations and metadata, and a later result with no violations failed the play. The outcome is now cleared on every call.
 
 ### Added — check mode for the playbooks that change managed hosts
 
