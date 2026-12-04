@@ -162,9 +162,9 @@ host_grub_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 1.4.x - Bootloader Security:**
-- **1.4.1**: Ensure bootloader password is set
-- **1.4.2**: Ensure bootloader config files are configured
-- **1.4.3**: Ensure authentication required for single user mode
+- **1.4.1**: whether a GRUB superuser password is defined, read from user.cfg, the main GRUB configuration and the GRUB defaults file
+- **1.4.2**: owner, group and mode of the GRUB configuration files and directories (including the EFI directory on UEFI hosts)
+- **1.4.3**: how rescue.service and emergency.service start (whether they go through sulogin) and whether the root account has a password set
 
 **Total: 3 controls**
 

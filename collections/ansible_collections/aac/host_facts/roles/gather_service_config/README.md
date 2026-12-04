@@ -255,39 +255,39 @@ host_service_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 1.1.23 - Disable Automounting:**
-- **1.1.23**: Ensure autofs services are not enabled
+- **1.1.23**: the systemd state of the autofs service
 
 **Section 2.1.x - Time Synchronization (2 controls):**
-- **2.1.1**: Ensure time synchronization is in use
-- **2.1.1.1**: Ensure chronyd is running and enabled
+- **2.1.1**: which of chronyd, ntpd and systemd-timesyncd are installed (rpm query) and the systemd state of each
+- **2.1.1.1**: the chrony package, the chronyd service state, and the server and pool directives parsed from /etc/chrony.conf
 
 **Section 2.2.x - Special Purpose Services (~20 controls):**
-- **2.2.1**: Ensure X Window System is not installed
-- **2.2.2**: Ensure Avahi Server is not installed
-- **2.2.3**: Ensure CUPS is not installed
-- **2.2.4**: Ensure DHCP Server is not installed
-- **2.2.5**: Ensure LDAP server is not installed
-- **2.2.6**: Ensure DNS server is not installed
-- **2.2.7**: Ensure FTP server is not installed
-- **2.2.8**: Ensure HTTP server is not installed
-- **2.2.9**: Ensure IMAP and POP3 server is not installed
-- **2.2.10**: Ensure Samba is not installed
-- **2.2.11**: Ensure HTTP Proxy Server is not installed
-- **2.2.12**: Ensure net-snmp is not installed
-- **2.2.13**: Ensure NIS server is not installed
-- **2.2.14**: Ensure telnet server is not installed
-- **2.2.15**: Ensure mail transfer agent is configured for local-only mode
-- **2.2.16**: Ensure rsync service is not installed
-- **2.2.17**: Ensure NFS is not installed
-- **2.2.18**: Ensure RPC is not installed
+- **2.2.1**: whether the X11 server packages in x11_packages are installed (rpm query)
+- **2.2.2**: the systemd state of the avahi-daemon service, from the unnecessary_services list
+- **2.2.3**: the systemd state of the cups service, from the unnecessary_services list
+- **2.2.4**: the systemd state of the dhcpd service, from the unnecessary_services list
+- **2.2.5**: the systemd state of the slapd service, from the unnecessary_services list
+- **2.2.6**: the systemd state of the bind service, from the unnecessary_services list
+- **2.2.7**: the systemd state of the vsftpd service, from the unnecessary_services list
+- **2.2.8**: whether the web server packages are installed (rpm query), plus the systemd state of httpd
+- **2.2.9**: the systemd state of the dovecot service, from the unnecessary_services list
+- **2.2.10**: the systemd state of the smb service, from the unnecessary_services list
+- **2.2.11**: the systemd state of the squid service, from the unnecessary_services list
+- **2.2.12**: the systemd state of the snmpd service, from the unnecessary_services list
+- **2.2.13**: the systemd state of the ypserv service, from the unnecessary_services list
+- **2.2.14**: the systemd state of the telnet.socket service, from the unnecessary_services list
+- **2.2.15**: the installed MTA packages and the systemd state of the MTA service, compared with acceptable_mta
+- **2.2.16**: the systemd state of the rsyncd service, from the unnecessary_services list
+- **2.2.17**: the systemd state of the nfs-server service, from the unnecessary_services list
+- **2.2.18**: the systemd state of the rpcbind service, from the unnecessary_services list
 
 **Section 2.3.x - Service Clients (~7 controls):**
-- **2.3.1**: Ensure NIS Client is not installed
-- **2.3.2**: Ensure rsh client is not installed
-- **2.3.3**: Ensure talk client is not installed
-- **2.3.4**: Ensure telnet client is not installed
-- **2.3.5**: Ensure LDAP client is not installed
-- **2.3.6**: Ensure TFTP client is not installed
+- **2.3.1**: whether the ypbind package is installed (rpm query), from the unnecessary_client_packages list
+- **2.3.2**: whether the rsh package is installed (rpm query), from the unnecessary_client_packages list
+- **2.3.3**: whether the talk package is installed (rpm query), from the unnecessary_client_packages list
+- **2.3.4**: whether the telnet package is installed (rpm query), from the unnecessary_client_packages list
+- **2.3.5**: not in the default unnecessary_client_packages list; add the LDAP client package name to that list and it is queried like the others (rpm query)
+- **2.3.6**: whether the tftp package is installed (rpm query), from the unnecessary_client_packages list
 
 **Total: ~30 controls**
 
