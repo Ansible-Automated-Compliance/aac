@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added — PQC collector sends row context, the assessment date and host evidence (policy module v1.1)
+
+- `collect_pqc_crypto_facts.yml`: the TLS probe reads the key-exchange group and not the key type (OpenSSL 3.5 prints "Peer Temp Key"), and each TLS listener gets a second probe that offers only `X25519MLKEM768`; the `tls` line carries the result (`negotiated`, `refused` or `no`).
+- `pqc_build_opa_input.yml`: every inventory row carries `protocol`; TLS rows carry `client_offered_pqc`; rows carry `criticality`, `system` and `data_lifetime_years` when the site declares `pqc_system_criticality`, `pqc_system_id` and `pqc_data_lifetime_years`; the input carries `assessment_date` and, on hosts with a system-wide cryptographic policy, `host.crypto_policy`, `host.pqc_capable` and `host.openssl_version`.
+- `pqc_attestations.yml.example`: `federal.tls_1_3_supported` added, the system context variables documented, and the note that an absent profile means "general" removed (the profile is required).
+- Additive: a library pinned before module v1.1 ignores the new fields.
+
 ### Fixed — stored results: the policy's own counts, the IEC 62443 report, stored-facts profiles
 
 - **Generic framework store.** `generic_framework_assessment.yml` derived `passed`, `failed` and the percentage from the number of findings (`total_controls - violation_count`). The library fixes `total_controls` as a property of the standard and counts distinct failed controls, so a report with more findings than controls stored a negative passed count and percentage (306 findings over 55 controls: passed -251, percentage -456.4). It now stores the report's own `total_controls`, `passed_controls` and `failed_controls`, fails the job naming the framework and the missing field when the report does not state them, stores a null `compliance_percentage` as NULL (never 0), and gives a report with no percentage key the share of its applicable controls it says passed. The finding count stays the finding count (`violation_count`, `violations`).
