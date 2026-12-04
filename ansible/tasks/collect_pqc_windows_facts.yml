@@ -18,6 +18,7 @@
 #                                 each WinRM HTTPS listener certificate (winrm-https:<thumbprint>)
 #   kex|<algorithm>  sshcfg|<ciphers|macs|hostkeyalgorithms>|<algorithm>
 #   sshkey|<path>|<type>|<bits>   OpenSSH for Windows, when installed (sshd -T, ssh-keygen -lf)
+#   untrusted_path|sshd          sshd.exe is registered outside the system OpenSSH directories; it is not run
 #
 # EVIDENCE INTEGRITY — the Linux collector's contract:
 #   * Nm replaces any value holding '|' or a non-printable character with
@@ -169,13 +170,32 @@
 
       # ── OpenSSH for Windows, when installed ──
       try {
-        $sshd = Get-Command sshd.exe -ErrorAction SilentlyContinue
-        if (-not $sshd) {
-          $candidate = Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe'
-          if (Test-Path -LiteralPath $candidate) { $sshd = Get-Item -LiteralPath $candidate }
+        # sshd.exe is never looked up through PATH (a planted binary would run with this
+        # session's rights). It is taken from the registered service, or the fixed Windows
+        # location, and run only from a directory that standard users cannot write to.
+        $sshdPath = $null
+        $trusted = @(
+          (Join-Path $env:SystemRoot 'System32\OpenSSH'),
+          (Join-Path $env:ProgramFiles 'OpenSSH')
+        )
+        $candidates = @()
+        $svc = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\sshd' -Name ImagePath -ErrorAction SilentlyContinue
+        if ($svc -and $svc.ImagePath) {
+          $img = [Environment]::ExpandEnvironmentVariables([string]$svc.ImagePath).Trim()
+          if ($img.StartsWith('"')) { $img = $img.Substring(1).Split('"')[0] }
+          $candidates += $img
         }
-        if ($sshd) {
-          $sshdPath = if ($sshd.Source) { $sshd.Source } else { $sshd.FullName }
+        $candidates += (Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe')
+        $untrusted = $false
+        foreach ($c in $candidates) {
+          if (-not (Test-Path -LiteralPath $c -PathType Leaf)) { continue }
+          $full = (Get-Item -LiteralPath $c).FullName
+          $dir = Split-Path -Parent $full
+          if ((Split-Path -Leaf $full) -ieq 'sshd.exe' -and ($trusted | Where-Object { $_ -ieq $dir })) { $sshdPath = $full; break }
+          $untrusted = $true
+        }
+        if ($untrusted -and -not $sshdPath) { $out.Add('untrusted_path|sshd') }
+        if ($sshdPath) {
           $ErrorActionPreference = 'Continue'
           $t = & $sshdPath -T 2>$null
           $ErrorActionPreference = 'Stop'

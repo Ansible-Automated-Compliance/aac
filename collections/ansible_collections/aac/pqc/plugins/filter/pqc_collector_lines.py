@@ -593,7 +593,7 @@ def _parse_ios(raw):
 WINDOWS_TLS13_MIN_BUILD = 20348
 
 _PASS_THROUGH = ("cert", "sshkey", "kex", "missing_cmd", "truncated", "unsafe_name",
-                 "sshd_t_unavailable", "section_error", "info")
+                 "sshd_t_unavailable", "untrusted_path", "section_error", "info")
 _SSHCFG = {"ciphers": ("ssh:encryption", "symmetric"), "macs": ("ssh:mac", "hashing"),
            "hostkeyalgorithms": ("ssh:hostkey_algorithms", "signature")}
 

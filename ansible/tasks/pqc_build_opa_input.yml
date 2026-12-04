@@ -167,7 +167,7 @@
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
-        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed'] -%}{%- set _ = n.append(l) -%}
+        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed'] -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'alg' and not ((p | length) >= 4 and p[1] and p[3] and p[2] in ['key_establishment', 'signature', 'symmetric', 'hashing']) -%}{%- set _ = n.append('malformed|' ~ l) -%}
         {%- elif p[0] in ['cert', 'sshkey'] and (p | length) >= 3 and p[2] == 'unparsable' -%}{%- set _ = n.append('unparsable|' ~ p[0] ~ '|' ~ p[1]) -%}
         {%- endif -%}

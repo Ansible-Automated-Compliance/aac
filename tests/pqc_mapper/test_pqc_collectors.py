@@ -544,3 +544,16 @@ def test_ios_rows_are_filed_under_the_protocol_they_serve():
     assert {p for a, p in by_asset.items() if a.startswith("ssh:")} == {"ssh"}
     assert {p for a, p in by_asset.items() if a.startswith(("ikev2:", "ipsec:"))} <= {"ike"}
     assert {p for a, p in by_asset.items() if a.startswith("key:")} <= {"other"}
+
+
+def test_windows_collector_never_finds_sshd_through_path():
+    script = (HERE.parent.parent / "ansible" / "tasks" / "collect_pqc_windows_facts.yml").read_text()
+    assert "Get-Command sshd" not in script and "Get-Command ssh-keygen" not in script
+    assert r"HKLM:\SYSTEM\CurrentControlSet\Services\sshd" in script
+
+
+def test_an_sshd_outside_the_system_directories_is_a_note_not_a_row():
+    lines = lines_for(["untrusted_path|sshd", "end:ok"], "windows")
+    assert "untrusted_path|sshd" in lines
+    out = _render(lines, _attested("general"))
+    assert "untrusted_path|sshd" in out["system_info"]["collector_notes"]
