@@ -1,0 +1,17 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+% Key pair was generated at: 10:03:05 UTC Apr 14 2026
+Key name: ecKey384
+Key type: EC KEYS      p384 curve
+ Storage Device: private-config
+ Usage: Signature Key
+ Key is not exportable. Redundancy enabled.
+ Key Data:
+  [..truncated..]
+% Key pair was generated at: 10:05:00 UTC Apr 14 2026
+Key name: rsaKey4096
+Key type: RSA KEYS      4096 bits
+ Storage Device: private-config
+ Usage: General Purpose Key
+ Key is not exportable. Redundancy enabled.
+ Key Data:
+  [..truncated..]

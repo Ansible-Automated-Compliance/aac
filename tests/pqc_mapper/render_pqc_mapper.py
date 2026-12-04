@@ -7,7 +7,9 @@ opa_input.json, then proves the injection safety the mapper header promises: a
 hostile payload in a host-collected string survives verbatim and nothing is
 evaluated.
 
-Usage: render_pqc_mapper.py <fixture.json> <out.json> [task_file]
+Usage: render_pqc_mapper.py <fixture.json> <out.json> [task_file] [--render-only]
+  --render-only  write out.json and stop (test_pqc_collectors.py uses it; the
+                 injection check below needs a fixture that ends in end:ok)
   fixture.json  {"pqc_raw": {"stdout_lines": [...]}, "pqc_attestations": {...}, ...}
 """
 import copy
@@ -33,8 +35,10 @@ def render(build, ctx):
 
 
 def main():
-    fixture, out = sys.argv[1:3]
-    task_file = sys.argv[3] if len(sys.argv) > 3 else DEFAULT_TASK
+    render_only = "--render-only" in sys.argv
+    args = [a for a in sys.argv[1:] if a != "--render-only"]
+    fixture, out = args[:2]
+    task_file = args[2] if len(args) > 2 else DEFAULT_TASK
     tasks = yaml.safe_load(open(task_file))
     build = next(t for t in tasks if "set_fact" in t and "opa_input" in t["set_fact"])
     data = json.load(open(fixture))
@@ -47,6 +51,8 @@ def main():
     print(f"rendered {out}: {len(rows)} crypto_inventory rows, "
           f"collector_ok={result['system_info']['collector_ok']}, "
           f"profile={result['pqc'].get('profile', '(absent)')}")
+    if render_only:
+        return
 
     # injection safety: a hostile value in a certificate path, a kex name and a
     # TLS group must come out byte-identical and never be evaluated

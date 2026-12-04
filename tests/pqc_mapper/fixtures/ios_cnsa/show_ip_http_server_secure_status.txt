@@ -1,0 +1,7 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+HTTP secure server status: Enabled
+HTTP secure server port: 443
+HTTP secure server ciphersuite:  tls13-aes256-gcm-sha384
+HTTP secure server TLS version:  TLSv1.3
+HTTP secure server client authentication: Disabled
+HTTP secure server trustpoint: TP-CNSA

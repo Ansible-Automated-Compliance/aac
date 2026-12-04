@@ -21,6 +21,14 @@
 #   cis_rhel9_profile, cis_rhel9_attestations — the CIS RHEL 9 profile and
 #                      attestations, as in cis_rhel9_assessment.yml; applied to
 #                      the registry entries marked cis_rhel9_selection: true
+#   cis_linux_profile, cis_linux_attestations — the same for the other CIS Linux
+#                      registry entries (cis_linux_subdir: Ubuntu 22.04, Amazon
+#                      Linux 2023); checked against that benchmark's own policy
+#                      files. Default level1_server, no attestations.
+#
+# Every figure stored is the policy report's own (total, passed, failed, percentage).
+# A report that does not state its counts is not stored; a percentage the policy
+# reports as null (no profile, not computed) is stored as NULL, never as 0.
 
 - name: Evaluate stored facts against compliance policies
   hosts: localhost
@@ -67,12 +75,16 @@
         total_controls: 228
         os_distributions: ["Ubuntu"]
         os_version_prefix: "22"
+        # policy directory under policies/benchmarks/cis: the profile and
+        # attestation names are read from it and sent as input.profile / input.attest
+        cis_linux_subdir: ubuntu_22_04
       "CIS Amazon Linux 2023":
         opa_url: "{{ opa_security_url }}/v1/data/cis_amazon_linux_2023/main/compliance_report"
         policy_version: "CIS Amazon Linux 2023 Benchmark v1.0.0"
         total_controls: 200
         os_distributions: ["Amazon"]
         os_version_prefix: "2023"
+        cis_linux_subdir: amazon_linux_2023
       "CIS Windows Server 2022":
         opa_url: "{{ opa_security_url }}/v1/data/cis_windows_server_2022/main/compliance_report"
         policy_version: "CIS Microsoft Windows Server 2022 Benchmark v5.1.0"
@@ -81,6 +93,12 @@
         total_controls: 408
         os_distributions: ["Windows"]
         os_version_prefix: "2022"
+        # Not evaluated from stored facts: the mapper below builds the Linux
+        # input shape, and this policy reads registry, audit-policy, secedit and
+        # cis_profile sections. Assess Windows hosts with
+        # cis_windows_server_2022_assessment.yml until a Windows mapper for stored
+        # facts exists.
+        skip_reason: "no Windows mapper for stored facts yet; use the CIS Windows Server 2022 assessment playbook"
 
   tasks:
 
@@ -143,7 +161,7 @@
           {%- set matrix = [] -%}
           {%- for host_row in hosts_query.query_result -%}
             {%- for policy_name, policy_cfg in opa_policy_registry.items() -%}
-              {%- if (target_policy | default('all', true)) == 'all' or (target_policy | default('all', true)) == policy_name -%}
+              {%- if (policy_cfg.skip_reason | default('', true)) == '' and ((target_policy | default('all', true)) == 'all' or (target_policy | default('all', true)) == policy_name) -%}
                 {%- set dist_match = host_row.os_distribution in policy_cfg.os_distributions -%}
                 {%- set ver_match  = policy_cfg.os_version_prefix == '' or ((host_row.os_version | default('')) | string is match('^' + policy_cfg.os_version_prefix)) -%}
                 {%- if (dist_match and ver_match) or (target_policy | default('all', true)) != 'all' -%}
@@ -166,6 +184,19 @@
       debug:
         msg: "Evaluation matrix: {{ eval_matrix | length }} host+policy combination(s)"
 
+    # A registry entry with skip_reason is never fed stored facts (its mapper does
+    # not exist yet), whatever target_policy says; say so instead of evaluating
+    # input of the wrong shape.
+    - name: Report registry policies that are not evaluated from stored facts
+      debug:
+        msg: "SKIPPED {{ item.key }}: {{ item.value.skip_reason }}"
+      loop: "{{ opa_policy_registry | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - (item.value.skip_reason | default('', true)) != ''
+        - (target_policy | default('all', true)) in ['all', item.key]
+
     # ── Step 3: Build OPA input from stored facts_data ────────────────────────
     # The mapper is shared with cis_rhel9_assessment.yml
     # (../tasks/cis_linux_build_opa_input.yml): one collector, one mapper, one
@@ -178,6 +209,17 @@
 
     # Once per run, before any input is built: an unknown profile or
     # attestation name fails here, not after half the matrix was evaluated.
+    # The other CIS Linux benchmarks first (each checked against its own policy
+    # directory), RHEL 9 last: both go through cis_rhel9_profile_attest.yml,
+    # which sets cis_rhel9_selection, and the RHEL 9 value must be the one left.
+    - name: Validate the profile and attestations of the other CIS Linux benchmarks in the matrix
+      include_tasks: ../tasks/stored_facts_linux_selection.yml
+      loop: "{{ eval_matrix | selectattr('policy_cfg.cis_linux_subdir', 'defined') | map(attribute='policy_name') | unique | list }}"
+      loop_control:
+        loop_var: sel_policy_name
+      vars:
+        sel_policy_subdir: "{{ opa_policy_registry[sel_policy_name].cis_linux_subdir }}"
+
     - name: Validate the CIS RHEL 9 profile and attestations
       include_tasks: ../tasks/cis_rhel9_profile_attest.yml
 
@@ -190,7 +232,9 @@
       vars:
         facts_data: "{{ m.facts_data }}"
         opa_hostname: "{{ m.hostname }}"
-        cis_selection: "{{ cis_rhel9_selection if (m.policy_cfg.cis_rhel9_selection | default(false) | bool) else {} }}"
+        cis_selection: >-
+          {{ cis_rhel9_selection if (m.policy_cfg.cis_rhel9_selection | default(false) | bool)
+             else ((stored_linux_selections | default({}))[m.policy_name] | default({})) }}
 
     # ── Evaluate at the gated /main/compliance_report endpoint ───────────────
     # The report carries total / passed / failed / percentage computed by the
@@ -218,7 +262,11 @@
       loop: "{{ opa_responses.results }}"
       loop_control:
         label: "{{ item.item.m.hostname }} × {{ item.item.m.policy_name }}"
-      when: (item.status | default(-1)) != 200 or (item.json.result.total_controls is not defined)
+      when: >-
+        (item.status | default(-1)) != 200 or
+        not ((item.json.result.total_controls | default(none)) is number
+             and (item.json.result.passed_controls | default(none)) is number
+             and (item.json.result.failed_controls | default(none)) is number)
 
     # ── Step 4: Store results in compliance_results ───────────────────────────
 
@@ -239,7 +287,7 @@
              total_controls, passed_controls, failed_controls,
              compliance_percentage, violations, metadata)
           VALUES (%s::bigint, %s, %s, %s, %s::integer, %s::integer, %s::integer,
-                  %s::numeric, %s::jsonb, %s::jsonb)
+                  NULLIF(%s::text, '')::numeric, %s::jsonb, %s::jsonb)
           RETURNING id
         positional_args:
           - "{{ item.item.m.facts_id }}"
@@ -251,16 +299,25 @@
           # Figures come from the policy's report; total_controls is the
           # distinct-ID basis the policy set evaluates (controls_basis), not the
           # published benchmark headline, and unassessed sections count as failed.
+          # The counts are the report's own (the combination is not stored at all
+          # unless it states all three); failed_controls counts distinct controls,
+          # not findings. A null or absent percentage is stored as NULL, never 0:
+          # a run with no profile selected has no percentage (none renders as the
+          # empty string; the INSERT's NULLIF turns it into NULL).
           - "{{ item.json.result.total_controls | int }}"
-          - "{{ item.json.result.passed_controls | default(0) | int }}"
-          - "{{ item.json.result.failed_controls | default(item.json.result.violations | default([]) | length) | int }}"
-          - "{{ item.json.result.compliance_percentage | default(0) | float }}"
+          - "{{ item.json.result.passed_controls | int }}"
+          - "{{ item.json.result.failed_controls | int }}"
+          - "{{ (item.json.result.compliance_percentage | float | round(2)) if ((item.json.result.compliance_percentage | default(none)) is number) else none }}"
           - "{{ item.json.result.violations | default([]) | to_json }}"
-          - "{{ {'hostname': item.item.m.hostname, 'os_distribution': item.item.m.os_distribution, 'os_version': item.item.m.os_version, 'facts_id': item.item.m.facts_id, 'evaluation_source': 'stored_facts', 'evaluation_endpoint': 'main/compliance_report', 'opa_url': item.item.m.policy_cfg.opa_url, 'controls_basis': item.json.result.controls_basis | default(''), 'profile': item.json.result.profile | default(''), 'attested': ((item.item.input.attest | default({})) | dict2items | selectattr('value') | map(attribute='key') | list), 'assessment_coverage_percentage': item.json.result.assessment_coverage_percentage | default(0), 'sections_not_assessed': item.json.result.sections_not_assessed | default([])} | to_json }}"
+          - "{{ {'hostname': item.item.m.hostname, 'os_distribution': item.item.m.os_distribution, 'os_version': item.item.m.os_version, 'facts_id': item.item.m.facts_id, 'evaluation_source': 'stored_facts', 'evaluation_endpoint': 'main/compliance_report', 'opa_url': item.item.m.policy_cfg.opa_url, 'controls_basis': item.json.result.controls_basis | default(''), 'profile': item.json.result.profile | default(''), 'compliance_percentage_reason': item.json.result.compliance_percentage_reason | default(''), 'attested': ((item.item.input.attest | default({})) | dict2items | selectattr('value') | map(attribute='key') | list), 'assessment_coverage_percentage': item.json.result.assessment_coverage_percentage | default(0), 'sections_not_assessed': item.json.result.sections_not_assessed | default([])} | to_json }}"
       loop: "{{ opa_responses.results }}"
       loop_control:
         label: "{{ item.item.m.hostname }} × {{ item.item.m.policy_name }}"
-      when: (item.status | default(-1)) == 200 and (item.json.result.total_controls is defined)
+      when:
+        - (item.status | default(-1)) == 200
+        - (item.json.result.total_controls | default(none)) is number
+        - (item.json.result.passed_controls | default(none)) is number
+        - (item.json.result.failed_controls | default(none)) is number
       register: result_inserts
 
     # ── Step 5: Upsert remediation_status ─────────────────────────────────────

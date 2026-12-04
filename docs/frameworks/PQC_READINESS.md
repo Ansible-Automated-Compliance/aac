@@ -1,25 +1,69 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.0
-**Date:** 2026-10-21
+**Version:** v1.1
+**Date:** 2026-12-04
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
 post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Executive Order 14412
-with OMB M-26-15, and NSA CNSA 2.0. Until this release nothing in the product collected the facts
-it reads. This page is the contract between the collector, the site and the policy.
+with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
+the policy.
+
+AAC scans each target with Ansible fact gathering. Three collectors ship, one per platform, and
+all three emit the same line protocol into the same mapper:
+
+| Platform | Collector | Reads with |
+|---|---|---|
+| Linux | `ansible/tasks/collect_pqc_crypto_facts.yml` | a read-only shell block (`openssl`, `ssh-keygen`, `sshd -T`, `ss`) |
+| Windows | `ansible/tasks/collect_pqc_windows_facts.yml` | `ansible.windows.win_powershell`: `Get-TlsCipherSuite`, `Get-TlsEccCurve`, the Schannel registry, the machine certificate store |
+| Cisco IOS / IOS-XE | `ansible/tasks/collect_pqc_ios_facts.yml` | `cisco.ios.ios_command`, show commands only |
+
+The playbook picks the collector from the inventory: `ansible_network_os: cisco.ios.ios` selects
+IOS (no setup module runs on a network device); otherwise `ansible_os_family` from a minimal fact
+gather selects Windows or Linux. Other network operating systems are read the same way, with their
+own command module (`cisco.nxos.nxos_command`, `cisco.asa.asa_command`,
+`junipernetworks.junos.junos_command`) and a sibling parser in the `aac.pqc` collection; the mapper
+and the policy do not change.
+
+**Tested how.** The Windows and Cisco collectors have
+not been run against a real Windows host or Cisco device; their parsers are tested against
+documentation-derived fixtures (`tests/pqc_mapper/`), through the mapper and the policy.
 
 ## The division of labour
 
 | Input | Comes from | Who can change it |
 |---|---|---|
-| `input.pqc.crypto_inventory` | the host, read by `ansible/tasks/collect_pqc_crypto_facts.yml` | nobody; it is what the host is running |
-| `input.pqc.profile`, `inventory.*`, `agility.*`, `federal.*`, `nss.*` | the site, in `ansible/vars/pqc_attestations.yml` (gitignored; copy the `.example`) or extra_vars | a named person, recorded in `pqc_attested_by` |
+| `input.pqc.crypto_inventory` | the target, read by the collector for its platform | nobody; it is what the target is running |
+| `input.pqc.profile` | the site: `pqc_profile` in the survey / extra vars, or `pqc_attestations.profile` | the programme owner; required, no default |
+| `inventory.*`, `agility.*`, `federal.*`, `nss.*` | the site, in `ansible/vars/pqc_attestations.yml` (gitignored; copy the `.example`) or extra_vars | a named person, recorded in `pqc_attested_by` |
+| `federal.tls_1_3_supported` | the site, with one measured override (below) | a named person; a measured endpoint without TLS 1.3 sets it false |
 | `pqc_migration_planned` per asset | the site, `pqc_migration_planned_assets` / `pqc_migration_planned_default` | the migration programme |
 
 An attestation that is absent is absent in the input, and the policy reports it as a violation. The
 collector ends every run with `end:ok`; without that marker no `crypto_inventory` is emitted and the
 playbook refuses to store a result. Nothing is ever defaulted to a pass.
+
+## Two contract changes (v1.1)
+
+**The profile is required.** The policy now treats an absent `input.pqc.profile` as a finding and
+evaluates only the general checks when it is missing. The playbook therefore stops before reading
+any target unless the profile is stated as `general`, `federal` or `nss`: in the job template's
+survey (`pqc_profile`, no default), as an extra var, or as `pqc_attestations.profile`. Stated in two
+places with different values, it also stops. The mapper has no default of its own.
+
+**`federal.tls_1_3_supported`** (OMB M-26-15 section 4: TLS 1.3 or a successor on every endpoint,
+not later than 2030-01-02) is a programme attestation with a measured override:
+
+| Collector | What is measured | Line |
+|---|---|---|
+| Linux | each probed listening port: does `openssl s_client -tls1_3` complete a handshake | `tls13\|tls:<port>\|yes/no/unknown` |
+| Windows | Schannel: TLS 1.3 not disabled in the registry, a TLS 1.3 suite enabled, and a build that has TLS 1.3 (Windows Server 2022 / Windows 11 or later) | `tls13\|schannel\|yes/no/unknown` |
+| IOS | the HTTPS server's `TLS version` line lists `TLSv1.3` | `tls13\|https\|yes/no/unknown` |
+
+A measured **no** on any endpoint sets the fact false for that target whatever was attested. A
+measured **yes** proves that target only, so it never sets the fact true and never stands in for a
+missing attestation; it is recorded in `system_info.tls_1_3_measured` beside
+`system_info.tls_1_3_attested`.
 
 ## What the collector reads on a Linux host
 
@@ -31,8 +75,50 @@ leaves the host.
 | `cert\|path\|alg\|bits\|curve\|sigalg` | every `*.crt` / `*.pem` in `/etc/pki/tls/certs` and `pqc_extra_cert_dirs`, through `openssl x509 -text` | one `signature` row (`RSA-2048`, `ECDSA-P-256`, `DSA-1024`, `ED25519`, `ML-DSA-65`, …) and one `hashing` row for the signature hash (`SHA-256`, `SHA-1`, `MD5`) |
 | `sshkey\|path\|type\|bits` | `/etc/ssh/ssh_host_*_key.pub` through `ssh-keygen -lf` | one `signature` row (`RSA-3072`, `ECDSA-P256`, `ED25519`) |
 | `kex\|alg` | sshd's effective list, `sshd -T` → `kexalgorithms` | one `key_establishment` row per algorithm on asset `<host>:sshd`; `diffie-hellman-group*` is renamed `DH-group*` so the policy's finite-field DH prefix matches |
-| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, the group `openssl s_client -brief` negotiates with the listener | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `secp256r1`, `ffdhe2048`) |
+| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
 | `openssl`, `mlkem_available`, `crypto_policy`, `fips` | `openssl version`, `openssl list -kem-algorithms`, `update-crypto-policies --show`, `/proc/sys/crypto/fips_enabled` | `system_info` in the stored evidence; informational |
+
+## What the collector reads on a Windows host
+
+All read-only (`Get-*` cmdlets, registry reads, public certificate properties). Nothing is written,
+no private key is opened or exported, and no certificate subject or issuer leaves the host: a
+certificate is identified by its store path and thumbprint.
+
+| Source | Becomes |
+|---|---|
+| `Get-TlsCipherSuite` | per suite, on asset `<host>:schannel:suite:<name>`: the key exchange the name states (`RSA` key transport, `DHE`) as `key_establishment`, the cipher (`AES-256-GCM`, `3DES-CBC`, `RC4`) as `symmetric`, the hash (`SHA384`, `SHA1`, `MD5`) as `hashing` |
+| `Get-TlsEccCurve` | one `key_establishment` row per curve on `<host>:schannel:ecc_curves` (`NistP384`, `curve25519`). These rows carry ECDHE: with the curve list collected, a suite's bare `ECDHE` is not repeated per suite |
+| Schannel `Protocols` registry keys, OS build | `system_info.collector_info.schannel_protocols`, and the TLS 1.3 measurement |
+| `Cert:\LocalMachine\My` | per certificate: one `signature` row for the key (`RSA-2048`, `ECDSA-P-384`) and one `hashing` row for the signature hash |
+| RDP listener (`Win32_TSGeneralSetting`), WinRM HTTPS listeners (`WSMan:\localhost\Listener`) | the same two rows for the listener's certificate, on `<host>:rdp-listener:<thumbprint>` / `<host>:winrm-https:<thumbprint>` |
+| OpenSSH for Windows, when installed (`sshd -T`, `ssh-keygen -lf`) | key exchange, cipher, MAC and host-key algorithm rows on `<host>:sshd` / `<host>:ssh:*`, host keys as on Linux |
+
+A suite's authentication part (`_RSA_`, `_ECDSA_`) is not a row: the key that signs is the
+certificate's, and the certificate rows carry it with its size.
+
+## What the collector reads on a Cisco IOS / IOS-XE device
+
+Show commands only; the list is fixed in the task file and nothing enters configuration mode.
+The text is parsed on the controller by `aac.pqc.pqc_collector_lines('ios')`.
+
+| Command | Becomes |
+|---|---|
+| `show ip ssh` | the KEX, host-key, encryption and MAC algorithm lists as printed (`key_establishment`, `signature`, `symmetric`, `hashing`), and the RSA host key size |
+| `show crypto key mypubkey all` | one row per key pair: `RSA-<bits>` / `ECDSA-P<curve>` (public part only; an `Encryption Key` is `key_establishment`, otherwise `signature`) |
+| `show crypto ikev2 proposal` | encryption (`AES-CBC-256` → `AES-256-CBC`), integrity (`SHA96` → `HMAC-SHA1-96`), PRF, and DH groups by IANA number (`Group 14` → `MODP-2048`, `Group 20` → `ECP-384`) |
+| `show crypto isakmp policy` | IKEv1 encryption, hash, RSA / ECDSA authentication and DH group, renamed the same way |
+| `show crypto ipsec transform-set` | `esp-gcm 256` → `AES-256-GCM`, `esp-aes 256` / `esp-256-aes` → `AES-256`, `esp-sha256-hmac` → `HMAC-SHA-256`, `esp-3des` → `3DES` |
+| `show crypto pki certificates verbose` | per certificate (trustpoint and serial number): key row and signature-hash row; subject and issuer are not read |
+| `show ip http server secure status` | per HTTPS cipher suite, the parts its name states; the TLS versions, and the TLS 1.3 measurement |
+
+The renames are spelling only. IKE group numbers follow the IANA IKEv2 Transform Type 4 registry;
+a number that is not in it is emitted as printed (`group99`), which the policy reports as
+unrecognised, with a collector note. A size the device did not print is never filled in:
+`esp-aes` with no key size is emitted as `AES` with an `unsized` note, and a suite hash printed as
+`sha2` produces a note and no row. A command the device refuses is recorded as `missing_cmd`; the
+collector ends in `end:ok` when at least one command answered.
+
+## What the policy does with the rows
 
 The policy classifies each row itself: a quantum-vulnerable public-key algorithm with no migration
 planned is a NIST IR 8547 violation, a broken hash is a FIPS 180-4 violation, a malformed row is an
@@ -41,7 +127,7 @@ XMSS, Kyber hybrids) counts as protected. The mapper only renames; it never recl
 
 ## Scoring
 
-The policy reports `controls_evaluated` (10 on the general profile, 14 federal, 18 nss) and a
+The policy reports `controls_evaluated` for the profile (the count depends on the library commit) and a
 violation list in which the data-driven checks produce one entry per offending asset. The stored
 row caps `failed_controls` at `controls_evaluated`, so a host with twenty vulnerable assets scores
 the control class as failed once rather than going negative; the asset counts
@@ -55,17 +141,60 @@ in the row's metadata and in the report file, and every violation entry is kept.
 3. Seed the template once: "AAC - Seed PQC Readiness Template".
 4. Copy `ansible/vars/pqc_attestations.yml.example` to `pqc_attestations.yml` and have the
    programme owner set what is true, or pass the same keys as extra_vars.
-5. Launch "AAC - PQC Readiness Assessment" with a LIMIT of the Linux hosts to assess.
+5. Launch "AAC - PQC Readiness Assessment" with a LIMIT, the credential for the platform in that
+   LIMIT (SSH, WinRM or network), and the profile in the survey. One job reads one platform's
+   credential: launch once per platform, or keep the connection variables per group in the
+   inventory. IOS devices carry `ansible_connection: ansible.netcommon.network_cli` and
+   `ansible_network_os: cisco.ios.ios`; the execution environment needs `cisco.ios`
+   (`aac-compliance-ee/requirements.yml` carries it; rebuild an image that predates the line).
 
 Prove the contract without a host: `tests/pqc_mapper/README.md`.
 
-## Known limits (v1.0)
+## Row context, the assessment date and host evidence (policy module v1.1)
 
-- Linux only. Windows (`certutil`, Schannel) and network devices are not collected yet.
-- The TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the
-  server's preference against that client; it does not enumerate every group the listener offers.
-- Only certificate files in the directories listed are read; certificates inside keystores (Java,
-  NSS databases) and application-embedded certificates are not.
+From library module v1.1 the policy evaluates deadlines, harvest-now-decrypt-later priority, measured
+TLS key establishment and the host's cryptographic policy. The mapper sends what that needs, and
+only what was collected or declared:
+
+| Sent | Source | What the policy does with it |
+|---|---|---|
+| `assessment_date` | the UTC date of the collection | deadlines are evaluated against it; required under the federal and NSS profiles |
+| `protocol` on every row | the kind of collector line: certificates `x509`, SSH host keys and sshd key exchange `ssh`, TLS listeners `tls`; rows from the Windows and Cisco parsers carry `tls`, `ssh`, `ike` or `other` as the parser set it | required on public-key rows under federal and NSS |
+| `criticality`, `system`, `data_lifetime_years` on every row | the site, per host or group: `pqc_system_criticality` (`hva`, `high`, `moderate`, `low`), `pqc_system_id`, `pqc_data_lifetime_years` | `criticality` is required on public-key rows under federal and NSS; all three set the migration priority |
+| `client_offered_pqc` on a TLS row | a second probe that offers only `X25519MLKEM768` | a classical result from a probe that offered a post-quantum group fails the federal TLS control, whatever is attested |
+| `host.crypto_policy`, `host.pqc_capable`, `host.openssl_version` | `update-crypto-policies --show`, `openssl list -kem-algorithms`, `openssl version` | a `NO-PQ` subpolicy (RHEL 10.1 and later) is a finding |
+
+The second TLS probe has three results. `negotiated`: the listener accepted the hybrid group, and the
+row carries that group. `refused`: the probe offered it and the listener would not negotiate it.
+`no`: this host's `openssl` cannot offer the group, so nothing is proven about the listener and the
+row is not used as evidence against it.
+
+A host with no system-wide cryptographic policy mechanism sends no `host` block, and the host control
+stays out of scope for it.
+
+These fields are additive. A library pinned before module v1.1 ignores them.
+
+## Known limits (v1.1)
+
+- The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
+  Cisco device; their parsers are tested against documentation-derived fixtures. Output formats
+  vary by release, and a line a parser does not recognise becomes a collector note, not a row.
+- Windows: the certificate rows cover `Cert:\LocalMachine\My` and the RDP and WinRM HTTPS listener
+  certificates. Other stores, IIS bindings and application keystores are read with the same
+  cmdlets and are the next collector step. A `DHE` or `RSA` key-exchange row carries no size,
+  because Schannel does not print one per suite; under the `nss` profile the policy reports that.
+- IOS: the SSH algorithm lists are read as single lines; `show crypto pki certificates verbose`
+  for an EC key is parsed by analogy with the RSA form. NX-OS, ASA and Junos need their sibling
+  parser (see the `aac.pqc` README).
+- One job template carries one machine credential, so a mixed LIMIT needs per-group connection
+  variables or one launch per platform.
+- Linux: the TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the
+  server's preference against that client, plus whether the listener accepts `X25519MLKEM768`; it
+  does not enumerate every group the listener offers.
+- The second TLS probe (`client_offered_pqc`) and the `host` block are Linux evidence. Windows and
+  Cisco rows are configured algorithm lists, so they carry no `client_offered_pqc`.
+- Linux: certificate files in the directories listed are read. Certificates inside keystores (Java,
+  NSS databases) are read with `keytool` / `certutil` and are a separate collector step.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a FIPS PQC algorithm,
   so the policy counts it as neither vulnerable nor protected. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.
