@@ -35,7 +35,7 @@
       {{ modules }}
 
 # =============================================================================
-# CIS 1.1.2.x - ENSURE SEPARATE PARTITIONS AND MOUNT OPTIONS
+# CIS 1.1.2.x - SEPARATE PARTITIONS AND THEIR MOUNT OPTIONS
 # =============================================================================
 
 - name: Get all mounted filesystems

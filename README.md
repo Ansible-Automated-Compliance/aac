@@ -19,13 +19,13 @@
 **Repository:** [https://github.com/ansible-automated-compliance/aac](https://github.com/ansible-automated-compliance/aac)
 **Policy Library:** [https://github.com/ynotbhatc/rego_policy_libraries](https://github.com/ynotbhatc/rego_policy_libraries)
 **Demos:** the demo environments repository (`aac-demos`: runbooks, demo playbooks, RHPDS provisioning) is maintained by the project maintainers and is not published. References to it in these documents describe the maintainers' demo material, available on request.  
-**Version:** 2.8.0 (authoritative source: the `VERSION` file) | **Last Updated:** 2026-11-18
+**Version:** 2.8.0 (authoritative source: the `VERSION` file) | **Last Updated:** 2026-11-30
 
 ---
 
 ## What Is AAC?
 
-AAC is a complete enterprise compliance automation platform that continuously assesses your infrastructure against regulatory requirements, detects drift in real time, enforces policy gates in CI/CD pipelines, and delivers audit-ready evidence — all from a single control plane.
+AAC is a complete enterprise compliance automation platform that continuously assesses your infrastructure against regulatory requirements, detects drift as it happens (event-driven, once the EDA rulebook activations are enabled), enforces policy gates in CI/CD pipelines, and delivers audit-ready evidence — all from a single control plane.
 
 Built on **Ansible Automation Platform 2.6+** (2.7 is the reference deployment), **Open Policy Agent**, and **PostgreSQL**, AAC replaces point-in-time manual audits with continuous, automated compliance at scale. Every assessment is stored historically, every violation is tracked to resolution, and every dashboard is live.
 
@@ -34,8 +34,8 @@ Built on **Ansible Automation Platform 2.6+** (2.7 is the reference deployment),
 | | Manual Compliance | Commercial Tools | **AAC** |
 | -- | -- | -- | -- |
 | **Coverage** | Partial, delayed | Usually 1–2 frameworks | **100+ frameworks** |
-| **Frequency** | Annual or quarterly | Periodic scans | **Continuous, real-time** |
-| **Remediation** | Manual | Alerts only | **Automated rollback + enforcement** |
+| **Frequency** | Annual or quarterly | Periodic scans | **Continuous: scheduled assessments, plus event-driven drift detection once the operator enables the EDA activations** |
+| **Remediation** | Manual | Alerts only | **Automated rollback + enforcement, once the operator enables it under their change control** |
 | **Historical trending** | Spreadsheets | Limited | **Full time-series in PostgreSQL** |
 | **Audit evidence** | Manual collection | PDF exports | **Automated, dashboard-ready** |
 
@@ -433,7 +433,7 @@ product release. What the demos show:
 | Demo | What It Shows | Story |
 | ------ | --------------- | ------- |
 | **Mythos Patch Lifecycle** | AI-scale vulnerability discovery → targeted remediation → proven closure | A 13-node AAP workflow: observe the estate, match CVEs to observed inventory, open the change record, back up, drain, patch, assure, undrain, verify, close — then rebuild the risk heat map to prove the exposure is gone. |
-| **Golden Image** | Drift detect → auto-rollback → help desk ticket | A SELinux config change is detected in seconds. Enforcement workflow restores golden state and files a ticket — no human intervention. |
+| **Golden Image** | Drift detect → auto-rollback → help desk ticket | A SELinux config change is detected in seconds. With the enforcement rulebook activated, the Enforcement workflow restores golden state and files a ticket with no human step; the routing policy can instead hold the change or send it for approval, and a rollback pause switch stops enforcement during a maintenance window. |
 | **AAC Comply** | Policy gates in CI/CD | A violating Ansible playbook is blocked at git commit. A Terraform plan missing required tags fails pre-apply. Compliant versions pass both gates. 5 enforcement points vs HashiCorp Sentinel's 2. |
 | **NCSC CAF 4.0** | UK critical infrastructure audit | 23 of the 41 contributing outcomes assessed and visualised on the CAF Grafana dashboard. Executive-ready compliance posture in one screen. |
 | **NERC-CIP + AMI** | Energy sector compliance | Simultaneous NERC-CIP (CIP-002–015) and smart meter AMI assessment. Nightly audit workflow runs automatically. |
@@ -484,7 +484,7 @@ external systems:
 | Capability | Qualys / Rapid7 / Tenable | AAC |
 | ------------ | -------------------------- | ----- |
 | Frameworks covered | 5–15 | 100+ |
-| Remediation automation | Alerts only | Automated rollback + enforcement |
+| Remediation automation | Alerts only | Automated rollback + enforcement, once the operator enables it under their change control |
 | Custom policy authoring | Vendor roadmap | Full Rego v1, open source |
 | Works on AAP you already own | ❌ | ✅ |
 | OT/SCADA/NERC-CIP | Limited | Full coverage |
@@ -585,7 +585,7 @@ MCP tool calls are governed by OPA policy evaluation (`governance/mcp/mcp_govern
 ### In Progress / Upcoming
 
 - [ ] **Customer Portal** — self-service web UI for compliance reporting, evidence export, and executive dashboards (in active development in a separate repository); customers browse their compliance posture, download audit packages, and trigger assessments without AAP access
-- [x] **CAA signing** — cosign ECDSA-P256-signed `compliance_certifications` rows (PR #288; verify per `docs/security/CAA_VERIFICATION.md`); opt-in per assessment playbook, enabled on five today
+- [x] **CAA signing** — cosign ECDSA-P256-signed `compliance_certifications` rows (PR #288; verify per `docs/security/CAA_VERIFICATION.md`); opt-in per assessment playbook (`aac_caa_enabled` defaults to false); set to true today in eight playbooks: CIS RHEL 8, CIS RHEL 9, CIS Ubuntu 22.04, STIG Linux, STIG Oracle 19c, NERC CIP, PQC readiness and digital sovereignty
 - [ ] **Certifiable Audit Artifact (CAA) framework** — promote `compliance_results` rows into discrete, signed, self-contained audit artifacts that auditors verify offline via `aac-verify`. Signing is done (above); still open: clause mappings, `aac-verify` CLI, portal export. Spec at [docs/strategy/AAC_CERTIFIABLE_AUDIT_ARTIFACT_SPEC.md](docs/strategy/AAC_CERTIFIABLE_AUDIT_ARTIFACT_SPEC.md) (PR #232)
 - [ ] FedRAMP High / CMMC Level 3 full control mapping
 - [ ] **AI Threat Correlation Engine** — see full feature spec below
