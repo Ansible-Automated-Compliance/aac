@@ -31,6 +31,29 @@
     _instance: "{{ (_facts.instance | from_json) if 'instance' in _ok else {} }}"
     _database: "{{ (_facts.database | from_json) if 'database' in _ok else {} }}"
     _profiles: "{{ (_facts.profiles | from_json) if 'profiles' in _ok else {} }}"
+    # dba_profiles.limit and v$parameter values are text. The module compares limits as JSON
+    # numbers (core.rego _whole/_num), so a value that is only digits (optionally one decimal
+    # part: Oracle accepts fractions of a day) is sent as a number. UNLIMITED, DEFAULT, NULL and
+    # every other text stay text, which the policy reads as "not a number"; nothing is dropped
+    # or turned into 0. Digit strings of more than 15 digits stay text (not exactly representable).
+    _profiles_typed: >-
+      {%- set out = {} -%}
+      {%- for pname, lim in _profiles.items() -%}
+        {%- if lim is mapping -%}
+          {%- set o = {} -%}
+          {%- for k, v in lim.items() -%}
+            {%- if v is string and v is match('^[0-9]{1,15}$') -%}{%- set _ = o.update({k: v | int}) -%}
+            {%- elif v is string and v is match('^[0-9]{1,15}[.][0-9]{1,15}$') -%}{%- set _ = o.update({k: v | float}) -%}
+            {%- else -%}{%- set _ = o.update({k: v}) -%}{%- endif -%}
+          {%- endfor -%}
+          {%- set _ = out.update({pname: o}) -%}
+        {%- else -%}{%- set _ = out.update({pname: lim}) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    _max_idle_time: >-
+      {{ {'max_idle_time': _parameters.max_idle_time | int}
+         if (_parameters.max_idle_time is defined and _parameters.max_idle_time is string and _parameters.max_idle_time is match('^[0-9]{1,15}$'))
+         else {} }}
     _tablespaces: "{{ (_facts.tablespaces | from_json) if 'tablespaces' in _ok else [] }}"
     _wallet: "{{ (_facts.encryption_wallet | from_json) if 'encryption_wallet' in _ok else [] }}"
     _patches: "{{ (_facts.sqlpatches | from_json) if 'sqlpatches' in _ok else [] }}"
@@ -87,8 +110,8 @@
       instance_name: "{{ _instance.instance_name | default('') }}"
       version: "{{ _instance.version | default('') }}"
       log_mode: "{{ _database.log_mode | default('') }}"
-      parameters: "{{ _parameters | combine(_hidden) }}"
-      profiles: "{{ _profiles }}"
+      parameters: "{{ _parameters | combine(_hidden, _max_idle_time) }}"
+      profiles: "{{ _profiles_typed }}"
       user_profiles: "{{ (_facts.user_profiles | from_json) if 'user_profiles' in _ok else {} }}"
       unified_audit_policies_enabled: "{{ (_facts.unified_audit_policies_enabled | from_json) if 'unified_audit_policies_enabled' in _ok else [] }}"
       unified_audit_sys_policies: "{{ ((_facts.unified_audit_sys_policies | from_json).count | int) if 'unified_audit_sys_policies' in _ok else 0 }}"

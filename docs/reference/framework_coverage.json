@@ -1,5 +1,5 @@
 {
-  "pin": "98c3291f",
+  "pin": "60e7cc9f",
   "rows": [
     {
       "container": "compliance",
@@ -38,7 +38,7 @@
       "reason": "",
       "resolves": true,
       "standard": "FDA 21 CFR Part 11",
-      "total_controls": 43
+      "total_controls": 50
     },
     {
       "container": "compliance",
@@ -142,7 +142,7 @@
       "reason": "",
       "resolves": true,
       "standard": "EU Digital Operational Resilience Act (DORA)",
-      "total_controls": 399
+      "total_controls": 300
     },
     {
       "container": "compliance",
@@ -181,7 +181,7 @@
       "reason": "",
       "resolves": true,
       "standard": "FedRAMP",
-      "total_controls": 12
+      "total_controls": 13
     },
     {
       "container": "compliance",
@@ -246,7 +246,7 @@
       "reason": "",
       "resolves": true,
       "standard": "HITRUST Common Security Framework (CSF)",
-      "total_controls": 59
+      "total_controls": 63
     },
     {
       "container": "compliance",
@@ -285,7 +285,7 @@
       "reason": "",
       "resolves": true,
       "standard": "ISO/IEC 27701 Privacy Information Management System",
-      "total_controls": 134
+      "total_controls": 108
     },
     {
       "container": "compliance",
@@ -311,7 +311,7 @@
       "reason": "",
       "resolves": true,
       "standard": "EU Network and Information Security Directive 2 (NIS2)",
-      "total_controls": 35
+      "total_controls": 37
     },
     {
       "container": "compliance",
@@ -337,7 +337,7 @@
       "reason": "",
       "resolves": true,
       "standard": "NY DFS Cybersecurity Regulation",
-      "total_controls": 44
+      "total_controls": 45
     },
     {
       "container": "compliance",
@@ -363,7 +363,7 @@
       "reason": "",
       "resolves": true,
       "standard": "Post-Quantum Cryptography Readiness",
-      "total_controls": 13
+      "total_controls": 14
     },
     {
       "container": "compliance",
@@ -376,7 +376,7 @@
       "reason": "",
       "resolves": true,
       "standard": "SEC Cybersecurity Disclosure Rules",
-      "total_controls": 22
+      "total_controls": 23
     },
     {
       "container": "compliance",
@@ -441,7 +441,7 @@
       "reason": "",
       "resolves": true,
       "standard": "SOC 2 - AICPA Trust Services Criteria (TSP section 100, 2017, points of focus revised 2022)",
-      "total_controls": 28
+      "total_controls": 61
     },
     {
       "container": "compliance",
@@ -454,7 +454,7 @@
       "reason": "",
       "resolves": true,
       "standard": null,
-      "total_controls": 35
+      "total_controls": 31
     },
     {
       "container": "compliance",
@@ -480,7 +480,7 @@
       "reason": "",
       "resolves": true,
       "standard": "TISAX (Trusted Information Security Assessment Exchange)",
-      "total_controls": 51
+      "total_controls": 77
     },
     {
       "container": "ot",
@@ -545,7 +545,7 @@
       "reason": "",
       "resolves": true,
       "standard": "IEC 62443",
-      "total_controls": 100
+      "total_controls": 55
     },
     {
       "container": "ot",
@@ -558,7 +558,7 @@
       "reason": "",
       "resolves": true,
       "standard": "NERC CIP \u2014 Critical Infrastructure Protection",
-      "total_controls": 33
+      "total_controls": 14
     },
     {
       "container": "ot",
@@ -610,7 +610,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Amazon Linux 2023 Benchmark v1.0.0",
-      "total_controls": 179
+      "total_controls": 243
     },
     {
       "container": "security",
@@ -844,7 +844,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0",
-      "total_controls": 257
+      "total_controls": 322
     },
     {
       "container": "security",
@@ -857,7 +857,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0",
-      "total_controls": 263
+      "total_controls": 352
     },
     {
       "container": "security",
@@ -870,7 +870,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Rocky Linux 8 Benchmark v3.0.0",
-      "total_controls": 257
+      "total_controls": 322
     },
     {
       "container": "security",
@@ -883,7 +883,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Rocky Linux 9 Benchmark v3.0.0",
-      "total_controls": 263
+      "total_controls": 352
     },
     {
       "container": "security",
@@ -909,7 +909,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Ubuntu Linux 22.04 LTS Benchmark v3.0.0",
-      "total_controls": 246
+      "total_controls": 306
     },
     {
       "container": "security",
@@ -922,7 +922,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Ubuntu Linux 24.04 LTS Benchmark v2.0.1",
-      "total_controls": 258
+      "total_controls": 332
     },
     {
       "container": "security",
@@ -961,7 +961,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS VyOS Benchmark v1.0.1",
-      "total_controls": 20
+      "total_controls": 23
     },
     {
       "container": "security",
@@ -974,7 +974,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Microsoft Windows 10 Enterprise Benchmark v5.0.0",
-      "total_controls": 439
+      "total_controls": 501
     },
     {
       "container": "security",
@@ -987,7 +987,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Microsoft Windows 11 Enterprise Benchmark v5.1.0",
-      "total_controls": 490
+      "total_controls": 535
     },
     {
       "container": "security",
@@ -1000,7 +1000,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Microsoft Windows Server 2019 Benchmark v5.0.0",
-      "total_controls": 393
+      "total_controls": 400
     },
     {
       "container": "security",
@@ -1013,7 +1013,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Microsoft Windows Server 2022 Benchmark v5.1.0",
-      "total_controls": 400
+      "total_controls": 408
     },
     {
       "container": "security",
@@ -1026,7 +1026,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CIS Microsoft Windows Server 2016 Benchmark v4.0.0",
-      "total_controls": 415
+      "total_controls": 422
     },
     {
       "container": "security",
@@ -1065,7 +1065,7 @@
       "reason": "",
       "resolves": true,
       "standard": "NIST SP 800-53 Rev 5",
-      "total_controls": 266
+      "total_controls": 546
     },
     {
       "container": "security",
@@ -1117,7 +1117,7 @@
       "reason": "",
       "resolves": true,
       "standard": "CISA SCuBA Secure Configuration Baselines for Microsoft 365",
-      "total_controls": 104
+      "total_controls": 109
     },
     {
       "container": "security",
@@ -1273,7 +1273,7 @@
       "reason": "",
       "resolves": true,
       "standard": null,
-      "total_controls": 53
+      "total_controls": 56
     },
     {
       "container": "security",
@@ -1286,7 +1286,7 @@
       "reason": "",
       "resolves": true,
       "standard": null,
-      "total_controls": 104
+      "total_controls": 445
     },
     {
       "container": "security",
