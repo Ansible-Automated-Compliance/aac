@@ -515,3 +515,32 @@ def test_classes_of_some_renamed_names(tmp_path):
     assert cls[("rtr-01:ipsec:transform-set:TS-AES128", "HMAC-SHA-256")]["class"] == "symmetric_or_hash"
     assert "data.undersized_public_key" in report["failed_control_ids"]          # MODP-768, MODP-1024, MODP-1536
     assert "data.disallowed_symmetric_or_hash" in report["failed_control_ids"]   # 3DES, DES, MD5, SHA-1
+
+
+# ── row context for policy module v1.1 ───────────────────────────────────────
+
+_PROTOCOLS = {"tls", "ssh", "ike", "x509", "code_signing", "s_mime", "other"}
+
+
+@pytest.mark.parametrize("fixture", ("ios_cnsa", "windows_cnsa"))
+def test_every_row_states_its_protocol_and_the_declared_context(fixture):
+    lines = _lines(fixture)
+    for line in lines:
+        if line.startswith("alg|"):
+            assert line.split("|")[4] in _PROTOCOLS, line
+    out = _render(lines, _attested("nss"))
+    rows = out["pqc"]["crypto_inventory"]
+    assert rows
+    for row in rows:
+        assert row["protocol"] in _PROTOCOLS, row
+        assert row["criticality"] == "high" and row["system"] == "fixture-system", row
+    assert out["pqc"]["assessment_date"] == "2026-12-04"
+    # no system-wide crypto policy line from these platforms, so no host block is sent
+    assert "host" not in out["pqc"]
+
+
+def test_ios_rows_are_filed_under_the_protocol_they_serve():
+    by_asset = {l.split("|")[1]: l.split("|")[4] for l in _lines("ios_cnsa") if l.startswith("alg|")}
+    assert {p for a, p in by_asset.items() if a.startswith("ssh:")} == {"ssh"}
+    assert {p for a, p in by_asset.items() if a.startswith(("ikev2:", "ipsec:"))} <= {"ike"}
+    assert {p for a, p in by_asset.items() if a.startswith("key:")} <= {"other"}
