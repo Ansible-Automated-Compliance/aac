@@ -60,6 +60,17 @@
       X11Forwarding: x11forwarding
     _ssh_present: "{{ _ssh_names | dict2items | selectattr('value', 'in', _ssh_lower) | list }}"
     _ssh_config: "{{ dict(_ssh_present | map(attribute='key') | zip(_ssh_present | map(attribute='value') | map('extract', _ssh_lower))) }}"
+    # The modules compare ClientAliveInterval / ClientAliveCountMax and similar as JSON numbers
+    # (and accept a number for every other keyword). A value that is only digits is sent as a
+    # number; anything else (a word, a list, a path, a value with a unit) stays text, so the
+    # policy reports invalid evidence instead of a number the host never printed. Applied to the
+    # whole object, not to named keys. (banner_text is added after this, untouched.)
+    _ssh_config_typed: >-
+      {%- set o = {} -%}
+      {%- for k, v in _ssh_config.items() -%}
+        {%- set _ = o.update({k: (v | int) if (v is string and v is match('^[0-9]{1,15}$')) else v}) -%}
+      {%- endfor -%}
+      {{ o }}
 
     # ── pwquality, faillock, login.defs, useradd, pwhistory
     _pwq: "{{ dict((_cf.pwquality_conf_raw | default('')) | regex_findall('(?m)^\\s*([a-z]+)\\s*=\\s*(-?\\d+)')) }}"
@@ -169,7 +180,44 @@
     _ww: "{{ _cf.world_writable_files | default([]) | select | list }}"
     _unsigned: "{{ (_sr.unsigned_raw | default('')) | trim | split('\n') | select | list }}"
     _auditd_conf: "{{ dict((_cf.auditd_conf_raw | default('')) | regex_findall('(?m)^\\s*([a-z_]+)\\s*=\\s*(\\S+)')) }}"
-    _audit_rules: "{{ (_cf.auditd_rules_raw | default('')) | trim | split('\n') | select | list }}"
+    # auditd.conf values that are only digits go out as JSON numbers (freq, num_logs, ...); the
+    # modules take a number where a number is read and read a number as its decimal text
+    # elsewhere. space_left and admin_space_left are the exception: the schema types them as
+    # text because the policy needs the "%" sign (RHEL-09-653035/-045), so a bare "25" stays
+    # "25" and the policy says it is not a percentage. Non-digit text always stays text.
+    _auditd_text_keys: [space_left, admin_space_left]
+    _auditd_conf_typed: >-
+      {%- set o = {} -%}
+      {%- for k, v in _auditd_conf.items() -%}
+        {%- set _ = o.update({k: (v | int) if (k not in _auditd_text_keys and v is string and v is match('^[0-9]{1,15}$')) else v}) -%}
+      {%- endfor -%}
+      {{ o }}
+
+    # ── audit rules from their two sources (collect_linux_compliance_facts.yml)
+    #   audit_rules   <- auditctl -l           (auditd_active_rules_raw, r|<rule>)   the loaded rules
+    #   audit_rules_d <- /etc/audit/rules.d    (auditd_ondisk_rules_raw, l|<line>)   the uncommented on-disk lines
+    # Each key is sent only from its own block, and only when that block is whole: `end:ok`
+    # once and last, every other line one of the known kinds (anything else, a missing
+    # auditctl or an unreadable file means the source was not collected). "No rules" and an
+    # absent rules.d are collected, empty lists. Neither falls back to the legacy one-text
+    # auditd_rules_raw: it is `auditctl -l || cat rules.d/*`, so which source it came from
+    # cannot be known. audit_rules_file (/etc/audit/audit.rules) is not collected yet.
+    _arun_lines: "{{ (_cf.auditd_active_rules_raw | default('')) | trim | split('\n') }}"
+    _arun_ok: >-
+      {{ ((_arun_lines | select('equalto', 'end:ok') | list | length) == 1) and ((_arun_lines | last) == 'end:ok')
+         and ((_arun_lines | reject('equalto', 'end:ok') | reject('match', '^(r\|.*|norules|status\|[a-z_]+\|[0-9]+)$') | list | length) == 0)
+         and not ((_arun_lines | select('equalto', 'norules') | list | length) > 1
+                  or ((_arun_lines | select('equalto', 'norules') | list | length) == 1 and (_arun_lines | select('match', '^r\|') | list | length) > 0)) }}
+    _audit_rules: "{{ _arun_lines | select('match', '^r\\|') | map('regex_replace', '^r\\|', '') | list if (_arun_ok | bool) else [] }}"
+    _adisk_lines: "{{ (_cf.auditd_ondisk_rules_raw | default('')) | trim | split('\n') }}"
+    _adisk_ok: >-
+      {{ ((_adisk_lines | select('equalto', 'end:ok') | list | length) == 1) and ((_adisk_lines | last) == 'end:ok')
+         and ((_adisk_lines | reject('equalto', 'end:ok') | reject('match', '^(file\|.+|l\|.*|nodir\|.+)$') | list | length) == 0)
+         and not ((_adisk_lines | select('match', '^nodir\|') | list | length) > 1
+                  or ((_adisk_lines | select('match', '^nodir\|') | list | length) == 1 and (_adisk_lines | select('match', '^(file|l)\|') | list | length) > 0))
+         and not ((_adisk_lines | select('match', '^l\|') | list | length) > 0 and (_adisk_lines | select('match', '^file\|') | list | length) == 0) }}
+    # comments and blank lines carry no rule (RHEL-09-654200 asks for the uncommented lines)
+    _audit_rules_d: "{{ _adisk_lines | select('match', '^l\\|') | map('regex_replace', '^l\\|', '') | reject('match', '^\\s*(#.*)?$') | list if (_adisk_ok | bool) else [] }}"
     _issue: "{{ (_cf.banners_raw | default('')) | regex_findall('(?s)=== /etc/issue ===\\n(.*?)(?:\\n=== |\\Z)') | first | default('') }}"
 
     # ── three-column tables → JSON text → objects
@@ -268,14 +316,15 @@
             'system_commands_ok': (_cmd_bad | length) == 0, 'library_files_ok': (_lib_bad | length) == 0,
             'library_dirs_owned_root': (_libdir_bad | length) == 0,
             'undocumented_suid_files': _undocumented_suid, 'world_writable_files': _ww}),
-        'auditd_config': _auditd_conf | combine({'log_dir_permissions': _audit_dir_row} if _audit_dir_row != '' else {}),
-        'audit_rules': _audit_rules,
+        'auditd_config': _auditd_conf_typed | combine({'log_dir_permissions': _audit_dir_row} if _audit_dir_row != '' else {}),
         'filesystem_mounts': (_filesystem_mounts | from_json) if _filesystem_mounts is string else _filesystem_mounts,
-        'ssh_config': _ssh_config | combine({'banner_text': _banner_text} if _banner_read | bool else {}),
+        'ssh_config': _ssh_config_typed | combine({'banner_text': _banner_text} if _banner_read | bool else {}),
         'login_banner': {'issue': _issue},
         'selinux': {'status': (_af.selinux | default({})).mode | default((_af.selinux | default({})).status | default('')),
                     'policy': (_af.selinux | default({})).type | default('')}
-      } | combine(_crypto_fips_input) }}
+      } | combine(_crypto_fips_input)
+        | combine({'audit_rules': _audit_rules} if (_arun_ok | bool) else {})
+        | combine({'audit_rules_d': _audit_rules_d} if (_adisk_ok | bool) else {}) }}
     _base:
       system_info:
         hostname: "{{ _af.hostname | default(opa_hostname | default(inventory_hostname)) }}"

@@ -20,10 +20,29 @@ from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 from ansible.utils.unsafe_proxy import wrap_var
 
+try:  # ansible-core 2.19+ only renders strings marked as trusted templates
+    from ansible.template import trust_as_template
+except ImportError:  # older ansible-core renders every string
+    def trust_as_template(value):
+        return value
+
+
+def trust(obj):
+    """Mark the task file's own expressions as templates (never the host data)."""
+    if isinstance(obj, str):
+        return trust_as_template(obj)
+    if isinstance(obj, dict):
+        return {k: trust(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [trust(v) for v in obj]
+    return obj
+
+
 EVIL = "{{ lookup('pipe','id') }} {{ 7*7 }} {% raw %}x{% endraw %}"
 
 
 def render(build, ctx):
+    build = trust(build)
     ctx = dict(ctx)
     for key, expr in build['vars'].items():
         ctx[key] = Templar(loader=DataLoader(), variables=ctx).template(expr)
