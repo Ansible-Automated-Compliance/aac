@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed — policy library pinned to `60e7cc9f` (from `98c3291f`, 57 library commits)
+
+**Results change with this pin. Read this before you update.** The collector changes this pin needs are in the same release: numeric limits sent as numbers and reports read by their own counts (the entries below), and the PQC collector change.
+
+- **Missing or malformed evidence no longer passes.** Across the library only a boolean `true` passes a yes/no fact, a numeric limit is accepted only as a number, and a fact that was not collected is reported as "evidence missing". A control that passed for one of those reasons now fails with a message naming the fact. A rise in findings after this pin is the corrected result.
+- **Control totals are restated for 31 of the 107 catalog keys**, because a total is now a property of the standard and not of the input. Larger: NIST SP 800-53 266 → 546, DISA STIG RHEL 9 104 → 445 (the full V2 rule set), SOC 2 28 → 61, TISAX 51 → 77, and the CIS Linux and Windows benchmarks (CIS RHEL 9 263 → 352 when no profile is sent; with `level1_server` it is still 263). Smaller: NERC CIP 33 → 14 (one per standard, CIP-002 to CIP-015), IEC 62443 100 → 55, DORA 399 → 300, ISO/IEC 27701 134 → 108, SOX 35 → 31. Percentages stored after this pin are against the new totals, so compare trends across the pin with care. The full table is `docs/reference/FRAMEWORK_COVERAGE.md`.
+- **CIS benchmarks need a profile.** A CIS Linux assessment with no `profile` evaluates every recommendation and reports "PROFILE NOT SELECTED". The playbooks send it from `cis_rhel9_profile` and its siblings; check the variable is set for your hosts.
+- **DISA STIG RHEL 9 evaluates all 445 rules.** The Linux STIG collector does not yet send every fact those rules read, so expect "evidence missing" findings there until the collector work is complete.
+- **PQC Readiness module v1.1**: deadlines on the assessment date, row context, measured TLS evidence. Under the federal and nss profiles set `pqc_system_criticality` for your hosts.
+- **New in the library**: SWIFT CSCF v2026, ISO/IEC 27018:2025, ISO/IEC 27701:2025, Spain ENS, GovRAMP, TX-RAMP, OWASP ASVS 5.0.0, ISO/IEC 27017:2026. They are not yet catalog keys in this repository.
+- Measured on the repository's fixtures at both pins: CIS RHEL 9 with `level1_server` 234 of 263 pass at both; Oracle Database 19c STIG 43 of 96 pass at both; the PQC fixture goes from 18 controls and 11 violations (module v1.0) to 22 and 13 (v1.1).
+
 ### Added — PQC collector sends row context, the assessment date and host evidence (policy module v1.1)
 
 - `collect_pqc_crypto_facts.yml`: the TLS probe reads the key-exchange group and not the key type (OpenSSL 3.5 prints "Peer Temp Key"), and each TLS listener gets a second probe that offers only `X25519MLKEM768`; the `tls` line carries the result (`negotiated`, `refused` or `no`).

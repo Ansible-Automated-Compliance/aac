@@ -2,7 +2,7 @@
 
 > **Generated** by `scripts/framework_coverage.py --write`. Do not edit by hand.
 
-Policy library pin: `98c3291f`. Of 107 catalog keys, **107 return a report with a control count**, 0 return a report without one, and 0 resolve to nothing.
+Policy library pin: `60e7cc9f`. Of 107 catalog keys, **107 return a report with a control count**, 0 return a report without one, and 0 resolve to nothing.
 
 "Controls evaluated" is the module's own `total_controls` on empty input: the number of controls it evaluates. It is not a statement about how many controls the published standard contains.
 
@@ -10,7 +10,7 @@ Policy library pin: `98c3291f`. Of 107 catalog keys, **107 return a report with 
 |---|---|---|---|---|
 | `bsi_c5` | BSI C5:2020 | compliance | 168 | BSI C5:2026 |
 | `ccpa` | CCPA/CPRA | compliance | 7 | California Consumer Privacy Act (CCPA / CPRA) |
-| `cfr_part_11` | 21 CFR Part 11 | compliance | 43 | FDA 21 CFR Part 11 |
+| `cfr_part_11` | 21 CFR Part 11 | compliance | 50 | FDA 21 CFR Part 11 |
 | `cis_controls_v8` | CIS Controls v8.1 | compliance | 153 | CIS Controls v8.1 |
 | `cjis` | FBI CJIS Security Policy | compliance | 98 | FBI CJIS Security Policy |
 | `cmmc` | CMMC 2.0 | compliance | 110 |  |
@@ -18,43 +18,43 @@ Policy library pin: `98c3291f`. Of 107 catalog keys, **107 return a report with 
 | `csa_ccm` | CSA Cloud Controls Matrix v4.0 | compliance | 197 | Cloud Security Alliance Cloud Controls Matrix (CSA CCM) |
 | `cyber_essentials` | UK Cyber Essentials | compliance | 28 | UK Cyber Essentials (Willow question set, April 2025) |
 | `digital_sovereignty` | Digital Sovereignty Framework | compliance | 140 | Digital Sovereignty Assessment |
-| `dora` | DORA (Digital Operational Resilience Act) | compliance | 399 | EU Digital Operational Resilience Act (DORA) |
+| `dora` | DORA (Digital Operational Resilience Act) | compliance | 300 | EU Digital Operational Resilience Act (DORA) |
 | `essential_eight` | ACSC Essential Eight | compliance | 96 | ACSC Essential Eight Maturity Model (Nov 2023) |
 | `eu_ai_act` | EU AI Act | compliance | 5 | EU Artificial Intelligence Act |
-| `fedramp` | FedRAMP Authorization | compliance | 12 | FedRAMP |
+| `fedramp` | FedRAMP Authorization | compliance | 13 | FedRAMP |
 | `ferpa` | FERPA | compliance | 32 | FERPA (Family Educational Rights and Privacy Act) |
 | `fisma` | FISMA / FedRAMP Readiness | compliance | 7 |  |
 | `gdpr` | GDPR | compliance | 4 | GDPR (EU) 2016/679 — Full Compliance Assessment |
 | `hipaa` | HIPAA Security Rule | compliance | 246 | HIPAA Administrative Simplification (45 CFR Parts 160, 162, 164) + HITECH Act |
-| `hitrust` | HITRUST CSF r2 | compliance | 59 | HITRUST Common Security Framework (CSF) |
+| `hitrust` | HITRUST CSF r2 | compliance | 63 | HITRUST Common Security Framework (CSF) |
 | `irs_1075` | IRS Publication 1075 (FTI) | compliance | 57 | IRS Publication 1075 (Rev. 11-2021) |
 | `iso27001` | ISO/IEC 27001:2022 | compliance | 93 | ISO/IEC 27001:2022 |
-| `iso27701` | ISO/IEC 27701:2019 (PIMS) | compliance | 134 | ISO/IEC 27701 Privacy Information Management System |
+| `iso27701` | ISO/IEC 27701:2019 (PIMS) | compliance | 108 | ISO/IEC 27701 Privacy Information Management System |
 | `ncsc_caf` | NCSC CAF 4.0 | compliance | 23 | NCSC Cyber Assessment Framework 4.0 |
-| `nis2` | NIS2 Directive | compliance | 35 | EU Network and Information Security Directive 2 (NIS2) |
+| `nis2` | NIS2 Directive | compliance | 37 | EU Network and Information Security Directive 2 (NIS2) |
 | `nist_800_171` | NIST SP 800-171 Rev 3 | compliance | 97 | NIST SP 800-171 Rev 3 |
-| `ny_dfs` | NY DFS Part 500 | compliance | 44 | NY DFS Cybersecurity Regulation |
+| `ny_dfs` | NY DFS Part 500 | compliance | 45 | NY DFS Cybersecurity Regulation |
 | `pci_dss` | PCI-DSS v4.0 | compliance | 12 | PCI DSS v4.0.1 |
-| `pqc` | PQC Readiness | compliance | 13 | Post-Quantum Cryptography Readiness |
-| `sec_cyber` | SEC Cybersecurity Rules | compliance | 22 | SEC Cybersecurity Disclosure Rules |
+| `pqc` | PQC Readiness | compliance | 14 | Post-Quantum Cryptography Readiness |
+| `sec_cyber` | SEC Cybersecurity Rules | compliance | 23 | SEC Cybersecurity Disclosure Rules |
 | `sentinel_ansible` | Sentinel: Ansible Enforcement | compliance | 5 |  |
 | `sentinel_dockerfile` | Sentinel: Dockerfile Enforcement | compliance | 19 |  |
 | `sentinel_kubernetes` | Sentinel: Kubernetes Enforcement | compliance | 21 |  |
 | `sentinel_terraform` | Sentinel: Terraform Enforcement | compliance | 4 |  |
-| `soc2` | SOC 2 Type II | compliance | 28 | SOC 2 - AICPA Trust Services Criteria (TSP section 100, 2017, points of focus revised 2022) |
-| `sox` | Sarbanes-Oxley (SOX) ITGC | compliance | 35 |  |
+| `soc2` | SOC 2 Type II | compliance | 61 | SOC 2 - AICPA Trust Services Criteria (TSP section 100, 2017, points of focus revised 2022) |
+| `sox` | Sarbanes-Oxley (SOX) ITGC | compliance | 31 |  |
 | `swift_csp` | SWIFT Customer Security Programme | compliance | 32 | SWIFT Customer Security Programme (CSP) |
-| `tisax` | TISAX | compliance | 51 | TISAX (Trusted Information Security Assessment Exchange) |
+| `tisax` | TISAX | compliance | 77 | TISAX (Trusted Information Security Assessment Exchange) |
 | `ai_governance` | AI Governance Framework | ot | 2 |  |
 | `ami_device` | AMI Device Compliance | ot | 16 | AMI 2.0 Device Compliance |
 | `ami_headend` | AMI Head-End Security | ot | 20 | AMI Head-End Security |
 | `ami_nist_ir7628` | AMI / NIST IR 7628 | ot | 37 | NIST IR 7628 Rev 1 |
-| `iec_62443` | IEC 62443 (OT/ICS Security) | ot | 100 | IEC 62443 |
-| `nerc_cip` | NERC CIP (CIP-002 to CIP-015) | ot | 33 | NERC CIP — Critical Infrastructure Protection |
+| `iec_62443` | IEC 62443 (OT/ICS Security) | ot | 55 | IEC 62443 |
+| `nerc_cip` | NERC CIP (CIP-002 to CIP-015) | ot | 14 | NERC CIP — Critical Infrastructure Protection |
 | `nist_800_82` | NIST SP 800-82 Rev 3 (ICS/OT) | ot | 35 | NIST Special Publication 800-82 Rev 3 |
 | `nist_ai_rmf` | NIST AI Risk Management Framework | ot | 72 | NIST AI Risk Management Framework (AI RMF) |
 | `cis_aks` | CIS AKS | security | 50 | CIS Azure Kubernetes Service (AKS) Benchmark v2.1.0 |
-| `cis_amazon_linux_2023` | CIS Amazon Linux 2023 | security | 179 | CIS Amazon Linux 2023 Benchmark v1.0.0 |
+| `cis_amazon_linux_2023` | CIS Amazon Linux 2023 | security | 243 | CIS Amazon Linux 2023 Benchmark v1.0.0 |
 | `cis_aws` | CIS AWS Foundations | security | 94 | CIS Amazon Web Services Foundations Benchmark |
 | `cis_azure` | CIS Azure Foundations | security | 128 | CIS Microsoft Azure Foundations Benchmark |
 | `cis_cisco_ios_xe_17` | CIS Network Devices | security | 84 | CIS Cisco IOS XE 17.x Benchmark v2.2.2 |
@@ -72,28 +72,28 @@ Policy library pin: `98c3291f`. Of 107 catalog keys, **107 return a report with 
 | `cis_pfsense` | CIS pfSense | security | 33 | CIS pfSense Firewall Benchmark v1.1.1 |
 | `cis_postgresql` | CIS PostgreSQL | security | 72 | CIS PostgreSQL 17 Benchmark v1.1.0 |
 | `cis_rhel10` | CIS RHEL 10 | security | 312 | CIS Red Hat Enterprise Linux 10 Benchmark v1.0.1 |
-| `cis_rhel8` | CIS RHEL 8 | security | 257 | CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0 |
-| `cis_rhel9` | CIS RHEL 9 | security | 263 | CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0 |
-| `cis_rocky_linux_8` | CIS Rocky Linux 8 | security | 257 | CIS Rocky Linux 8 Benchmark v3.0.0 |
-| `cis_rocky_linux_9` | CIS Rocky Linux 9 | security | 263 | CIS Rocky Linux 9 Benchmark v3.0.0 |
+| `cis_rhel8` | CIS RHEL 8 | security | 322 | CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0 |
+| `cis_rhel9` | CIS RHEL 9 | security | 352 | CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0 |
+| `cis_rocky_linux_8` | CIS Rocky Linux 8 | security | 322 | CIS Rocky Linux 8 Benchmark v3.0.0 |
+| `cis_rocky_linux_9` | CIS Rocky Linux 9 | security | 352 | CIS Rocky Linux 9 Benchmark v3.0.0 |
 | `cis_ubuntu_2004` | CIS Ubuntu 20.04 | security | 163 | CIS Ubuntu Linux 20.04 LTS Benchmark v3.0.0 |
-| `cis_ubuntu_2204` | CIS Ubuntu 22.04 | security | 246 | CIS Ubuntu Linux 22.04 LTS Benchmark v3.0.0 |
-| `cis_ubuntu_2404` | CIS Ubuntu 24.04 | security | 258 | CIS Ubuntu Linux 24.04 LTS Benchmark v2.0.1 |
+| `cis_ubuntu_2204` | CIS Ubuntu 22.04 | security | 306 | CIS Ubuntu Linux 22.04 LTS Benchmark v3.0.0 |
+| `cis_ubuntu_2404` | CIS Ubuntu 24.04 | security | 332 | CIS Ubuntu Linux 24.04 LTS Benchmark v2.0.1 |
 | `cis_vmware_esxi` | CIS VMware | security | 134 | CIS VMware ESXi 8.0 Benchmark v1.4.0 |
 | `cis_vmware_esxi_9` | CIS VMware | security | 134 | CIS VMware ESXi 9.0 Benchmark v1.0.0 |
-| `cis_vyos` | CIS VyOS | security | 20 | CIS VyOS Benchmark v1.0.1 |
-| `cis_windows_10` | CIS Windows 10 | security | 439 | CIS Microsoft Windows 10 Enterprise Benchmark v5.0.0 |
-| `cis_windows_11` | CIS Windows 11 | security | 490 | CIS Microsoft Windows 11 Enterprise Benchmark v5.1.0 |
-| `cis_windows_2019` | CIS Windows Server 2019 | security | 393 | CIS Microsoft Windows Server 2019 Benchmark v5.0.0 |
-| `cis_windows_2022` | CIS Windows Server 2022 | security | 400 | CIS Microsoft Windows Server 2022 Benchmark v5.1.0 |
-| `cis_windows_server_2016` | CIS Windows Server 2016 | security | 415 | CIS Microsoft Windows Server 2016 Benchmark v4.0.0 |
+| `cis_vyos` | CIS VyOS | security | 23 | CIS VyOS Benchmark v1.0.1 |
+| `cis_windows_10` | CIS Windows 10 | security | 501 | CIS Microsoft Windows 10 Enterprise Benchmark v5.0.0 |
+| `cis_windows_11` | CIS Windows 11 | security | 535 | CIS Microsoft Windows 11 Enterprise Benchmark v5.1.0 |
+| `cis_windows_2019` | CIS Windows Server 2019 | security | 400 | CIS Microsoft Windows Server 2019 Benchmark v5.0.0 |
+| `cis_windows_2022` | CIS Windows Server 2022 | security | 408 | CIS Microsoft Windows Server 2022 Benchmark v5.1.0 |
+| `cis_windows_server_2016` | CIS Windows Server 2016 | security | 422 | CIS Microsoft Windows Server 2016 Benchmark v4.0.0 |
 | `crypto_miner_detection` | Crypto Miner Detection | security | 8 |  |
 | `k8s_pss` | Kubernetes Pod Security Standards | security | 18 | Kubernetes Pod Security Standards |
-| `nist_800_53` | NIST SP 800-53 Rev 5 | security | 266 | NIST SP 800-53 Rev 5 |
+| `nist_800_53` | NIST SP 800-53 Rev 5 | security | 546 | NIST SP 800-53 Rev 5 |
 | `nist_csf` | NIST Cybersecurity Framework 2.0 | security | 106 | NIST Cybersecurity Framework 2.0 |
 | `nist_ssdf` | NIST SSDF (SP 800-218 v1.1) | security | 42 | NIST SSDF (SP 800-218 v1.1) |
 | `nsa_cisa_k8s` | NSA/CISA Kubernetes Hardening v1.2 | security | 43 | NSA/CISA Kubernetes Hardening Guidance |
-| `scuba_m365` | CISA SCuBA M365 | security | 104 | CISA SCuBA Secure Configuration Baselines for Microsoft 365 |
+| `scuba_m365` | CISA SCuBA M365 | security | 109 | CISA SCuBA Secure Configuration Baselines for Microsoft 365 |
 | `stig_amazon_linux_2023` | DISA STIGs | security | 23 |  |
 | `stig_apache_2_4` | DISA STIGs | security | 10 |  |
 | `stig_cisco_ios_xe_router` | DISA STIGs | security | 10 |  |
@@ -105,8 +105,8 @@ Policy library pin: `98c3291f`. Of 107 catalog keys, **107 return a report with 
 | `stig_oracle_linux_9` | DISA STIGs | security | 114 |  |
 | `stig_oracle_mysql_8` | DISA STIGs | security | 100 |  |
 | `stig_postgresql_16` | DISA STIGs | security | 13 |  |
-| `stig_rhel8` | DISA STIGs | security | 53 |  |
-| `stig_rhel9` | DISA STIGs | security | 104 |  |
+| `stig_rhel8` | DISA STIGs | security | 56 |  |
+| `stig_rhel9` | DISA STIGs | security | 445 |  |
 | `stig_rke2` | DISA STIGs | security | 21 |  |
 | `stig_sles_15` | DISA STIGs | security | 27 |  |
 | `stig_ubuntu_2204` | DISA STIGs | security | 22 |  |
