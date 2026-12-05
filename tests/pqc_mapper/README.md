@@ -31,6 +31,26 @@ the added fields are ignored.
 For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
 classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
 
+## Linux: sshd lists and the negotiated TLS suite
+
+`captured/linux_rhel9.txt` and `captured/linux_rhel10.txt` are the collector's own shell block, run as root
+in `ubi9` and `ubi10` containers (2026-12-05) with generated host keys, a throwaway certificate and three
+`openssl s_server` listeners. They are real output, not written from documentation; the first line of each
+says how it was made. They have not been run as an AAP job against a managed host.
+
+Measured through the parser, the mapper and the policy (federal profile, every attestation true):
+
+| Capture | Rows before | Rows now | Quantum-vulnerable rows | Unrecognised |
+|---|---|---|---|---|
+| RHEL 9.8 | 17 | 52 | 15 → 32 | 1 → 0 |
+| RHEL 10.3 | 20 | 53 | 14 → 30 | 1 → 1 |
+
+The added quantum-vulnerable rows are the 16 host-key algorithms sshd accepts, plus on RHEL 9 the RSA key
+transport listener that was `unknown` before. The row still unrecognised on RHEL 10 is a listener that
+offers only RSA key transport, which RHEL 10's DEFAULT policy will not negotiate, so the probe saw no
+handshake. New findings on both: sshd's default MAC list accepts `hmac-sha1` (IR 8547 Table 8), and
+`chacha20-poly1305` and `umac-128` are reported as not NIST-approved.
+
 The fixture is synthetic (no lab identifiers, no secrets, no key material).
 The harness also proves a hostile payload (`{{ lookup('pipe','id') }}`) placed
 in a certificate path, a key-exchange name and a TLS group survives verbatim

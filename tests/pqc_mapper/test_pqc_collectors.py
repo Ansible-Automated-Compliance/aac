@@ -557,3 +557,143 @@ def test_an_sshd_outside_the_system_directories_is_a_note_not_a_row():
     assert "untrusted_path|sshd" in lines
     out = _render(lines, _attested("general"))
     assert "untrusted_path|sshd" in out["system_info"]["collector_notes"]
+
+
+# ── Linux: sshd cipher, MAC and host-key algorithm lists; the negotiated TLS suite ──
+# These two files were CAPTURED from the collector's own shell block (see their first line), unlike
+# the documentation-derived fixtures above, so they live outside fixtures/.
+
+CAPTURED = HERE / "captured"
+LINUX = ("linux_rhel9", "linux_rhel10")
+
+
+def _linux_raw(name):
+    text = (CAPTURED / (name + ".txt")).read_text().splitlines()
+    assert text[0].startswith("# CAPTURED ")
+    return text[1:]
+
+
+def _linux(name):
+    return lines_for(_linux_raw(name), "linux")
+
+
+def test_linux_parser_copies_every_other_line_unchanged_and_in_order():
+    base = json.loads((HERE / "fixture_pqc_raw.json").read_text())["pqc_raw"]["stdout_lines"]
+    assert list(lines_for(base, "linux")) == base
+    evil = "cert|/etc/pki/tls/certs/{{ lookup('pipe','id') }}.pem|rsaEncryption|2048||sha256WithRSAEncryption"
+    assert list(lines_for([evil, "end:ok"], "linux")) == [evil, "end:ok"]
+    assert lines_for(None, "linux") == []          # a collector that returned nothing: no end:ok
+
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_linux_sshd_lists_are_filed_as_on_windows(fixture):
+    raw, lines = _linux_raw(fixture), _linux(fixture)
+    a = _algs(lines)
+    assert ("ssh:encryption", "symmetric", "aes256-gcm@openssh.com") in a
+    assert ("ssh:encryption", "symmetric", "chacha20-poly1305@openssh.com") in a
+    assert ("ssh:mac", "hashing", "hmac-sha1") in a
+    assert ("ssh:hostkey_algorithms", "signature", "rsa-sha2-512") in a
+    assert sum(l.startswith("sshcfg|") for l in raw) == sum(l.startswith("alg|ssh:") for l in lines) == 29
+    assert not any(l.startswith(("sshcfg|", "tlssuite|")) for l in lines)
+    assert all(l.split("|")[4] == "ssh" for l in lines if l.startswith("alg|ssh:"))
+    assert [l for l in lines if l.startswith("kex|")] == [l for l in raw if l.startswith("kex|")]
+    assert lines[-1] == "end:ok"
+
+
+def test_linux_negotiated_suite_gives_the_cipher_and_the_hash_not_the_key_exchange():
+    a = _algs(_linux("linux_rhel9"))
+    assert ("tls:8443", "symmetric", "AES-256-GCM") in a and ("tls:8443", "hashing", "SHA384") in a   # TLS 1.3 name
+    assert ("tls:443", "symmetric", "AES256-GCM") in a and ("tls:443", "hashing", "SHA384") in a      # ECDHE-RSA-...
+    assert not any(usage == "key_establishment" for asset, usage, _ in a if asset.startswith("tls:"))
+
+
+def test_linux_rsa_key_transport_names_the_tls_row():
+    lines = _linux("linux_rhel9")
+    assert "tls|9443|unknown|TLSv1.2|no" in _linux_raw("linux_rhel9")
+    assert "tls|9443|RSA|TLSv1.2|no" in lines and not any(l.startswith("tls|9443|unknown") for l in lines)
+    # a group that WAS negotiated is never replaced, and TLS 1.3 names never mean RSA
+    assert "tls|443|X25519|TLSv1.2|refused" in lines and "tls|8443|X25519|TLSv1.3|refused" in lines
+    out = lines_for(["tls|443|unknown|TLSv1.3|no", "tlssuite|443|TLSv1.3|TLS_AES_256_GCM_SHA384",
+                     "tls|444|unknown|unknown|no", "tlssuite|444|unknown|AES256-SHA", "end:ok"], "linux")
+    assert "tls|443|unknown|TLSv1.3|no" in out and "tls|444|unknown|unknown|no" in out
+
+
+def test_linux_listener_that_refused_the_handshake_keeps_its_unknown_row():
+    # RHEL 10's DEFAULT policy does not offer RSA key transport, so the 9443 listener gave no suite
+    lines = _linux("linux_rhel10")
+    assert "tls|9443|unknown|unknown|no" in lines and "tls13|tls:9443|unknown" in lines
+    assert not any(l.startswith("alg|tls:9443|") for l in lines)
+    assert "tls|8443|X25519MLKEM768|TLSv1.3|negotiated" in lines
+
+
+@pytest.mark.parametrize("name,rows", [
+    ("ECDHE-ECDSA-CHACHA20-POLY1305", [("symmetric", "CHACHA20-POLY1305")]),
+    ("DHE-RSA-AES128-SHA256", [("symmetric", "AES128"), ("hashing", "SHA256")]),
+    ("AES128-SHA", [("symmetric", "AES128"), ("hashing", "SHA1")]),
+    ("DES-CBC3-SHA", [("symmetric", "3DES-CBC"), ("hashing", "SHA1")]),
+    ("TLS_CHACHA20_POLY1305_SHA256", [("symmetric", "CHACHA20-POLY1305"), ("hashing", "SHA256")]),
+])
+def test_linux_suite_names_openssl_prints(name, rows):
+    out = lines_for(["tlssuite|443|TLSv1.2|" + name, "end:ok"], "linux")
+    assert [tuple(l.split("|")[2:4]) for l in out if l.startswith("alg|")] == rows
+    assert all(l.split("|")[1] == "tls:443" and l.split("|")[4] == "tls" for l in out if l.startswith("alg|"))
+
+
+@pytest.mark.parametrize("line,tag", [
+    ("sshcfg|kexalgorithms|curve25519-sha256", "sshcfg"), ("sshcfg|ciphers|", "sshcfg"),
+    ("sshcfg|ciphers|aes256-ctr|extra", "sshcfg"), ("tlssuite|44x|TLSv1.3|TLS_AES_256_GCM_SHA384", "tlssuite"),
+    ("tlssuite|443|TLSv1.3|", "tlssuite"), ("tlssuite|443|TLSv1.3|A|B", "tlssuite"),
+])
+def test_linux_line_in_the_wrong_shape_is_a_note_not_a_row(line, tag):
+    out = lines_for([line, "end:ok"], "linux")
+    assert out == ["malformed|" + tag, "end:ok"]
+    notes = _render(out, _attested("general"))["system_info"]["collector_notes"]
+    assert notes == ["malformed|" + tag]
+
+
+def test_linux_hostile_algorithm_name_is_hashed_not_copied():
+    out = lines_for(["sshcfg|ciphers|{{ 7*7 }}", "tlssuite|443|TLSv1.2|$(id)", "end:ok"], "linux")
+    assert not any("{{" in l or "$(" in l for l in out)
+    assert any(l.startswith("alg|ssh:encryption|symmetric|unsafe:") for l in out)
+    assert "unsafe_name|sshcfg" in out and "unsafe_name|tlssuite" in out
+
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_linux_rows_reach_the_mapper_with_protocol_and_asset(fixture):
+    out = _render(_linux(fixture), _attested("federal"), host="web-01")
+    rows = {(r["asset"], r["usage"], r["algorithm"], r["protocol"]) for r in out["pqc"]["crypto_inventory"]}
+    assert ("web-01:ssh:encryption", "symmetric", "aes256-ctr", "ssh") in rows
+    assert ("web-01:ssh:mac", "hashing", "hmac-sha2-512", "ssh") in rows
+    assert ("web-01:tls:8443", "symmetric", "AES-256-GCM", "tls") in rows
+    assert out["system_info"]["collector_ok"] is True and out["system_info"]["platform"] == "linux"
+    assert out["system_info"]["tls_1_3_measured"]["supported"] == ["web-01:tls:8443"]
+    assert out["pqc"]["federal"]["tls_1_3_supported"] is False        # 443 is TLS 1.2 only: measured
+
+
+@pytest.mark.parametrize("fixture,unrecognised", [("linux_rhel9", []), ("linux_rhel10", ["unknown"])])
+def test_policy_classifies_the_captured_linux_names(fixture, unrecognised, tmp_path):
+    opa_input = _render(_linux(fixture), _attested("federal"), host="web-01")
+    report = _evaluate(opa_input, tmp_path)
+    assert report["inventory_assets_total"] == len(opa_input["pqc"]["crypto_inventory"])
+    classes = {(c["asset"], c["algorithm"]): c["class"] for c in report["inventory_classification"]}
+    assert sorted(alg for (_, alg), cls in classes.items() if cls == "unrecognised") == unrecognised
+    assert classes[("web-01:ssh:encryption", "aes256-gcm@openssh.com")] == "symmetric_or_hash"
+    assert classes[("web-01:ssh:encryption", "chacha20-poly1305@openssh.com")] == "symmetric_non_nist"
+    assert classes[("web-01:ssh:hostkey_algorithms", "rsa-sha2-512")] == "quantum_vulnerable"
+    if fixture == "linux_rhel9":
+        assert classes[("web-01:tls:9443", "RSA")] == "quantum_vulnerable"
+    else:
+        assert classes[("web-01:tls:8443", "X25519MLKEM768")] == "hybrid"
+
+
+def test_linux_collector_shell_block_survives_ansible_argument_splitting():
+    # A free-form shell task is split on quotes before it runs: one apostrophe in a comment of the
+    # block stops the task at load time ("unbalanced jinja2 block or quotes"). Own interpreter, as _render.
+    code = ("import sys, yaml\n"
+            "from ansible.parsing.splitter import split_args\n"
+            "tasks = yaml.safe_load(open(sys.argv[1]))\n"
+            "split_args(tasks[0]['shell'])\n"
+            "assert tasks[1]['ansible.builtin.set_fact']['pqc_raw']['stdout_lines'].count(\"pqc_collector_lines('linux')\") == 1\n")
+    res = subprocess.run([sys.executable, "-c", code, str(REPO / "ansible" / "tasks" / "collect_pqc_crypto_facts.yml")],
+                         capture_output=True, text=True, cwd=tempfile.gettempdir())
+    assert res.returncode == 0, res.stderr[-1500:]

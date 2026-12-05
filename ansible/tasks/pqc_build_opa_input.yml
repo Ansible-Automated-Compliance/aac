@@ -1,8 +1,9 @@
 # pqc_build_opa_input.yml — map the collector's lines plus the site's
 # attestations into the input contract of frameworks/federal/pqc (input.pqc.*).
 # One mapper for every platform: the Linux collector
-# (collect_pqc_crypto_facts.yml) speaks the line protocol natively; the Windows
-# and Cisco IOS collectors reach it through aac.pqc.pqc_collector_lines.
+# (collect_pqc_crypto_facts.yml) speaks the line protocol itself, except its
+# sshd list and TLS suite lines; those, and everything the Windows and Cisco
+# IOS collectors read, reach it through aac.pqc.pqc_collector_lines.
 #
 # Never fabricates. Every crypto_inventory row comes from a line the target
 # emitted; every boolean comes from pqc_attestations (the site's declaration,
@@ -167,7 +168,7 @@
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
-        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed'] -%}{%- set _ = n.append(l) -%}
+        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed', 'malformed'] -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'alg' and not ((p | length) >= 4 and p[1] and p[3] and p[2] in ['key_establishment', 'signature', 'symmetric', 'hashing']) -%}{%- set _ = n.append('malformed|' ~ l) -%}
         {%- elif p[0] in ['cert', 'sshkey'] and (p | length) >= 3 and p[2] == 'unparsable' -%}{%- set _ = n.append('unparsable|' ~ p[0] ~ '|' ~ p[1]) -%}
         {%- endif -%}

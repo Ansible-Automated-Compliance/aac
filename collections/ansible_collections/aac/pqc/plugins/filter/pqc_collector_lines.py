@@ -78,7 +78,7 @@ _SUITE_AUTH = ("RSA", "ECDSA", "DSS", "PSK", "ANON")
 _TAG_PROTOCOL = {
     "ssh": "ssh", "sshcfg": "ssh",
     "ikev2": "ike", "ikev1": "ike", "ipsec": "ike",
-    "https": "tls", "suite": "tls", "curve": "tls",
+    "https": "tls", "suite": "tls", "curve": "tls", "tlssuite": "tls",
     "mypubkey": "other",
 }
 
@@ -654,8 +654,83 @@ def _parse_windows(raw):
     return out.lines
 
 
+_TLS_BEFORE_1_3 = re.compile(r"^(SSLv3|TLSv1(\.[012])?)$")
+
+
+def _linux_suite_rows(out, asset, protocol, name):
+    """Rows for the cipher suite a Linux TLS listener NEGOTIATED (openssl s_client prints the
+    OpenSSL name: TLS_AES_256_GCM_SHA384, ECDHE-RSA-AES256-GCM-SHA384, AES256-SHA).
+
+    The cipher is a symmetric row and the hash the name states is a hashing row. The key exchange
+    is never a row here: the collector's tls line carries the group that was actually negotiated
+    (see _rsa_key_transport for the one handshake that has no group). The authentication part is
+    not a row, for the reason given in _suite_rows.
+    """
+    p = split_tls_suite(name)
+    if not p["cipher"]:
+        out.note("unparsed", "tlssuite", name)
+        out.alg(asset, "symmetric", name, "tlssuite")
+        return
+    # OpenSSL spells triple DES in CBC mode DES-CBC3
+    cipher = "3DES-CBC" if p["cipher"] == "DES-CBC3" else p["cipher"]
+    out.alg(asset, "symmetric", cipher, "tlssuite")
+    if p["hash"]:
+        out.alg(asset, "hashing", p["hash"], "tlssuite")
+
+
+def _rsa_key_transport(protocol, name):
+    """True when the negotiated suite is RSA key transport: an OpenSSL suite name with no
+    key-exchange part (AES256-GCM-SHA384, AES128-SHA), negotiated below TLS 1.3. That is the
+    convention of OpenSSL's suite names. Such a handshake has no ephemeral key and no group, so
+    the collector's tls line says unknown for it."""
+    p = split_tls_suite(name)
+    return bool(p["cipher"]) and not p["kex"] and bool(_TLS_BEFORE_1_3.match(protocol or ""))
+
+
+def _parse_linux(raw):
+    """raw: the lines ansible/tasks/collect_pqc_crypto_facts.yml emitted.
+
+    The Linux collector speaks the line protocol itself, so every line is copied unchanged and
+    in order, except the two kinds a shell block should not rename:
+      sshcfg|<ciphers|macs|hostkeyalgorithms>|<algorithm>   sshd -T, as on Windows
+      tlssuite|<port>|<protocol>|<suite>                    the suite a local listener negotiated
+    A line of either kind that is not in that shape becomes a malformed| note, never a row.
+    One rename on a copied line: tls|<port>|unknown|... becomes tls|<port>|RSA|... when the suite
+    negotiated on that port is RSA key transport, because that is what established the key.
+    """
+    out = _Out()
+    lines = [str(x) for x in raw] if isinstance(raw, (list, tuple)) else []
+    rsa_ports = set()
+    for l in lines:
+        p = l.split("|")
+        if p[0] == "tlssuite" and len(p) == 4 and p[1].isdigit() and _rsa_key_transport(p[2], p[3]):
+            rsa_ports.add(p[1])
+    for l in lines:
+        p = l.split("|")
+        tag = p[0]
+        if tag == "tls" and len(p) >= 3 and p[2] == "unknown" and p[1] in rsa_ports:
+            out.lines.append("|".join(p[:2] + ["RSA"] + p[3:]))
+        elif tag == "sshcfg":
+            if len(p) == 3 and p[1] in _SSHCFG and p[2]:
+                asset, usage = _SSHCFG[p[1]]
+                out.alg(asset, usage, p[2], "sshcfg")
+            else:
+                out.note("malformed", "sshcfg")
+        elif tag == "tlssuite":
+            if len(p) == 4 and p[1].isdigit() and p[3]:
+                _linux_suite_rows(out, "tls:" + p[1], p[2], p[3])
+            else:
+                out.note("malformed", "tlssuite")
+        else:
+            # already in the protocol: copied byte for byte (the collector's nm() and the
+            # mapper's unsafe marking are the controls on these lines, as before)
+            out.lines.append(l)
+    return out.lines
+
+
 PARSERS = {
     "ios": _parse_ios,
+    "linux": _parse_linux,
     "windows": _parse_windows,
 }
 
