@@ -12,8 +12,14 @@
 #                                        sshd's effective cipher, MAC and host-key
 #                                        algorithm lists, from the same sshd -T output
 #   tls|<port>|<group>|<protocol>|<pqc>  the key-exchange group a local TLS listener
-#                                        negotiates, for each port in pqc_tls_probe_ports
-#                                        that is actually listening (openssl s_client).
+#                                        negotiates (openssl s_client), for each port in
+#                                        pqc_tls_probe_ports that is actually listening and,
+#                                        with pqc_tls_discover_listeners (default true), for
+#                                        every other listening TCP port that answers a TLS
+#                                        handshake (at most 40 are tried, 4 seconds each).
+#                                        The probe connects to loopback when the port is on
+#                                        a wildcard or loopback address, otherwise to the
+#                                        address the port is bound to.
 #                                        <pqc> is the result of a second probe that
 #                                        offers ONLY X25519MLKEM768:
 #                                          negotiated  the listener accepted it; <group>
@@ -26,6 +32,9 @@
 #   tlssuite|<port>|<protocol>|<suite>   the cipher suite that same handshake negotiated,
 #                                        as openssl prints it (TLS_AES_256_GCM_SHA384,
 #                                        ECDHE-RSA-AES256-GCM-SHA384)
+#   cert|tls:<port>|...                  the certificate that listener serves without SNI
+#                                        (its default certificate), same fields as a file
+#   info|tls_discovery|...               whether discovery ran and what it found
 #   tls13|tls:<port>|yes/no/unknown      whether that listener completes a TLS 1.3
 #                                        handshake (openssl s_client -tls1_3)
 #   openssl|<version>  mlkem_available|yes/no  crypto_policy|<name>  fips|<0/1>
@@ -40,17 +49,27 @@
 #     closed (evidence missing), never a clean result.
 #
 # Expects (set by the playbook): pqc_extra_cert_dirs (list), pqc_tls_probe_ports
-# (list of ints). Sets pqc_raw (rc, stdout_lines in the line protocol).
+# (list of ints), pqc_tls_discover_listeners (bool, default true). Sets pqc_raw (rc, stdout_lines in the line protocol).
 
 - name: Gather the host cryptographic inventory (certificates, SSH host keys, sshd key exchange, TLS listeners)
   shell: |
     export LC_ALL=C
     exec 3>&1
-    ( sleep 90; kill -TERM $$ ) >/dev/null 2>&1 3>&- &
+    ( sleep 300; kill -TERM $$ ) >/dev/null 2>&1 3>&- &
     wd=$!
     nm() { case "$1" in *[![:print:]]*|*'|'*) echo "unsafe_name|$2" >&3; printf 'unsafe:%s' "$(printf '%s' "$1" | sha256sum | cut -c1-16)" ;; *) printf '%s' "$1" ;; esac; }
     need() { local r=0 c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || { echo "missing_cmd|$c"; r=1; }; done; return $r; }
     need openssl || { kill "$wd" 2>/dev/null; echo "end:skipped"; exit 0; }
+    # certline <where> <openssl x509 -text output>: one cert line
+    certline() {
+      local alg bits curve sig
+      alg=$(printf '%s\n' "$2" | awk -F': ' '/Public Key Algorithm:/{print $2; exit}')
+      bits=$(printf '%s\n' "$2" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p' | head -1)
+      case "$bits" in *[!0-9]*) bits="" ;; esac
+      curve=$(printf '%s\n' "$2" | sed -n 's/.*NIST CURVE: \([A-Za-z0-9-]*\).*/\1/p; s/.*ASN1 OID: \([A-Za-z0-9-]*\).*/\1/p' | head -1)
+      sig=$(printf '%s\n' "$2" | awk -F': ' '/Signature Algorithm:/{print $2; exit}')
+      echo "cert|$1|$(nm "$alg" cert)|$bits|$(nm "$curve" cert)|$(nm "$sig" cert)"
+    }
     echo "openssl|$(nm "$(openssl version 2>/dev/null | awk '{print $2}')" openssl)"
     if openssl list -kem-algorithms 2>/dev/null | grep -qi 'ML-KEM'; then echo "mlkem_available|yes"; else echo "mlkem_available|no"; fi
     cp=$(update-crypto-policies --show 2>/dev/null) && echo "crypto_policy|$(nm "$cp" crypto_policy)"
@@ -64,12 +83,7 @@
           n=$((n + 1)); if [ "$n" -gt 200 ]; then echo "truncated|cert"; break 2; fi
           sf=$(nm "$f" cert)
           t=$(timeout 10 openssl x509 -in "$f" -noout -text 2>/dev/null) || { echo "cert|$sf|unparsable|||"; continue; }
-          alg=$(printf '%s\n' "$t" | awk -F': ' '/Public Key Algorithm:/{print $2; exit}')
-          bits=$(printf '%s\n' "$t" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p' | head -1)
-          case "$bits" in *[!0-9]*) bits="" ;; esac
-          curve=$(printf '%s\n' "$t" | sed -n 's/.*NIST CURVE: \([A-Za-z0-9-]*\).*/\1/p; s/.*ASN1 OID: \([A-Za-z0-9-]*\).*/\1/p' | head -1)
-          sig=$(printf '%s\n' "$t" | awk -F': ' '/Signature Algorithm:/{print $2; exit}')
-          echo "cert|$sf|$(nm "$alg" cert)|$bits|$(nm "$curve" cert)|$(nm "$sig" cert)"
+          certline "$sf" "$t"
         done < <(find "$d" -maxdepth 1 -type f \( -name '*.crt' -o -name '*.pem' \) -print0 2>/dev/null)
       done
     fi
@@ -105,12 +119,28 @@
     else
       echo "missing_cmd|sshd"
     fi
-    # ── local TLS listeners: the negotiated key-exchange group ──
+    # ── local TLS listeners: negotiated group, cipher suite, TLS 1.3, served certificate ──
     if need ss; then
-      for p in $PQC_TLS_PROBE_PORTS; do
-        case "$p" in ''|*[!0-9]*) continue ;; esac
-        ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}\$" || continue
-        out=$(timeout 10 openssl s_client -connect "127.0.0.1:${p}" -brief </dev/null 2>&1)
+      lsn=$(ss -ltnH 2>/dev/null | awk '{print $4}')
+      tlsn=0
+      # target <port>: where to connect. Loopback when the port listens on a wildcard or
+      # loopback address, otherwise the address it is bound to. Fails when nothing listens.
+      target() {
+        local a
+        a=$(printf '%s\n' "$lsn" | grep -E "[:.]${1}\$" | sed -e "s/[:.]${1}\$//" -e 's/%[^]]*//')
+        [ -n "$a" ] || return 1
+        if printf '%s\n' "$a" | grep -qxE '0\.0\.0\.0|\*|127\.0\.0\.1'; then echo "127.0.0.1"
+        elif printf '%s\n' "$a" | grep -qxE '\[::\]|\[::1\]'; then echo "[::1]"
+        else printf '%s\n' "$a" | head -1; fi
+      }
+      # probe <port> <target> <cfg|found> <seconds for the first handshake>
+      probe() {
+        local p=$1 t=$2 out grp tk ver pq pout pg cs o13 ct
+        out=$(timeout "$4" openssl s_client -connect "${t}:${p}" -brief </dev/null 2>&1)
+        ver=$(printf '%s\n' "$out" | sed -n 's/^Protocol version: \(.*\)$/\1/p' | head -1)
+        # a discovered port that does not answer TLS is not a TLS listener: no line
+        if [ "$3" = found ] && [ -z "$ver" ]; then return 0; fi
+        tlsn=$((tlsn + 1))
         grp=$(printf '%s\n' "$out" | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
         if [ -z "$grp" ]; then
           # OpenSSL prints the ephemeral key as "<type>, <curve>, <bits> bits"
@@ -127,9 +157,8 @@
         if [ -z "$grp" ]; then
           # A KEM-based group (an ML-KEM hybrid) has no temp key line; the full
           # output names the negotiated group.
-          grp=$(timeout 10 openssl s_client -connect "127.0.0.1:${p}" </dev/null 2>&1 | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
+          grp=$(timeout 10 openssl s_client -connect "${t}:${p}" </dev/null 2>&1 | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
         fi
-        ver=$(printf '%s\n' "$out" | sed -n 's/^Protocol version: \(.*\)$/\1/p' | head -1)
         # Second probe, offering only the ML-KEM hybrid. A configuration error
         # means this openssl cannot offer the group (no evidence about the
         # listener); otherwise the listener either negotiates it or refuses it.
@@ -137,7 +166,7 @@
         case "$grp" in
           *[Mm][Ll][Kk][Ee][Mm]*) pq="negotiated" ;;
           ?*)
-            pout=$(timeout 10 openssl s_client -connect "127.0.0.1:${p}" -groups X25519MLKEM768 </dev/null 2>&1)
+            pout=$(timeout 10 openssl s_client -connect "${t}:${p}" -groups X25519MLKEM768 </dev/null 2>&1)
             if printf '%s\n' "$pout" | grep -qE 'SSL_CONF_cmd\(-groups|Failed to set groups'; then
               pq="no"
             else
@@ -159,14 +188,42 @@
         # version but not this one; unknown = this openssl has no -tls1_3, or the listener
         # answered neither probe.
         if openssl s_client -help 2>&1 | grep -q -- '-tls1_3'; then
-          o13=$(timeout 10 openssl s_client -connect "127.0.0.1:${p}" -tls1_3 -brief </dev/null 2>&1)
+          o13=$(timeout 10 openssl s_client -connect "${t}:${p}" -tls1_3 -brief </dev/null 2>&1)
           if printf '%s\n' "$o13" | grep -q '^Protocol version: TLSv1.3'; then echo "tls13|tls:$p|yes"
           elif [ -n "$ver" ]; then echo "tls13|tls:$p|no"
           else echo "tls13|tls:$p|unknown"; fi
         else
           echo "tls13|tls:$p|unknown"
         fi
+        # the certificate the listener serves (no SNI: its default certificate), filed on
+        # the listener itself; only the algorithm names and sizes are kept
+        if [ -n "$ver" ]; then
+          ct=$(timeout 10 openssl s_client -connect "${t}:${p}" </dev/null 2>/dev/null | openssl x509 -noout -text 2>/dev/null)
+          if [ -n "$ct" ]; then certline "tls:$p" "$ct"; else echo "not_printed|tls:$p|certificate"; fi
+        fi
+      }
+      seen=" "
+      for p in $PQC_TLS_PROBE_PORTS; do
+        case "$p" in ''|*[!0-9]*) continue ;; esac
+        t=$(target "$p") || continue
+        seen="$seen$p "
+        probe "$p" "$t" cfg 10
       done
+      # Discovery: every other listening TCP port is offered one TLS handshake, and the
+      # ones that answer are read like the listed ports. A listed port is always reported,
+      # even when its handshake fails; a discovered port only when it answers TLS.
+      if [ "$PQC_TLS_DISCOVER" = 1 ]; then
+        n=0
+        for p in $(printf '%s\n' "$lsn" | sed -n 's/.*[:.]\([0-9][0-9]*\)$/\1/p' | sort -un); do
+          case "$seen" in *" $p "*) continue ;; esac
+          n=$((n + 1)); if [ "$n" -gt 40 ]; then echo "truncated|tls_discovery"; break; fi
+          t=$(target "$p") || continue
+          probe "$p" "$t" found 4
+        done
+        echo "info|tls_discovery|on, $(printf '%s\n' "$lsn" | sed -n 's/.*[:.]\([0-9][0-9]*\)$/\1/p' | sort -un | wc -l | tr -d ' ') listening TCP ports, $tlsn answered TLS or were listed"
+      else
+        echo "info|tls_discovery|off, listed ports only"
+      fi
     fi
     kill "$wd" 2>/dev/null; echo "end:ok"
   args:
@@ -174,7 +231,8 @@
   environment:
     PQC_EXTRA_CERT_DIRS: "{{ pqc_extra_cert_dirs | default([]) | join(' ') }}"
     PQC_TLS_PROBE_PORTS: "{{ pqc_tls_probe_ports | default([]) | map('string') | join(' ') }}"
-  timeout: 150
+    PQC_TLS_DISCOVER: "{{ '1' if (pqc_tls_discover_listeners | default(true) | bool) else '0' }}"
+  timeout: 330
   register: pqc_linux_raw
   changed_when: false
   failed_when: false

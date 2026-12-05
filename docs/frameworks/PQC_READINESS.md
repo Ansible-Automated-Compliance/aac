@@ -75,11 +75,23 @@ leaves the host.
 | `cert\|path\|alg\|bits\|curve\|sigalg` | every `*.crt` / `*.pem` in `/etc/pki/tls/certs` and `pqc_extra_cert_dirs`, through `openssl x509 -text` | one `signature` row (`RSA-2048`, `ECDSA-P-256`, `DSA-1024`, `ED25519`, `ML-DSA-65`, …) and one `hashing` row for the signature hash (`SHA-256`, `SHA-1`, `MD5`) |
 | `sshkey\|path\|type\|bits` | `/etc/ssh/ssh_host_*_key.pub` through `ssh-keygen -lf` | one `signature` row (`RSA-3072`, `ECDSA-P256`, `ED25519`) |
 | `kex\|alg` | sshd's effective list, `sshd -T` → `kexalgorithms` | one `key_establishment` row per algorithm on asset `<host>:sshd`; `diffie-hellman-group*` is renamed `DH-group*` so the policy's finite-field DH prefix matches |
-| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
+| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, and for every other listening TCP port that answers a TLS handshake (discovery, below), the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
 | `sshcfg\|list\|alg` | sshd's effective `ciphers`, `macs` and `hostkeyalgorithms` lists, from the same `sshd -T` output | one row per algorithm, as on Windows: ciphers as `symmetric` on `<host>:ssh:encryption`, MACs as `hashing` on `<host>:ssh:mac`, host-key algorithms as `signature` on `<host>:ssh:hostkey_algorithms`. These are the lists sshd would negotiate from, so a host-key algorithm row says the algorithm is accepted, not that a key of that type exists (the `sshkey` rows say that) |
 | `tlssuite\|port\|protocol\|suite` | the cipher suite of the same handshake that gave the `tls` line (`Ciphersuite:` in `openssl s_client -brief`) | on asset `<host>:tls:<port>`: the cipher as `symmetric` (`AES-256-GCM`, `CHACHA20-POLY1305`, `3DES-CBC`) and the hash the name states as `hashing`. The key exchange is not taken from the suite name; the `tls` row carries the negotiated group. One exception: a suite with no key-exchange part negotiated below TLS 1.3 is RSA key transport, which has no group, so that listener's `tls` row is named `RSA` instead of `unknown` |
+| `cert\|tls:port\|alg\|bits\|curve\|sigalg` | the certificate the listener serves when asked without SNI (its default certificate), through `openssl s_client` and `openssl x509 -text` | on the listener's asset `<host>:tls:<port>`: one `signature` row for the key and one `hashing` row for the signature hash. The same certificate found as a file is a separate asset |
 | `tls13\|tls:port\|yes/no/unknown` | a second handshake asking for TLS 1.3 only (`openssl s_client -tls1_3`) | the measured TLS 1.3 fact described below; no row |
 | `openssl`, `mlkem_available`, `crypto_policy`, `fips` | `openssl version`, `openssl list -kem-algorithms`, `update-crypto-policies --show`, `/proc/sys/crypto/fips_enabled` | `system_info` in the stored evidence; informational |
+
+**Listener discovery.** A TLS service is not always on a well-known port, so the collector does not
+rely on the port list alone. It reads the listening TCP ports from `ss`, offers each port that is not
+in `pqc_tls_probe_ports` one TLS handshake (4 seconds at most, 40 ports at most), and reads the ones
+that answer exactly as it reads a listed port. A port that does not answer TLS produces no row. A
+listed port is always reported, including when its handshake fails. The probe connects to loopback
+when the port listens on a wildcard or loopback address, and otherwise to the address the port is
+bound to. `system_info.collector_info.tls_discovery` records whether discovery ran, how many ports
+were listening and how many were read. A service that does not speak TLS receives one connection it
+cannot parse and may log it; set `pqc_tls_discover_listeners: false` to probe the listed ports only.
+Services that start TLS inside another protocol (STARTTLS on SMTP, LDAP, PostgreSQL) are not read.
 
 ## What the collector reads on a Windows host
 

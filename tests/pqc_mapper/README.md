@@ -31,25 +31,31 @@ the added fields are ignored.
 For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
 classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
 
-## Linux: sshd lists and the negotiated TLS suite
+## Linux: sshd lists, TLS suites, listener discovery, served certificates
 
 `captured/linux_rhel9.txt` and `captured/linux_rhel10.txt` are the collector's own shell block, run as root
-in `ubi9` and `ubi10` containers (2026-12-05) with generated host keys, a throwaway certificate and three
-`openssl s_server` listeners. They are real output, not written from documentation; the first line of each
-says how it was made. They have not been run as an AAP job against a managed host.
+in `ubi9` and `ubi10` containers (2026-12-05). Each container had sshd running, generated host keys,
+throwaway certificates, four `openssl s_server` listeners (one of them on a port that is not listed and
+bound to the container's own address), a plain HTTP server and a silent TCP listener. They are real
+output, not written from documentation; the first line of each says how it was made. The tasks were also
+run with `ansible-playbook` against `ubi9` and `ubi10` containers. They have not been run as an AAP job
+against a managed host.
 
-Measured through the parser, the mapper and the policy (federal profile, every attestation true):
+Measured through the parser, the mapper and the policy (federal profile, every attestation true).
+"Before" is the same capture without the lines added on 2026-12-05:
 
 | Capture | Rows before | Rows now | Quantum-vulnerable rows | Unrecognised |
 |---|---|---|---|---|
-| RHEL 9.8 | 17 | 52 | 15 → 32 | 1 → 0 |
-| RHEL 10.3 | 20 | 53 | 14 → 30 | 1 → 1 |
+| RHEL 9.8 | 17 | 63 | 15 → 37 | 1 → 0 |
+| RHEL 10.3 | 20 | 62 | 14 → 33 | 1 → 1 |
 
-The added quantum-vulnerable rows are the 16 host-key algorithms sshd accepts, plus on RHEL 9 the RSA key
-transport listener that was `unknown` before. The row still unrecognised on RHEL 10 is a listener that
-offers only RSA key transport, which RHEL 10's DEFAULT policy will not negotiate, so the probe saw no
-handshake. New findings on both: sshd's default MAC list accepts `hmac-sha1` (IR 8547 Table 8), and
-`chacha20-poly1305` and `umac-128` are reported as not NIST-approved.
+Where the added rows come from: 29 sshd rows (5 ciphers, 8 MACs, 16 host-key algorithms); a cipher and a
+hash row per listener that completed a handshake; a key row and a signature-hash row per served
+certificate; and the listener on 10443, which only discovery finds. The non-TLS listeners (22, 8080, 7000)
+produce no row. The row still unrecognised on RHEL 10 is the listed port 9443, which offers only RSA key
+transport: RHEL 10's DEFAULT policy will not negotiate it, so the probe saw no handshake. New findings on
+both: sshd's default MAC list accepts `hmac-sha1` (IR 8547 Table 8), and `chacha20-poly1305` and `umac-128`
+are reported as not NIST-approved.
 
 The fixture is synthetic (no lab identifiers, no secrets, no key material).
 The harness also proves a hostile payload (`{{ lookup('pipe','id') }}`) placed

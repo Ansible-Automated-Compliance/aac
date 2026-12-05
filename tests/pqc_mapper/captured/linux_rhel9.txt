@@ -1,4 +1,4 @@
-# CAPTURED 2026-12-05 from the collector's own shell block run as root in a container: RHEL 9.8 (registry.access.redhat.com/ubi9/ubi), OpenSSL 3.5.9, OpenSSH 9.9p1; ssh-keygen -A host keys, a throwaway self-signed RSA-2048 certificate, three openssl s_server listeners (8443 default, 443 TLS 1.2 only, 9443 TLS 1.2 with only AES256-GCM-SHA384). No lab identifier, no key material.
+# CAPTURED 2026-12-05 from the collector's own shell block run as root in a container: RHEL 9.8 (registry.access.redhat.com/ubi9/ubi), OpenSSL 3.5.9, OpenSSH 9.9p1; sshd running with ssh-keygen -A host keys; throwaway self-signed certificates (RSA-2048, and ECDSA P-384 on 10443); openssl s_server listeners on 8443 (default), 443 (TLS 1.2 only), 9443 (TLS 1.2 with only AES256-GCM-SHA384) and 10443 (bound to the container address, not a listed port); a plain HTTP server on 8080 and a silent TCP listener on 7000. Listed ports 443 636 6443 8443 9443, discovery on. No lab identifier, no key material.
 openssl|3.5.9
 mlkem_available|yes
 crypto_policy|DEFAULT
@@ -48,10 +48,18 @@ sshcfg|hostkeyalgorithms|rsa-sha2-512-cert-v01@openssh.com
 tls|443|X25519|TLSv1.2|refused
 tlssuite|443|TLSv1.2|ECDHE-RSA-AES256-GCM-SHA384
 tls13|tls:443|no
+cert|tls:443|rsaEncryption|2048||sha256WithRSAEncryption
 tls|8443|X25519|TLSv1.3|refused
 tlssuite|8443|TLSv1.3|TLS_AES_256_GCM_SHA384
 tls13|tls:8443|yes
+cert|tls:8443|rsaEncryption|2048||sha256WithRSAEncryption
 tls|9443|unknown|TLSv1.2|no
 tlssuite|9443|TLSv1.2|AES256-GCM-SHA384
 tls13|tls:9443|no
+cert|tls:9443|rsaEncryption|2048||sha256WithRSAEncryption
+tls|10443|X25519|TLSv1.3|refused
+tlssuite|10443|TLSv1.3|TLS_AES_256_GCM_SHA384
+tls13|tls:10443|yes
+cert|tls:10443|id-ecPublicKey|384|secp384r1|ecdsa-with-SHA256
+info|tls_discovery|on, 7 listening TCP ports, 4 answered TLS or were listed
 end:ok

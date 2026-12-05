@@ -666,7 +666,7 @@ def test_linux_rows_reach_the_mapper_with_protocol_and_asset(fixture):
     assert ("web-01:ssh:mac", "hashing", "hmac-sha2-512", "ssh") in rows
     assert ("web-01:tls:8443", "symmetric", "AES-256-GCM", "tls") in rows
     assert out["system_info"]["collector_ok"] is True and out["system_info"]["platform"] == "linux"
-    assert out["system_info"]["tls_1_3_measured"]["supported"] == ["web-01:tls:8443"]
+    assert out["system_info"]["tls_1_3_measured"]["supported"] == ["web-01:tls:8443", "web-01:tls:10443"]
     assert out["pqc"]["federal"]["tls_1_3_supported"] is False        # 443 is TLS 1.2 only: measured
 
 
@@ -697,3 +697,43 @@ def test_linux_collector_shell_block_survives_ansible_argument_splitting():
     res = subprocess.run([sys.executable, "-c", code, str(REPO / "ansible" / "tasks" / "collect_pqc_crypto_facts.yml")],
                          capture_output=True, text=True, cwd=tempfile.gettempdir())
     assert res.returncode == 0, res.stderr[-1500:]
+
+
+# ── Linux: listener discovery and the certificate a listener serves ──
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_linux_discovery_reads_the_unlisted_tls_listener_and_no_other_port(fixture):
+    raw = _linux_raw(fixture)
+    # 10443 is not a listed port and is bound to a non-loopback address; 22, 8080 and 7000 do not speak TLS
+    ports = sorted({l.split("|")[1] for l in raw if l.startswith("tls|")}, key=int)
+    assert ports == ["443", "8443", "9443", "10443"]
+    assert "info|tls_discovery|on, 7 listening TCP ports, 4 answered TLS or were listed" in raw
+    out = _render(_linux(fixture), _attested("federal"), host="web-01")
+    assert out["system_info"]["collector_info"]["tls_discovery"].startswith("on, 7 listening TCP ports")
+    assets = {r["asset"] for r in out["pqc"]["crypto_inventory"]}
+    assert "web-01:tls:10443" in assets
+    assert not any(a.endswith((":22", ":8080", ":7000")) for a in assets)
+    assert out["system_info"]["collector_notes"] == []
+
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_linux_served_certificate_is_filed_on_the_listener(fixture):
+    out = _render(_linux(fixture), _attested("federal"), host="web-01")
+    rows = {(r["asset"], r["usage"], r["algorithm"], r["protocol"]) for r in out["pqc"]["crypto_inventory"]}
+    assert ("web-01:tls:8443", "signature", "RSA-2048", "x509") in rows
+    assert ("web-01:tls:8443", "hashing", "SHA-256", "x509") in rows
+    assert ("web-01:tls:10443", "signature", "ECDSA-secp384r1", "x509") in rows
+    # the same certificate as a file is a separate asset: the file exists, the listener serves it
+    assert ("web-01:/etc/pki/tls/certs/fixture-server.pem", "signature", "RSA-2048", "x509") in rows
+    # a listener that completed no handshake has no certificate row and no note
+    served = {l.split("|")[1] for l in _linux_raw(fixture) if l.startswith("cert|tls:")}
+    assert served == ({"tls:443", "tls:8443", "tls:9443", "tls:10443"} if fixture == "linux_rhel9"
+                      else {"tls:443", "tls:8443", "tls:10443"})
+
+
+def test_policy_classifies_the_served_certificates(tmp_path):
+    report = _evaluate(_render(_linux("linux_rhel10"), _attested("federal"), host="web-01"), tmp_path)
+    classes = {(c["asset"], c["algorithm"]): c["class"] for c in report["inventory_classification"]}
+    assert classes[("web-01:tls:10443", "ECDSA-secp384r1")] == "quantum_vulnerable"
+    assert classes[("web-01:tls:10443", "X25519MLKEM768")] == "hybrid"
+    assert classes[("web-01:tls:8443", "RSA-2048")] == "quantum_vulnerable"
