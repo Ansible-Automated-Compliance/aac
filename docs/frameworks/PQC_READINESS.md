@@ -1,6 +1,6 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.0
+**Version:** v1.1
 **Date:** 2026-10-21
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -31,7 +31,7 @@ leaves the host.
 | `cert\|path\|alg\|bits\|curve\|sigalg` | every `*.crt` / `*.pem` in `/etc/pki/tls/certs` and `pqc_extra_cert_dirs`, through `openssl x509 -text` | one `signature` row (`RSA-2048`, `ECDSA-P-256`, `DSA-1024`, `ED25519`, `ML-DSA-65`, …) and one `hashing` row for the signature hash (`SHA-256`, `SHA-1`, `MD5`) |
 | `sshkey\|path\|type\|bits` | `/etc/ssh/ssh_host_*_key.pub` through `ssh-keygen -lf` | one `signature` row (`RSA-3072`, `ECDSA-P256`, `ED25519`) |
 | `kex\|alg` | sshd's effective list, `sshd -T` → `kexalgorithms` | one `key_establishment` row per algorithm on asset `<host>:sshd`; `diffie-hellman-group*` is renamed `DH-group*` so the policy's finite-field DH prefix matches |
-| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, the group `openssl s_client -brief` negotiates with the listener | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `secp256r1`, `ffdhe2048`) |
+| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
 | `openssl`, `mlkem_available`, `crypto_policy`, `fips` | `openssl version`, `openssl list -kem-algorithms`, `update-crypto-policies --show`, `/proc/sys/crypto/fips_enabled` | `system_info` in the stored evidence; informational |
 
 The policy classifies each row itself: a quantum-vulnerable public-key algorithm with no migration
@@ -59,11 +59,36 @@ in the row's metadata and in the report file, and every violation entry is kept.
 
 Prove the contract without a host: `tests/pqc_mapper/README.md`.
 
-## Known limits (v1.0)
+## Row context, the assessment date and host evidence (policy module v1.1)
+
+From library module v1.1 the policy evaluates deadlines, harvest-now-decrypt-later priority, measured
+TLS key establishment and the host's cryptographic policy. The mapper sends what that needs, and
+only what was collected or declared:
+
+| Sent | Source | What the policy does with it |
+|---|---|---|
+| `assessment_date` | the UTC date of the collection | deadlines are evaluated against it; required under the federal and NSS profiles |
+| `protocol` on every row | the kind of collector line: certificates `x509`, SSH host keys and sshd key exchange `ssh`, TLS listeners `tls` | required on public-key rows under federal and NSS |
+| `criticality`, `system`, `data_lifetime_years` on every row | the site, per host or group: `pqc_system_criticality` (`hva`, `high`, `moderate`, `low`), `pqc_system_id`, `pqc_data_lifetime_years` | `criticality` is required on public-key rows under federal and NSS; all three set the migration priority |
+| `client_offered_pqc` on a TLS row | a second probe that offers only `X25519MLKEM768` | a classical result from a probe that offered a post-quantum group fails the federal TLS control, whatever is attested |
+| `host.crypto_policy`, `host.pqc_capable`, `host.openssl_version` | `update-crypto-policies --show`, `openssl list -kem-algorithms`, `openssl version` | a `NO-PQ` subpolicy (RHEL 10.1 and later) is a finding |
+
+The second TLS probe has three results. `negotiated`: the listener accepted the hybrid group, and the
+row carries that group. `refused`: the probe offered it and the listener would not negotiate it.
+`no`: this host's `openssl` cannot offer the group, so nothing is proven about the listener and the
+row is not used as evidence against it.
+
+A host with no system-wide cryptographic policy mechanism sends no `host` block, and the host control
+stays out of scope for it.
+
+These fields are additive. A library pinned before module v1.1 ignores them.
+
+## Known limits (v1.1)
 
 - Linux only. Windows (`certutil`, Schannel) and network devices are not collected yet.
 - The TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the
-  server's preference against that client; it does not enumerate every group the listener offers.
+  server's preference against that client, plus whether the listener accepts `X25519MLKEM768`; it
+  does not enumerate every group the listener offers.
 - Only certificate files in the directories listed are read; certificates inside keystores (Java,
   NSS databases) and application-embedded certificates are not.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a FIPS PQC algorithm,

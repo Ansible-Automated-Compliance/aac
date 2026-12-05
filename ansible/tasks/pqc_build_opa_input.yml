@@ -22,6 +22,24 @@
 # protected, which is the correct reading under NIST IR 8547.
 # Host-collected strings are copied, never evaluated (see tests/pqc_mapper/).
 #
+# Row context and host evidence (policy module v1.1). Only what was collected
+# or declared is sent; nothing is defaulted:
+#   protocol            from the kind of line: cert → x509, sshkey and kex → ssh,
+#                       tls → tls
+#   client_offered_pqc  on a tls row, from the collector's second probe:
+#                       negotiated / refused → true, no → false, absent on
+#                       output from an older collector
+#   criticality, system, data_lifetime_years
+#                       the site's declaration for this host (pqc_system_criticality:
+#                       hva | high | moderate | low; pqc_system_id;
+#                       pqc_data_lifetime_years). Absent until declared, so under
+#                       the federal and nss profiles the policy reports the row
+#   assessment_date     the UTC date the facts were collected
+#   host                crypto_policy, pqc_capable, openssl_version, sent only when
+#                       the host reported a system-wide cryptographic policy
+#                       (update-crypto-policies). A host without that mechanism
+#                       sends no host block and the host control stays out of scope
+#
 # Expects: pqc_raw (registered by collect_pqc_crypto_facts.yml), opa_hostname,
 # optional pqc_attestations / pqc_migration_planned_assets /
 # pqc_migration_planned_default (ansible/vars/pqc_attestations.yml).
@@ -35,6 +53,7 @@
     _att: "{{ pqc_attestations | default({}) }}"
     _planned: "{{ pqc_migration_planned_assets | default([]) }}"
     _planned_default: "{{ pqc_migration_planned_default | default(false) | bool }}"
+    _assessment_date: "{{ pqc_assessment_date | default(now(utc=true, fmt='%Y-%m-%d')) }}"
     # one row per algorithm the host actually uses, with the asset it is used by
     _rows: >-
       {%- set rows = [] -%}
@@ -52,10 +71,10 @@
             {%- elif alg == 'dsaEncryption' -%}{%- set tok = 'DSA-' ~ (p[3] if p[3] else 'unknown') -%}
             {%- else -%}{%- set tok = alg | replace(' ', '-') -%}
             {%- endif -%}
-            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature'}) -%}
+            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature', 'protocol': 'x509'}) -%}
             {%- set sig = p[5] | lower -%}
             {%- set h = 'MD5' if 'md5' in sig else ('SHA-1' if 'sha1' in sig else ('SHA-224' if 'sha224' in sig else ('SHA-256' if 'sha256' in sig else ('SHA-384' if 'sha384' in sig else ('SHA-512' if 'sha512' in sig else ''))))) -%}
-            {%- if h -%}{%- set _ = rows.append({'asset': asset, 'algorithm': h, 'usage': 'hashing'}) -%}{%- endif -%}
+            {%- if h -%}{%- set _ = rows.append({'asset': asset, 'algorithm': h, 'usage': 'hashing', 'protocol': 'x509'}) -%}{%- endif -%}
           {%- endif -%}
         {%- elif p[0] == 'sshkey' and (p | length) >= 4 -%}
           {%- set asset = _host ~ ':' ~ p[1] -%}
@@ -68,14 +87,16 @@
             {%- elif typ == 'DSA' -%}{%- set tok = 'DSA-' ~ (p[3] if p[3] else 'unknown') -%}
             {%- else -%}{%- set tok = typ | replace(' ', '-') -%}
             {%- endif -%}
-            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature'}) -%}
+            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature', 'protocol': 'ssh'}) -%}
           {%- endif -%}
         {%- elif p[0] == 'kex' and (p | length) >= 2 and p[1] -%}
           {%- set a = p[1] -%}
           {%- set tok = ('DH-' ~ a[15:]) if (a | lower).startswith('diffie-hellman-') else a -%}
-          {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
+          {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'ssh'}) -%}
         {%- elif p[0] == 'tls' and (p | length) >= 4 -%}
-          {%- set _ = rows.append({'asset': _host ~ ':tls:' ~ p[1], 'algorithm': (p[2] if p[2] else 'unknown') | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
+          {%- set r = {'asset': _host ~ ':tls:' ~ p[1], 'algorithm': (p[2] if p[2] else 'unknown') | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'tls'} -%}
+          {%- if (p | length) >= 5 and p[4] in ['negotiated', 'refused', 'no'] -%}{%- set _ = r.update({'client_offered_pqc': p[4] != 'no'}) -%}{%- endif -%}
+          {%- set _ = rows.append(r) -%}
         {%- endif -%}
       {%- endfor -%}
       {%- endif -%}
@@ -85,7 +106,11 @@
       {%- set out = [] -%}
       {%- for r in _rows -%}
         {%- set planned = (r.asset in _planned) or (_planned_default | bool) -%}
-        {%- set _ = out.append(r | combine({'pqc_migration_planned': planned})) -%}
+        {%- set ctx = {'pqc_migration_planned': planned} -%}
+        {%- if pqc_system_criticality is defined and pqc_system_criticality -%}{%- set _ = ctx.update({'criticality': pqc_system_criticality}) -%}{%- endif -%}
+        {%- if pqc_system_id is defined and pqc_system_id -%}{%- set _ = ctx.update({'system': pqc_system_id | string}) -%}{%- endif -%}
+        {%- if pqc_data_lifetime_years is defined and pqc_data_lifetime_years is number -%}{%- set _ = ctx.update({'data_lifetime_years': pqc_data_lifetime_years}) -%}{%- endif -%}
+        {%- set _ = out.append(r | combine(ctx)) -%}
       {%- endfor -%}
       {{ out }}
     _kv: >-
@@ -106,6 +131,13 @@
       {{ n }}
     _pqc_block: >-
       {%- set b = {'crypto_inventory': _inventory} -%}
+      {%- if _ok -%}{%- set _ = b.update({'assessment_date': _assessment_date}) -%}{%- endif -%}
+      {%- if _ok and (_kv.crypto_policy | default('')) -%}
+        {%- set h = {'crypto_policy': _kv.crypto_policy} -%}
+        {%- if (_kv.mlkem_available | default('')) in ['yes', 'no'] -%}{%- set _ = h.update({'pqc_capable': _kv.mlkem_available == 'yes'}) -%}{%- endif -%}
+        {%- if (_kv.openssl | default('')) -%}{%- set _ = h.update({'openssl_version': _kv.openssl}) -%}{%- endif -%}
+        {%- set _ = b.update({'host': h}) -%}
+      {%- endif -%}
       {%- if _att.profile is defined -%}{%- set _ = b.update({'profile': _att.profile}) -%}{%- endif -%}
       {%- for k in ['inventory', 'agility', 'federal', 'nss'] -%}
         {%- if _att[k] is defined and _att[k] is mapping -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}

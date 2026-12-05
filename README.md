@@ -163,23 +163,23 @@ git submodule update --remote policies/
 
 ### Policy Library Coverage
 
-Policy counts are `.rego` files, tests excluded, at the pinned library commit `98c3291f` (1,065 files in total). They are file counts, not control counts; the measured control figures are in [Compliance Frameworks](#compliance-frameworks).
+Policy counts are `.rego` files, tests excluded, at the pinned library commit `60e7cc9f` (1,083 files in total). They are file counts, not control counts; the measured control figures are in [Compliance Frameworks](#compliance-frameworks).
 
 | Domain | Path | Policies | Frameworks |
 | -------- | ------ | ---------- | ------------ |
 | CIS Benchmarks | `benchmarks/cis/` | 449 | RHEL 9/8/10, Ubuntu, Windows, AWS, Azure, GCP, Docker, K8s |
 | DISA STIGs | `benchmarks/stig/` | 136 | RHEL 8/9, Oracle Linux 8/9, Oracle Database 19c, Oracle MySQL 8.0, Ubuntu 20/22, SLES 15, Amazon Linux 2023, Windows 10/11 + Server 2016–2025, K8s, OpenShift 4, VMware vSphere 8, Cisco IOS-XE, MS SQL 2016, PostgreSQL 16, Apache |
-| Federal | `frameworks/federal/` | 126 | NIST 800-53, FISMA, FedRAMP, CMMC, **NIST SP 800-171 r3**, **NIST SSDF**, **Zero Trust**, **CJIS**, **IRS 1075**, **CISA CPG** |
-| Management | `frameworks/management/` | 72 | ISO 27001, SOC 2, Corporate governance, **CSA CCM v4.0** |
+| Federal | `frameworks/federal/` | 131 | NIST 800-53, FISMA, FedRAMP, CMMC, **NIST SP 800-171 r3**, **NIST SSDF**, **Zero Trust**, **CJIS**, **IRS 1075**, **CISA CPG** |
+| Management | `frameworks/management/` | 75 | ISO 27001, SOC 2, Corporate governance, **CSA CCM v4.0** |
 | Financial | `frameworks/financial/` | 32 | PCI-DSS, SOX |
-| Privacy | `frameworks/privacy/` | 36 | GDPR, HIPAA, **ISO 27701**, **CCPA/CPRA** |
+| Privacy | `frameworks/privacy/` | 41 | GDPR, HIPAA, **ISO 27701**, **CCPA/CPRA** |
 | Critical Infrastructure | `frameworks/critical_infrastructure/` | 59 | NERC-CIP (CIP-002–015), AMI/NIST IR 7628, IEC 62443 |
 | Digital Sovereignty | `frameworks/sovereignty/` | 12 | 7-domain, 70 controls |
 | Enforcement | `enforcement/` | 22 | Ansible, Terraform, Dockerfile, Kubernetes, Git |
-| Governance | `governance/` | 26 | AI governance, MCP tool-call controls, **EU AI Act (2024/1689)** |
+| Governance | `governance/` | 28 | AI governance, MCP tool-call controls, **EU AI Act (2024/1689)** |
 | Threat Detection | `threat_detection/` | 2 | Crypto mining (xmrig, 20+ miners) |
 
-*(Per-domain counts measured at the pinned submodule commit `98c3291f`, 2026-11-19; remaining files
+*(Per-domain counts measured at the pinned submodule commit `60e7cc9f`, 2026-12-04; remaining files
 sit in shared/other paths.)*
 
 **Total: 1,065 policy files** (2,506 including tests) across **55+ frameworks** — all using Rego v1
@@ -304,27 +304,27 @@ submodule at release tags. `aac-demo-datacenter` is likewise its own repository.
 
 | Framework | Controls evaluated | Standard as the module names it |
 |---|---|---|
-| **CIS RHEL 9** (`cis_rhel9`) | 263 | CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0 |
-| **CIS RHEL 8** (`cis_rhel8`) | 257 | CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0 |
+| **CIS RHEL 9** (`cis_rhel9`) | 352 | CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0 |
+| **CIS RHEL 8** (`cis_rhel8`) | 322 | CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0 |
 | **CIS RHEL 10** (`cis_rhel10`) | 312 | CIS Red Hat Enterprise Linux 10 Benchmark v1.0.1 |
-| **CIS Ubuntu 22.04** (`cis_ubuntu_2204`) | 246 | CIS Ubuntu Linux 22.04 LTS Benchmark v3.0.0 |
-| **CIS Windows Server 2022** (`cis_windows_2022`) | 400 | CIS Microsoft Windows Server 2022 Benchmark v5.1.0 |
+| **CIS Ubuntu 22.04** (`cis_ubuntu_2204`) | 306 | CIS Ubuntu Linux 22.04 LTS Benchmark v3.0.0 |
+| **CIS Windows Server 2022** (`cis_windows_2022`) | 408 | CIS Microsoft Windows Server 2022 Benchmark v5.1.0 |
 | **CIS AWS Foundations** (`cis_aws`) | 94 | CIS Amazon Web Services Foundations Benchmark |
 | **CIS Azure Foundations** (`cis_azure`) | 128 | CIS Microsoft Azure Foundations Benchmark |
 | **CIS GCP Foundations** (`cis_gcp`) | 93 | CIS Google Cloud Platform Foundation Benchmark |
 | **CIS Docker** (`cis_docker`) | 117 | CIS Docker Benchmark v1.9.0 |
 | **CIS Kubernetes** (`cis_kubernetes`) | 134 | CIS Kubernetes Benchmark v2.1.0 |
 | **CIS SaaS / M365** (`cis_m365_v7`) | 160 | CIS Microsoft 365 Foundations Benchmark |
-| **DISA STIGs** (`stig_rhel9`) | 104 |  |
-| **DISA STIGs** (`stig_rhel8`) | 53 |  |
+| **DISA STIGs** (`stig_rhel9`) | 445 |  |
+| **DISA STIGs** (`stig_rhel8`) | 56 |  |
 | **DISA STIGs** (`stig_windows_server_2022`) | 103 |  |
-| **NIST SP 800-53 Rev 5** (`nist_800_53`) | 266 | NIST SP 800-53 Rev 5 |
+| **NIST SP 800-53 Rev 5** (`nist_800_53`) | 546 | NIST SP 800-53 Rev 5 |
 | **NIST SP 800-171 Rev 3** (`nist_800_171`) | 97 | NIST SP 800-171 Rev 3 |
 | **ISO/IEC 27001:2022** (`iso27001`) | 93 | ISO/IEC 27001:2022 |
 | **PCI-DSS v4.0** (`pci_dss`) | 12 | PCI DSS v4.0.1 |
-| **NERC CIP (CIP-002 to CIP-015)** (`nerc_cip`) | 33 | NERC CIP — Critical Infrastructure Protection |
+| **NERC CIP (CIP-002 to CIP-015)** (`nerc_cip`) | 14 | NERC CIP — Critical Infrastructure Protection |
 
-Measured at policy library pin `98c3291f`: 107 of 107 catalog keys return a report with a control count. Each number is the module's own `total_controls`, the controls it evaluates, not the size of the published standard. Every framework, and the keys that fall short: [docs/reference/FRAMEWORK_COVERAGE.md](docs/reference/FRAMEWORK_COVERAGE.md).
+Measured at policy library pin `60e7cc9f`: 107 of 107 catalog keys return a report with a control count. Each number is the module's own `total_controls`, the controls it evaluates, not the size of the published standard. Every framework, and the keys that fall short: [docs/reference/FRAMEWORK_COVERAGE.md](docs/reference/FRAMEWORK_COVERAGE.md).
 
 <!-- END GENERATED: framework coverage -->
 

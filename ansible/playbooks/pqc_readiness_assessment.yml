@@ -20,6 +20,9 @@
 #                           443 636 6443 8443 9443); integers only
 #   pqc_extra_cert_dirs   — directories of *.crt / *.pem to read in addition to
 #                           /etc/pki/tls/certs
+#   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
+#                           system context for the hosts assessed (per host or
+#                           group); see ansible/vars/pqc_attestations.yml.example
 #   pqc_attestations, pqc_migration_planned_assets, pqc_migration_planned_default,
 #   pqc_attested_by       — see ansible/vars/pqc_attestations.yml.example
 #
@@ -43,7 +46,7 @@
     report_dir: "{{ playbook_dir }}/../../reports"
     timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
     pqc_policy_label: "PQC Readiness"
-    pqc_policy_version: "PQC Readiness v1.0 (FIPS 203/204/205, NIST IR 8547, EO 14412, OMB M-26-15, CNSA 2.0)"
+    pqc_policy_version: "PQC Readiness v1.1 (FIPS 203/204/205, NIST IR 8547, EO 14412, OMB M-26-15, CNSA 2.0)"
     pqc_tls_probe_ports: [443, 636, 6443, 8443, 9443]
     pqc_extra_cert_dirs: []
     # pg_* come from the profile / site_config.yml; the store role maps them.
