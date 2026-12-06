@@ -13,7 +13,7 @@
 [![OPA](https://img.shields.io/badge/OPA-Rego_v1-green.svg)](https://www.openpolicyagent.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue.svg)](https://www.postgresql.org/)
 [![Frameworks](https://img.shields.io/badge/Frameworks-55+-orange.svg)](#compliance-frameworks)
-[![Policies](https://img.shields.io/badge/Rego_Policies-1065-brightgreen.svg)](https://github.com/ynotbhatc/rego_policy_libraries)
+[![Policies](https://img.shields.io/badge/Rego_Policies-1083-brightgreen.svg)](https://github.com/ynotbhatc/rego_policy_libraries)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **Repository:** [https://github.com/ansible-automated-compliance/aac](https://github.com/ansible-automated-compliance/aac)
@@ -182,7 +182,7 @@ Policy counts are `.rego` files, tests excluded, at the pinned library commit `6
 *(Per-domain counts measured at the pinned submodule commit `60e7cc9f`, 2026-12-04; remaining files
 sit in shared/other paths.)*
 
-**Total: 1,065 policy files** (2,506 including tests) across **55+ frameworks** — all using Rego v1
+**Total: 1,083 policy files** (2,834 including tests) across **55+ frameworks** — all using Rego v1
 syntax with `import rego.v1`. Counted at the pinned submodule commit; the number drifts with every
 merge, so count it rather than quoting it:
 
