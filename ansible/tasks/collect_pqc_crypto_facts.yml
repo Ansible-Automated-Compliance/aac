@@ -10,7 +10,8 @@
 #   sshkey|<authorized_keys file>|<type>|<bits>
 #                                        the keys authorised to log in: one line per distinct
 #                                        key type and size in each user's authorized_keys file
-#                                        (the files sshd's AuthorizedKeysFile names)
+#                                        (the files sshd's AuthorizedKeysFile names), read
+#                                        with the privileges of the user, not as root
 #   cert|<nss directory>#<nickname>|...  every certificate in an NSS database (/etc/pki/nssdb,
 #                                        /etc/ipsec.d, /var/lib/ipsec/nss, /etc/httpd/alias,
 #                                        /etc/ipa/nssdb, /etc/dirsrv/slapd-*, pqc_extra_nss_db_dirs),
@@ -151,13 +152,28 @@
           [ -f "$f" ] && [ -s "$f" ] || continue
           nf=$((nf + 1)); if [ "$nf" -gt 200 ]; then echo "truncated|authorized_keys"; break 2; fi
           sf=$(nm "$f" sshkey)
+          # The file is under the control of its user and this block runs as root, so it is
+          # read with the privileges of that user (a link to a file only root can read gives
+          # nothing), with a size cap and a time limit. A file that cannot be read that way,
+          # or that holds no key ssh-keygen accepts, is reported as unparsable, never skipped.
+          if [ "$(stat -Lc %s "$f" 2>/dev/null || echo 9999999)" -gt 1048576 ]; then echo "not_read|authorized_keys|$sf|larger than 1 MB"; continue; fi
+          if command -v runuser >/dev/null 2>&1; then
+            kl=$(timeout 10 runuser -u "$u" -- ssh-keygen -lf "$f" </dev/null 2>/dev/null)
+          elif [ ! -L "$f" ] && [ "$(stat -c %U "$f" 2>/dev/null)" = "$u" ]; then
+            kl=$(timeout 10 ssh-keygen -lf "$f" </dev/null 2>/dev/null)
+          else
+            echo "not_read|authorized_keys|$sf|runuser is not installed and the file is a link or is not owned by its user"; continue
+          fi
           # one line per distinct key type and size in the file, not one per key
-          ssh-keygen -lf "$f" 2>/dev/null | while IFS= read -r l; do
+          kt=$(printf '%s\n' "$kl" | while IFS= read -r l; do
             bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
-            case "$bits" in ""|*[!0-9]*) continue ;; esac
-            case "$typ" in ""|*[!A-Za-z0-9-]*) continue ;; esac
+            # patterns open with a parenthesis: bash before 4.0 cannot parse a bare one inside $( )
+            case "$bits" in (""|*[!0-9]*) continue ;; esac
+            case "$typ" in (""|*[!A-Za-z0-9-]*) continue ;; esac
             echo "$typ $bits"
-          done | sort -u | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
+          done | sort -u)
+          if [ -z "$kt" ]; then echo "sshkey|$sf|unparsable|"; continue; fi
+          printf '%s\n' "$kt" | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
         done
       done < <(getent passwd)
     fi
@@ -173,12 +189,13 @@
         [ "$objs" = 0 ] || echo "not_read|nss|$sd|certutil is not installed"
         continue
       fi
+      lst=$(timeout 20 certutil -L -d "$db" </dev/null 2>/dev/null) || { echo "not_read|nss|$sd|certutil could not list the database"; continue; }
       while IFS= read -r nick; do
         [ -n "$nick" ] || continue
         nn=$((nn + 1)); if [ "$nn" -gt 200 ]; then echo "truncated|nss"; break 2; fi
         t=$(timeout 10 certutil -L -d "$db" -n "$nick" -a </dev/null 2>/dev/null | openssl x509 -noout -text 2>/dev/null)
         if [ -n "$t" ]; then certline "$sd#$(nm "$nick" nss)" "$t"; else echo "cert|$sd#$(nm "$nick" nss)|unparsable|||"; fi
-      done < <(timeout 20 certutil -L -d "$db" </dev/null 2>/dev/null | sed -e '1,/SSL,S\/MIME/d' -e 's/[[:space:]]\{2,\}[^[:space:]]*,[^[:space:]]*,[^[:space:]]*[[:space:]]*$//')
+      done < <(printf '%s\n' "$lst" | sed -e '1,/SSL,S\/MIME/d' -e 's/[[:space:]]\{2,\}[^[:space:]]*,[^[:space:]]*,[^[:space:]]*[[:space:]]*$//')
     done
     # ── Java and PKCS#12 key stores: the certificates that can be read WITHOUT the store password ──
     # pemcerts <where>: stdin is PEM text; one cert line per certificate in it
