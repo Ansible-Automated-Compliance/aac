@@ -40,8 +40,14 @@
       - { jt: "CIS Windows Server 2022 Assessment", limit: os_windows }
       - { jt: "CIS Ubuntu 22.04 Assessment",        limit: os_ubuntu }
       - { jt: "CIS Amazon Linux 2023 Assessment",   limit: os_amazon_linux }
-      - { jt: "CIS VyOS Assessment",                limit: net_vyos }
-      - { jt: "CIS pfSense Assessment",             limit: net_pfsense }
+      # The router and firewall plays run ON the host that owns the device
+      # containers (hosts: aap-controller-ssh) and read each device with
+      # podman exec. Their limit must therefore name that host. The earlier
+      # limits (net_vyos, net_pfsense) are groups of the "localhost" inventory,
+      # which these templates do not use, so every run ended with "no hosts to
+      # target" (lab: 9 of 9 runs failed, none ever succeeded).
+      - { jt: "CIS VyOS Assessment",                limit: aap-controller-ssh }
+      - { jt: "CIS pfSense Assessment",             limit: aap-controller-ssh }
 
   tasks:
     - name: Load optional local config (operator machine only)
