@@ -7,6 +7,20 @@
 #       every *.crt / *.pem in /etc/pki/tls/certs and in pqc_extra_cert_dirs
 #   sshkey|<path>|<type>|<bits>          /etc/ssh/ssh_host_*_key.pub (fingerprint
 #                                        metadata only; the key never leaves)
+#   sshkey|<authorized_keys file>|<type>|<bits>
+#                                        the keys authorised to log in: one line per distinct
+#                                        key type and size in each user's authorized_keys file
+#                                        (the files sshd's AuthorizedKeysFile names)
+#   cert|<nss directory>#<nickname>|...  every certificate in an NSS database (/etc/pki/nssdb,
+#                                        /etc/ipsec.d, /var/lib/ipsec/nss, /etc/httpd/alias,
+#                                        /etc/ipa/nssdb, /etc/dirsrv/slapd-*, pqc_extra_nss_db_dirs),
+#                                        through certutil; listing needs no password
+#   cert|<key store>#<n>|...             every certificate that can be read WITHOUT the store
+#                                        password in the Java and PKCS#12 key stores under
+#                                        pqc_keystore_dirs (*.jks *.jceks *.p12 *.pfx *.keystore
+#                                        *.truststore): openssl for PKCS#12, keytool for the rest
+#   not_read|<nss|keystore>|<path>|<why> a store that exists and was not read (password needed,
+#                                        or the tool is not installed). Reported, never skipped
 #   kex|<algorithm>                      sshd's EFFECTIVE key-exchange list (sshd -T)
 #   sshcfg|<ciphers|macs|hostkeyalgorithms>|<algorithm>
 #                                        sshd's effective cipher, MAC and host-key
@@ -49,7 +63,8 @@
 #     closed (evidence missing), never a clean result.
 #
 # Expects (set by the playbook): pqc_extra_cert_dirs (list), pqc_tls_probe_ports
-# (list of ints), pqc_tls_discover_listeners (bool, default true). Sets pqc_raw (rc, stdout_lines in the line protocol).
+# (list of ints), pqc_tls_discover_listeners (bool, default true), pqc_keystore_dirs
+# (list, default /etc /opt /srv /usr/local), pqc_extra_nss_db_dirs (list). Sets pqc_raw (rc, stdout_lines in the line protocol).
 
 - name: Gather the host cryptographic inventory (certificates, SSH host keys, sshd key exchange, TLS listeners)
   shell: |
@@ -57,6 +72,7 @@
     exec 3>&1
     ( sleep 300; kill -TERM $$ ) >/dev/null 2>&1 3>&- &
     wd=$!
+    st=""
     nm() { case "$1" in *[![:print:]]*|*'|'*) echo "unsafe_name|$2" >&3; printf 'unsafe:%s' "$(printf '%s' "$1" | sha256sum | cut -c1-16)" ;; *) printf '%s' "$1" ;; esac; }
     need() { local r=0 c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || { echo "missing_cmd|$c"; r=1; }; done; return $r; }
     need openssl || { kill "$wd" 2>/dev/null; echo "end:skipped"; exit 0; }
@@ -118,6 +134,86 @@
       fi
     else
       echo "missing_cmd|sshd"
+    fi
+    # ── SSH keys authorised to log in: the type and size of the keys in each authorized_keys file ──
+    if command -v ssh-keygen >/dev/null 2>&1 && command -v getent >/dev/null 2>&1; then
+      akp=$(printf '%s\n' "$st" | awk '$1=="authorizedkeysfile"{$1=""; print; exit}')
+      [ -n "$akp" ] || akp=".ssh/authorized_keys"
+      nu=0; nf=0; akseen="|"
+      while IFS=: read -r u _ _ _ _ h _; do
+        [ -n "$h" ] && [ -d "$h" ] || continue
+        nu=$((nu + 1)); if [ "$nu" -gt 2000 ]; then echo "truncated|authorized_keys_users"; break; fi
+        for pat in $akp; do
+          f=${pat//%h/$h}; f=${f//%u/$u}; f=${f//%%/%}
+          case "$f" in /*) ;; *) f="$h/$f" ;; esac
+          case "$akseen" in *"|$f|"*) continue ;; esac
+          akseen="$akseen$f|"
+          [ -f "$f" ] && [ -s "$f" ] || continue
+          nf=$((nf + 1)); if [ "$nf" -gt 200 ]; then echo "truncated|authorized_keys"; break 2; fi
+          sf=$(nm "$f" sshkey)
+          # one line per distinct key type and size in the file, not one per key
+          ssh-keygen -lf "$f" 2>/dev/null | while IFS= read -r l; do
+            bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
+            case "$bits" in ""|*[!0-9]*) continue ;; esac
+            case "$typ" in ""|*[!A-Za-z0-9-]*) continue ;; esac
+            echo "$typ $bits"
+          done | sort -u | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
+        done
+      done < <(getent passwd)
+    fi
+    # ── NSS certificate databases: the certificates (listing them needs no password) ──
+    nn=0; nssnote=0
+    for d in /etc/pki/nssdb /etc/ipsec.d /var/lib/ipsec/nss /etc/httpd/alias /etc/ipa/nssdb /etc/dirsrv/slapd-* $PQC_NSS_DB_DIRS; do
+      if [ -f "$d/cert9.db" ]; then db="sql:$d"; elif [ -f "$d/cert8.db" ]; then db="dbm:$d"; else continue; fi
+      sd=$(nm "$d" nss)
+      if ! command -v certutil >/dev/null 2>&1; then
+        # Without certutil the certificates cannot be listed. The system database ships empty
+        # with the nss package, so an empty one is not worth a note: count its objects.
+        objs=$(timeout 10 python3 -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1], uri=True).execute(sys.argv[2]).fetchone()[0])" "file:$d/cert9.db?mode=ro" "select count(*) from nssPublic" 2>/dev/null)
+        [ "$objs" = 0 ] || echo "not_read|nss|$sd|certutil is not installed"
+        continue
+      fi
+      while IFS= read -r nick; do
+        [ -n "$nick" ] || continue
+        nn=$((nn + 1)); if [ "$nn" -gt 200 ]; then echo "truncated|nss"; break 2; fi
+        t=$(timeout 10 certutil -L -d "$db" -n "$nick" -a </dev/null 2>/dev/null | openssl x509 -noout -text 2>/dev/null)
+        if [ -n "$t" ]; then certline "$sd#$(nm "$nick" nss)" "$t"; else echo "cert|$sd#$(nm "$nick" nss)|unparsable|||"; fi
+      done < <(timeout 20 certutil -L -d "$db" </dev/null 2>/dev/null | sed -e '1,/SSL,S\/MIME/d' -e 's/[[:space:]]\{2,\}[^[:space:]]*,[^[:space:]]*,[^[:space:]]*[[:space:]]*$//')
+    done
+    # ── Java and PKCS#12 key stores: the certificates that can be read WITHOUT the store password ──
+    # pemcerts <where>: stdin is PEM text; one cert line per certificate in it
+    pemcerts() {
+      local i=0 c="" line t
+      while IFS= read -r line; do
+        case "$line" in
+          *"BEGIN CERTIFICATE"*) c="$line" ;;
+          *"END CERTIFICATE"*)
+            [ -n "$c" ] || continue
+            i=$((i + 1)); if [ "$i" -gt 100 ]; then echo "truncated|keystore_entries"; break; fi
+            t=$(printf '%s\n%s\n' "$c" "$line" | openssl x509 -noout -text 2>/dev/null)
+            if [ -n "$t" ]; then certline "$1#$i" "$t"; else echo "cert|$1#$i|unparsable|||"; fi
+            c="" ;;
+          *) if [ -n "$c" ]; then c=$(printf '%s\n%s' "$c" "$line"); fi ;;
+        esac
+      done
+    }
+    if [ -n "$PQC_KEYSTORE_DIRS" ] && need find; then
+      nk=0
+      while IFS= read -r -d '' f; do
+        nk=$((nk + 1)); if [ "$nk" -gt 50 ]; then echo "truncated|keystore"; break; fi
+        sf=$(nm "$f" keystore)
+        why="no certificate can be read without the store password"
+        pem=$(timeout 10 openssl pkcs12 -in "$f" -nokeys -passin pass: 2>/dev/null)
+        if ! printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then
+          if command -v keytool >/dev/null 2>&1; then
+            pem=$(timeout 30 keytool -list -rfc -keystore "$f" </dev/null 2>/dev/null)
+          else
+            why="not a PKCS#12 store readable without a password, and keytool is not installed"
+          fi
+        fi
+        if printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then printf '%s\n' "$pem" | pemcerts "$sf"
+        else echo "not_read|keystore|$sf|$why"; fi
+      done < <(timeout 30 find $PQC_KEYSTORE_DIRS -xdev -type f \( -name '*.jks' -o -name '*.jceks' -o -name '*.p12' -o -name '*.pfx' -o -name '*.keystore' -o -name '*.truststore' \) -size -20M -print0 2>/dev/null)
     fi
     # ── local TLS listeners: negotiated group, cipher suite, TLS 1.3, served certificate ──
     if need ss; then
@@ -230,6 +326,8 @@
     executable: /bin/bash
   environment:
     PQC_EXTRA_CERT_DIRS: "{{ pqc_extra_cert_dirs | default([]) | join(' ') }}"
+    PQC_NSS_DB_DIRS: "{{ pqc_extra_nss_db_dirs | default([]) | join(' ') }}"
+    PQC_KEYSTORE_DIRS: "{{ pqc_keystore_dirs | default(['/etc', '/opt', '/srv', '/usr/local']) | join(' ') }}"
     PQC_TLS_PROBE_PORTS: "{{ pqc_tls_probe_ports | default([]) | map('string') | join(' ') }}"
     PQC_TLS_DISCOVER: "{{ '1' if (pqc_tls_discover_listeners | default(true) | bool) else '0' }}"
   timeout: 330

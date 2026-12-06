@@ -713,7 +713,7 @@ def test_linux_discovery_reads_the_unlisted_tls_listener_and_no_other_port(fixtu
     assets = {r["asset"] for r in out["pqc"]["crypto_inventory"]}
     assert "web-01:tls:10443" in assets
     assert not any(a.endswith((":22", ":8080", ":7000")) for a in assets)
-    assert out["system_info"]["collector_notes"] == []
+    assert not [n for n in out["system_info"]["collector_notes"] if not n.startswith("not_read|keystore|")]
 
 
 @pytest.mark.parametrize("fixture", LINUX)
@@ -737,3 +737,55 @@ def test_policy_classifies_the_served_certificates(tmp_path):
     assert classes[("web-01:tls:10443", "ECDSA-secp384r1")] == "quantum_vulnerable"
     assert classes[("web-01:tls:10443", "X25519MLKEM768")] == "hybrid"
     assert classes[("web-01:tls:8443", "RSA-2048")] == "quantum_vulnerable"
+
+
+# ── Linux: authorised SSH keys, NSS databases, Java and PKCS#12 key stores ──
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_linux_authorized_keys_are_one_row_per_distinct_type_and_size(fixture):
+    raw = _linux_raw(fixture)
+    # the user file holds RSA-2048 twice (once behind a command= option), RSA-4096 and ED25519
+    assert [l for l in raw if l.startswith("sshkey|/home/")] == [
+        "sshkey|/home/alice/.ssh/authorized_keys|ED25519|256",
+        "sshkey|/home/alice/.ssh/authorized_keys|RSA|2048",
+        "sshkey|/home/alice/.ssh/authorized_keys|RSA|4096"]
+    assert "sshkey|/root/.ssh/authorized_keys|ECDSA|384" in raw
+    assert not any("/home/bob/" in l for l in raw)            # a user with no authorized_keys file: no line
+    out = _render(_linux(fixture), _attested("federal"), host="web-01")
+    rows = {(r["asset"], r["usage"], r["algorithm"], r["protocol"]) for r in out["pqc"]["crypto_inventory"]}
+    assert ("web-01:/home/alice/.ssh/authorized_keys", "signature", "RSA-4096", "ssh") in rows
+    assert ("web-01:/root/.ssh/authorized_keys", "signature", "ECDSA-P384", "ssh") in rows
+
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_linux_nss_database_certificates(fixture):
+    out = _render(_linux(fixture), _attested("federal"), host="web-01")
+    rows = {(r["asset"], r["usage"], r["algorithm"], r["protocol"]) for r in out["pqc"]["crypto_inventory"]}
+    assert ("web-01:/etc/pki/nssdb#Fixture EC CA", "signature", "ECDSA-secp384r1", "x509") in rows
+    assert ("web-01:/etc/pki/nssdb#server-cert", "signature", "RSA-2048", "x509") in rows
+    assert ("web-01:/etc/pki/nssdb#server-cert", "hashing", "SHA-256", "x509") in rows
+
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_linux_key_stores_read_without_a_password_and_the_rest_are_on_record(fixture):
+    out = _render(_linux(fixture), _attested("federal"), host="web-01")
+    rows = {(r["asset"], r["usage"], r["algorithm"]) for r in out["pqc"]["crypto_inventory"]}
+    assert ("web-01:/opt/app/conf/app.jks#1", "signature", "RSA-3072") in rows
+    assert ("web-01:/opt/app/conf/app.jks#1", "hashing", "SHA-384") in rows
+    assert ("web-01:/opt/app/conf/app.jks#2", "signature", "ECDSA-secp384r1") in rows
+    assert ("web-01:/srv/app/open.p12#1", "signature", "RSA-2048") in rows
+    # a store that needs its password gives no row and is not silent
+    assert not any("protected.p12" in a or "app-trust.truststore" in a for a, _, _ in rows)
+    assert out["system_info"]["collector_notes"] == [
+        "not_read|keystore|/etc/app-trust.truststore|no certificate can be read without the store password",
+        "not_read|keystore|/opt/app/conf/protected.p12|no certificate can be read without the store password"]
+
+
+@pytest.mark.parametrize("fixture", LINUX)
+def test_policy_classifies_the_keys_and_store_certificates(fixture, tmp_path):
+    report = _evaluate(_render(_linux(fixture), _attested("federal"), host="web-01"), tmp_path)
+    classes = {(c["asset"], c["algorithm"]): c["class"] for c in report["inventory_classification"]}
+    for key in (("web-01:/home/alice/.ssh/authorized_keys", "ED25519"), ("web-01:/root/.ssh/authorized_keys", "ECDSA-P384"),
+                ("web-01:/etc/pki/nssdb#Fixture EC CA", "ECDSA-secp384r1"), ("web-01:/opt/app/conf/app.jks#1", "RSA-3072")):
+        assert classes[key] == "quantum_vulnerable"
+    assert classes[("web-01:/opt/app/conf/app.jks#1", "SHA-384")] == "symmetric_or_hash"

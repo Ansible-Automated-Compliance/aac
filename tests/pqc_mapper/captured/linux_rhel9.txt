@@ -1,4 +1,4 @@
-# CAPTURED 2026-12-05 from the collector's own shell block run as root in a container: RHEL 9.8 (registry.access.redhat.com/ubi9/ubi), OpenSSL 3.5.9, OpenSSH 9.9p1; sshd running with ssh-keygen -A host keys; throwaway self-signed certificates (RSA-2048, and ECDSA P-384 on 10443); openssl s_server listeners on 8443 (default), 443 (TLS 1.2 only), 9443 (TLS 1.2 with only AES256-GCM-SHA384) and 10443 (bound to the container address, not a listed port); a plain HTTP server on 8080 and a silent TCP listener on 7000. Listed ports 443 636 6443 8443 9443, discovery on. No lab identifier, no key material.
+# CAPTURED 2026-12-05 from the collector's own shell block run as root in a container: RHEL 9.8 (registry.access.redhat.com/ubi9/ubi), OpenSSL 3.5.9, OpenSSH 9.9p1, nss-tools and java-21-openjdk-headless installed; sshd running with ssh-keygen -A host keys; authorized_keys for root (one ECDSA P-384 key) and a user (RSA-2048 twice, RSA-4096, ED25519); two certificates added to /etc/pki/nssdb; four key stores (a JKS with two entries, a PKCS#12 with no password, a password-protected PKCS#12 and a password-protected PKCS#12 trust store); throwaway self-signed certificates; openssl s_server listeners on 8443 (default), 443 (TLS 1.2 only), 9443 (TLS 1.2 with only AES256-GCM-SHA384) and 10443 (bound to the container address, not a listed port); a plain HTTP server on 8080 and a silent TCP listener on 7000. Listed ports 443 636 6443 8443 9443, discovery on. No lab identifier, no key material.
 openssl|3.5.9
 mlkem_available|yes
 crypto_policy|DEFAULT
@@ -45,6 +45,17 @@ sshcfg|hostkeyalgorithms|rsa-sha2-256
 sshcfg|hostkeyalgorithms|rsa-sha2-256-cert-v01@openssh.com
 sshcfg|hostkeyalgorithms|rsa-sha2-512
 sshcfg|hostkeyalgorithms|rsa-sha2-512-cert-v01@openssh.com
+sshkey|/root/.ssh/authorized_keys|ECDSA|384
+sshkey|/home/alice/.ssh/authorized_keys|ED25519|256
+sshkey|/home/alice/.ssh/authorized_keys|RSA|2048
+sshkey|/home/alice/.ssh/authorized_keys|RSA|4096
+cert|/etc/pki/nssdb#Fixture EC CA|id-ecPublicKey|384|secp384r1|ecdsa-with-SHA256
+cert|/etc/pki/nssdb#server-cert|rsaEncryption|2048||sha256WithRSAEncryption
+not_read|keystore|/etc/app-trust.truststore|no certificate can be read without the store password
+cert|/opt/app/conf/app.jks#1|rsaEncryption|3072||sha384WithRSAEncryption
+cert|/opt/app/conf/app.jks#2|id-ecPublicKey|384|secp384r1|ecdsa-with-SHA256
+not_read|keystore|/opt/app/conf/protected.p12|no certificate can be read without the store password
+cert|/srv/app/open.p12#1|rsaEncryption|2048||sha256WithRSAEncryption
 tls|443|X25519|TLSv1.2|refused
 tlssuite|443|TLSv1.2|ECDHE-RSA-AES256-GCM-SHA384
 tls13|tls:443|no

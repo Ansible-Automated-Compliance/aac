@@ -7,8 +7,9 @@
 #            line protocol (names and algorithms only, no key material):
 #              Linux    ../tasks/collect_pqc_crypto_facts.yml   certificates, SSH host
 #                       keys, sshd key exchange, ciphers, MACs and host-key algorithms,
-#                       TLS listeners (listed ports and discovered ones): group, cipher
-#                       suite, TLS 1.3 and the certificate served
+#                       the keys in authorized_keys files, NSS databases, Java and PKCS#12
+#                       key stores, TLS listeners (listed ports and discovered ones):
+#                       group, cipher suite, TLS 1.3 and the certificate served
 #              Windows  ../tasks/collect_pqc_windows_facts.yml  Schannel suites, curves
 #                       and protocols, machine certificates, RDP and WinRM HTTPS
 #                       listener certificates, OpenSSH for Windows
@@ -45,6 +46,9 @@
 #                           (default true; at most 40 ports). false = listed ports only
 #   pqc_extra_cert_dirs   — Linux: directories of *.crt / *.pem to read in addition
 #                           to /etc/pki/tls/certs
+#   pqc_keystore_dirs     — Linux: directories searched for Java and PKCS#12 key stores
+#                           (default /etc /opt /srv /usr/local; [] = none)
+#   pqc_extra_nss_db_dirs — Linux: NSS database directories beyond the usual ones
 #   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
 #                           system context for the hosts assessed (per host or
 #                           group); see ansible/vars/pqc_attestations.yml.example
@@ -74,6 +78,8 @@
     pqc_tls_probe_ports: [443, 636, 6443, 8443, 9443]
     pqc_extra_cert_dirs: []
     pqc_tls_discover_listeners: true
+    pqc_keystore_dirs: ["/etc", "/opt", "/srv", "/usr/local"]
+    pqc_extra_nss_db_dirs: []
     pqc_ios_network_os: ["cisco.ios.ios", "ios"]
     # pg_* come from the profile / site_config.yml; the store role maps them.
     _severity_by_source:
@@ -146,6 +152,14 @@
         that:
           - pqc_tls_probe_ports | map('string') | map('regex_search', '^[0-9]{1,5}$') | select('none') | list | length == 0
         fail_msg: "pqc_tls_probe_ports must be a list of integers (got {{ pqc_tls_probe_ports }})"
+
+    - name: Refuse a directory setting that is not a plain absolute path
+      ansible.builtin.assert:
+        that:
+          - (pqc_extra_cert_dirs + pqc_keystore_dirs + pqc_extra_nss_db_dirs) | map('string') | map('regex_search', '^/[A-Za-z0-9._/@+-]*$') | select('none') | list | length == 0
+        fail_msg: >-
+          pqc_extra_cert_dirs, pqc_keystore_dirs and pqc_extra_nss_db_dirs must be lists of absolute
+          paths made of letters, digits and . _ / @ + - only (no spaces, no wildcards).
 
     - name: Fix the run timestamps
       ansible.builtin.set_fact:

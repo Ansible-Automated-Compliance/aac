@@ -31,12 +31,14 @@ the added fields are ignored.
 For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
 classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
 
-## Linux: sshd lists, TLS suites, listener discovery, served certificates
+## Linux: sshd lists, authorised keys, NSS databases, key stores, TLS listeners
 
 `captured/linux_rhel9.txt` and `captured/linux_rhel10.txt` are the collector's own shell block, run as root
 in `ubi9` and `ubi10` containers (2026-12-05). Each container had sshd running, generated host keys,
-throwaway certificates, four `openssl s_server` listeners (one of them on a port that is not listed and
-bound to the container's own address), a plain HTTP server and a silent TCP listener. They are real
+`authorized_keys` files for root and one user, two certificates in `/etc/pki/nssdb`, four key stores (a
+JKS, a PKCS#12 with no password and two that need a password), throwaway certificates, four
+`openssl s_server` listeners (one of them on a port that is not listed and bound to the container's own
+address), a plain HTTP server and a silent TCP listener. They are real
 output, not written from documentation; the first line of each says how it was made. The tasks were also
 run with `ansible-playbook` against `ubi9` and `ubi10` containers. They have not been run as an AAP job
 against a managed host.
@@ -46,12 +48,14 @@ Measured through the parser, the mapper and the policy (federal profile, every a
 
 | Capture | Rows before | Rows now | Quantum-vulnerable rows | Unrecognised |
 |---|---|---|---|---|
-| RHEL 9.8 | 17 | 63 | 15 → 37 | 1 → 0 |
-| RHEL 10.3 | 20 | 62 | 14 → 33 | 1 → 1 |
+| RHEL 9.8 | 17 | 77 | 15 → 46 | 1 → 0 |
+| RHEL 10.3 | 20 | 76 | 14 → 42 | 1 → 1 |
 
 Where the added rows come from: 29 sshd rows (5 ciphers, 8 MACs, 16 host-key algorithms); a cipher and a
 hash row per listener that completed a handshake; a key row and a signature-hash row per served
-certificate; and the listener on 10443, which only discovery finds. The non-TLS listeners (22, 8080, 7000)
+certificate; the listener on 10443, which only discovery finds; 4 rows for the keys in the two
+`authorized_keys` files; and two rows for each of the 2 NSS and 3 key-store certificates. The two
+password-protected stores give no row and one `not_read` note each. The non-TLS listeners (22, 8080, 7000)
 produce no row. The row still unrecognised on RHEL 10 is the listed port 9443, which offers only RSA key
 transport: RHEL 10's DEFAULT policy will not negotiate it, so the probe saw no handshake. New findings on
 both: sshd's default MAC list accepts `hmac-sha1` (IR 8547 Table 8), and `chacha20-poly1305` and `umac-128`
