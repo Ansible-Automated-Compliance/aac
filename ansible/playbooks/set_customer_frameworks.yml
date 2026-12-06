@@ -1,0 +1,123 @@
+---
+# set_customer_frameworks.yml — enable or disable named frameworks for a tenant
+#
+# The policy loader (load_opa_policies.yml, source=database) loads the
+# frameworks enabled in customer_frameworks. Rows get there three ways: the
+# catalog baseline (seed_framework_catalog.yml), discovery
+# (enroll_discovered_frameworks.yml) and the operator's own choice. This
+# playbook is the operator's own choice: until it existed that meant writing
+# SQL by hand.
+#
+# Use it for a technology discovery cannot see yet, for example a network
+# device that is assessed from a configuration document and has no row in
+# host_facts. An explicit choice made here is never overridden by discovery.
+#
+# Variables:
+#   frameworks_enable   list (or comma-separated string) of loader_key values to enable
+#   frameworks_disable  list (or comma-separated string) of loader_key values to disable
+#   tenant_id           tenant key (default 'default')
+#   set_by              who made the choice, recorded in enabled_by (default 'operator')
+#
+# A key that is not in framework_catalog stops the run before anything is
+# written. Run "AAC - Load OPA Policies" afterwards to apply the change.
+#
+# AAP Job Template: "AAC - Set Customer Frameworks"
+# Credentials: AAC Compliance DB Password. Execution Environment: AAC Compliance EE.
+
+- name: Enable or disable named frameworks for a tenant
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    tenant_id: "default"
+    set_by: "operator"
+    frameworks_enable: []
+    frameworks_disable: []
+
+  tasks:
+    - name: Load optional local config (operator machine only)
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found:
+        - files: ["{{ playbook_dir }}/../vars/site_config.yml"]
+          skip: true
+
+    - name: Load optional local secrets (operator machine only)
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found:
+        - files: ["{{ playbook_dir }}/../vars/vault_secrets.yml"]
+          skip: true
+
+    - name: Normalise the two lists
+      ansible.builtin.set_fact:
+        _enable: >-
+          {{ (frameworks_enable.split(',') if frameworks_enable is string else frameworks_enable)
+             | map('trim') | reject('equalto', '') | unique | list }}
+        _disable: >-
+          {{ (frameworks_disable.split(',') if frameworks_disable is string else frameworks_disable)
+             | map('trim') | reject('equalto', '') | unique | list }}
+
+    - name: Require something to do, a database host and a password
+      ansible.builtin.assert:
+        that:
+          - (_enable | length) + (_disable | length) > 0
+          - _enable | intersect(_disable) | length == 0
+          - (pg_host | default('', true)) | length > 0
+          - (pg_password | default(compliance_db_password | default('', true), true)) | length > 0
+        fail_msg: >-
+          Name at least one framework in frameworks_enable or frameworks_disable (a key may not be in
+          both), and supply pg_host and the database password (vault or the database credential).
+
+    - name: Read the catalog keys
+      community.postgresql.postgresql_query:
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port | default(5432) }}"
+        login_user: "{{ pg_user | default('postgres') }}"
+        login_password: "{{ pg_password | default(compliance_db_password) }}"
+        login_db: "{{ pg_db | default('compliance') }}"
+        query: "SELECT loader_key FROM framework_catalog"
+      register: _catalog
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+
+    - name: Stop on a key the catalog does not know
+      ansible.builtin.assert:
+        that: _unknown | length == 0
+        fail_msg: >-
+          Not in framework_catalog: {{ _unknown | join(', ') }}. Nothing was changed.
+          Run "AAC - Seed Framework Catalog" if the catalog is out of date.
+      vars:
+        _unknown: "{{ (_enable + _disable) | difference(_catalog.query_result | map(attribute='loader_key') | list) }}"
+
+    - name: Record the choice
+      community.postgresql.postgresql_query:
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port | default(5432) }}"
+        login_user: "{{ pg_user | default('postgres') }}"
+        login_password: "{{ pg_password | default(compliance_db_password) }}"
+        login_db: "{{ pg_db | default('compliance') }}"
+        query: |
+          INSERT INTO customer_frameworks (tenant_id, loader_key, enabled, enabled_by, notes)
+          VALUES (%(tenant_id)s, %(loader_key)s, %(enabled)s, %(set_by)s, %(notes)s)
+          ON CONFLICT (tenant_id, loader_key) DO UPDATE
+             SET enabled = EXCLUDED.enabled, enabled_by = EXCLUDED.enabled_by, notes = EXCLUDED.notes
+        named_args:
+          tenant_id: "{{ tenant_id }}"
+          loader_key: "{{ item.key }}"
+          enabled: "{{ item.enabled }}"
+          set_by: "{{ set_by }}"
+          notes: "{{ 'enabled' if item.enabled else 'disabled' }} by set_customer_frameworks.yml"
+      loop: >-
+        {%- set out = [] -%}
+        {%- for k in _enable -%}{%- set _ = out.append({'key': k, 'enabled': true}) -%}{%- endfor -%}
+        {%- for k in _disable -%}{%- set _ = out.append({'key': k, 'enabled': false}) -%}{%- endfor -%}
+        {{ out }}
+      loop_control:
+        label: "{{ item.key }} → {{ 'enabled' if item.enabled else 'disabled' }}"
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: >-
+          Tenant '{{ tenant_id }}': enabled {{ _enable | join(', ') | default('nothing', true) }};
+          disabled {{ _disable | join(', ') | default('nothing', true) }}.
+          Run "AAC - Load OPA Policies" to apply.
