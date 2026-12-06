@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added — laptop quickstart: see AAC results with nothing installed but podman
+
+- **`quickstart/up.sh`** starts one pod, bound to `127.0.0.1` only: the evidence database loaded with sample results, the compliance dashboard and the technical debt heat map (the product's own dashboard files, unchanged), and OPA serving the Rego library at the pinned commit. About fifteen seconds once the images are pulled. `quickstart/down.sh` removes it; nothing else is created.
+- **The sample is captured, not invented:** 252 real assessment results for eight hosts and devices against seven CIS benchmarks, and 255 technical debt items, from a lab that ran AAC under Ansible Automation Platform. Host names and addresses were replaced, and the hash chain, facts and signed certifications were left out. `tests/quickstart/` fails the build if an address, account or identity from the source appears in it.
+- **`quickstart/evaluate.sh <framework key> <facts.json>`** makes a live decision with the same call a playbook makes. Two samples: the library's RHEL 9 facts, and a post-quantum readiness inventory captured from a RHEL 9.8 container.
+- It is a viewer. It does not scan, store or remediate; `quickstart/README.md` says what an install adds. Run on macOS with podman 5; not yet on RHEL or Windows.
+
 ### Changed — policy library pinned to `60e7cc9f` (from `98c3291f`, 57 library commits)
 
 **Results change with this pin. Read this before you update.** The collector changes this pin needs are in the same release: numeric limits sent as numbers and reports read by their own counts (the entries below), and the PQC collector change.

@@ -41,6 +41,17 @@ Built on **Ansible Automation Platform 2.6+** (2.7 is the reference deployment),
 
 ---
 
+## Try It on a Laptop
+
+See real assessment results before installing anything. With [podman](https://podman.io/docs/installation):
+
+```bash
+git clone https://github.com/Ansible-Automated-Compliance/aac.git && cd aac
+quickstart/up.sh
+```
+
+In about fifteen seconds after the first download, you have the compliance dashboard and the technical debt heat map over captured results for eight hosts and devices, and a live policy engine to evaluate your own facts against any framework in the library. It is a viewer, not an install: [quickstart/README.md](quickstart/README.md) says what is in the sample and what Ansible Automation Platform adds.
+
 ## Platform Overview
 
 ```yaml
