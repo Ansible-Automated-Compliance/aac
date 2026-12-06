@@ -27,10 +27,6 @@
     # Connection: compliance_db_* (this playbook's historical names) or the
     # site_config / inventory names pg_*; no in-cluster literal (see
     # roles/aac_store_results/defaults).
-    db_host: "{{ compliance_db_host | default(pg_host | default('localhost', true), true) }}"
-    db_name: "{{ compliance_db_name | default(pg_db | default('compliance', true), true) }}"
-    db_user: "{{ compliance_db_user | default(pg_user | default('postgres', true), true) }}"
-    db_password: "{{ compliance_db_password | default(pg_password | default('', true), true) }}"
     # target_host: <set via extra_vars / survey / inventory>   # default 'localhost'
     # baseline_mode: <set via extra_vars / survey / inventory>   # default 'check'
     change_ticket: "{{ authorized_change_ticket | default('') }}"
@@ -39,6 +35,9 @@
 
   vars_files:
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -111,10 +110,11 @@
     # so every check-mode run failed and the capture never found its own row.
     - name: Retrieve stored baseline from PostgreSQL
       community.postgresql.postgresql_query:
-        login_host: "{{ db_host }}"
-        login_user: "{{ db_user }}"
-        login_password: "{{ db_password | default(omit, true) }}"
-        login_db: "{{ db_name }}"
+        login_host: "{{ pg_host }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit, true) }}"
+        login_db: "{{ pg_db }}"
         query: >
           SELECT metadata, evaluation_timestamp
           FROM compliance_results
@@ -138,16 +138,6 @@
           ansible.builtin.include_role:
             name: aac_store_results
           vars:
-            # The role's own connection names — never pg_* here: db_host is
-            # defaulted FROM pg_host, so passing pg_host: "{{ db_host }}" into
-            # the role recurses (job 6200).
-            aac_result_pg_host: "{{ db_host }}"
-            aac_result_pg_db: "{{ db_name }}"
-            aac_result_pg_user: "{{ aac_evidence_writer_user | default(db_user, true) }}"
-            aac_result_pg_password: >-
-              {{ compliance_writer_password
-                 if (aac_evidence_writer_user | default('', true) | length > 0)
-                 else db_password }}
             aac_waivers_enabled: false
             aac_result_policy_name: "CIP-010 R1.1 baseline capture"
             aac_result_policy_version: "CIP-010 R1.1"
@@ -236,16 +226,6 @@
           ansible.builtin.include_role:
             name: aac_store_results
           vars:
-            # The role's own connection names — never pg_* here: db_host is
-            # defaulted FROM pg_host, so passing pg_host: "{{ db_host }}" into
-            # the role recurses (job 6200).
-            aac_result_pg_host: "{{ db_host }}"
-            aac_result_pg_db: "{{ db_name }}"
-            aac_result_pg_user: "{{ aac_evidence_writer_user | default(db_user, true) }}"
-            aac_result_pg_password: >-
-              {{ compliance_writer_password
-                 if (aac_evidence_writer_user | default('', true) | length > 0)
-                 else db_password }}
             aac_waivers_enabled: false
             aac_result_policy_name: "CIP-010 R1.2 deviation check"
             aac_result_policy_version: "CIP-010 R1.2"

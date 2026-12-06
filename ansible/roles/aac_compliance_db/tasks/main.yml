@@ -1,7 +1,7 @@
 ---
 # aac_compliance_db — entry point
 # Expects: aac_host, pg_host, pg_user, pg_db (from site_config.yml)
-#          and compliance_db_password / compliance_reader_password (from vault).
+#          and pg_password / compliance_reader_password (from vault).
 
 - name: Deploy PostgreSQL container
   import_tasks: container.yml

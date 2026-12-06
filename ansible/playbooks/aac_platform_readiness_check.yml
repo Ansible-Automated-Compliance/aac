@@ -41,7 +41,7 @@
 #
 # Inputs: site_config.yml when present (gitignored; AAP checkouts do not
 # carry it) else extra_vars: pg_host/pg_port/pg_db/pg_user, pg_password or
-# compliance_db_password, opa_security_url/opa_compliance_url/opa_ot_url,
+# pg_password, opa_security_url/opa_compliance_url/opa_ot_url,
 # opa_routing_url, aap_token (AAP Token (extra_vars) credential; controller
 # URL from the job environment), ao_url/ao_username/ao_password (optional).
 #
@@ -86,14 +86,13 @@
     # on any controller that did not pass it as an extra var (seen on the Mac sandbox 2026-10-18).
     readiness_required_recent_workflows: []
     readiness_ee_name: "AAC Compliance EE"
-    # shadow defaults (a vars entry must not reference its own name)
-    _pg_port_default: 5432
-    _pg_db_default: "compliance"
-    _pg_user_default: "postgres"
     ao_url: ""
     ao_username: "admin"
     ao_password: ""
     verdicts: {}
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # ── Configuration (optional site_config, else extra_vars / job env) ───
@@ -109,10 +108,10 @@
     - name: Resolve connection facts
       ansible.builtin.set_fact:
         _pg_host: "{{ pg_host | default('', true) }}"
-        _pg_port: "{{ pg_port | default(_pg_port_default, true) }}"
-        _pg_db: "{{ pg_db | default(_pg_db_default, true) }}"
-        _pg_user: "{{ pg_user | default(_pg_user_default, true) }}"
-        _pg_password: "{{ pg_password | default(compliance_db_password | default('', true), true) }}"
+        _pg_port: "{{ pg_port }}"
+        _pg_db: "{{ pg_db }}"
+        _pg_user: "{{ pg_user }}"
+        _pg_password: "{{ pg_password | default('', true) }}"
         _writer: "{{ aac_evidence_writer_user | default('', true) }}"
         _aap_url: >-
           {{ ((lookup('env', 'CONTROLLER_HOST') | default(lookup('env', 'AWX_HOST'), true))

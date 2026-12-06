@@ -37,6 +37,9 @@
       - host_facts
       - sidecar_datasets
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # set_fact, NOT a vars-block self-reference — `x: "{{ x | mandatory }}"`
     # Jinja-recurses on ansible-core 2.16+ before mandatory can even fire
@@ -88,10 +91,10 @@
     - name: Count visible + canonical tables as the compliance role
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "compliance"
         login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_db: "{{ pg_db }}"
         query: >-
           SELECT
             (SELECT count(*) FROM pg_tables WHERE schemaname='public') AS total,
@@ -103,10 +106,10 @@
     - name: Count compliance_results rows (as compliance role)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "compliance"
         login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_db: "{{ pg_db }}"
         query: "SELECT count(*) AS n FROM compliance_results"
       register: _pg_rows
       ignore_errors: true
@@ -114,10 +117,10 @@
     - name: Check the evidence append-only guard (as compliance role)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "compliance"
         login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_db: "{{ pg_db }}"
         query: "SELECT guard_present, broken_rows FROM evidence_chain_verify()"
       register: _pg_guard
       ignore_errors: true

@@ -21,8 +21,9 @@
   vars_files:
     - ../vars/site_config.yml
 
-  vars:
-    pg_password: "{{ compliance_db_password }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -31,7 +32,7 @@
     - name: Query latest NERC CIP result
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -47,7 +48,7 @@
     - name: Query latest NERC CIP-015 INSM result
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -65,7 +66,7 @@
     - name: Query latest AMI results per policy and utility
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

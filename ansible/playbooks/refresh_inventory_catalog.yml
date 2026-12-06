@@ -23,11 +23,9 @@
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
     - ../vars/site_config.yml
 
-  vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Ensure inventory schema exists (tables + matview)

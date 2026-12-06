@@ -32,7 +32,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     # target_hostname: <set via extra_vars / survey / inventory>   # default 'all'
     # reassess_on_drift: <set via extra_vars / survey / inventory>   # default 'true'
 
@@ -58,6 +57,9 @@
       ansible_facts.mounts:            medium
       ansible_facts.services:          medium
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # ── Step 1: Find host pairs that have unprocessed changes ─────────────────
@@ -65,7 +67,7 @@
     - name: Query unprocessed snapshot pairs (checksum changed, not yet in fact_changes)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -305,7 +307,7 @@
     - name: Insert drift records into fact_changes
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -379,7 +381,7 @@
     - name: Re-evaluate compliance for hosts with security-relevant drift
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

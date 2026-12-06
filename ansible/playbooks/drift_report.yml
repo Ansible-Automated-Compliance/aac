@@ -24,10 +24,12 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     # report_hostname: <set via extra_vars / survey / inventory>   # default 'all'
     # include_resolved: <set via extra_vars / survey / inventory>   # default 'false'
     # days_back: <set via extra_vars / survey / inventory>   # default 30 | int
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -36,7 +38,7 @@
     - name: Query unauthorized changes
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -82,7 +84,7 @@
     - name: Query drift summary statistics
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -116,7 +118,7 @@
     - name: Query change frequency per host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -146,7 +148,7 @@
     - name: Query hosts missing a baseline
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -164,7 +166,7 @@
     - name: Query authorized change history
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

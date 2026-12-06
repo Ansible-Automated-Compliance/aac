@@ -35,6 +35,9 @@
     mit_json: "{{ mit_output_dir }}/mitigation_guidance-{{ mit_tag }}.json"
     mit_csv: "{{ mit_output_dir }}/mitigation_guidance-{{ mit_tag }}.csv"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Load site configuration when present
       ansible.builtin.include_vars: "{{ item }}"
@@ -68,10 +71,10 @@
     - name: Query open findings
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host | mandatory }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
         query: |
           SELECT framework, control_id, subject, finding_type, title

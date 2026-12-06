@@ -37,10 +37,9 @@
     git_user_email: "aac-backup@automation.local"
     git_user_name: "AAC Backup Job"
     # In-cluster compliance DB connection — overridable per environment
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_user: "{{ compliance_db_user | default('postgres') }}"
-    pg_password: "{{ compliance_db_password | mandatory }}"
-    pg_db: "{{ compliance_db_name | default('compliance') }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 

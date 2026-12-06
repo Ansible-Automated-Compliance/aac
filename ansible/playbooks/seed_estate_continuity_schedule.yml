@@ -45,6 +45,9 @@
     ec_schedule_enabled: true
     _validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # ── Config and token: operator machine or AAP job template ───────────

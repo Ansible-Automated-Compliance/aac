@@ -4,7 +4,7 @@
 - name: Verify database connectivity
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -14,7 +14,7 @@
 - name: Verify all expected tables are present
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"

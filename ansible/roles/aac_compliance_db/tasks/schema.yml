@@ -8,43 +8,11 @@
 - name: Create compliance_results table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
-    query: |
-      CREATE TABLE IF NOT EXISTS compliance_results (
-        id                    SERIAL PRIMARY KEY,
-        hostname              VARCHAR(255),
-        ip_address            VARCHAR(45),
-        framework             VARCHAR(100) NOT NULL,
-        policy_name           VARCHAR(255),
-        policy_version        VARCHAR(100),
-        total_controls        INTEGER,
-        passed_controls       INTEGER,
-        failed_controls       INTEGER,
-        compliance_percentage DECIMAL(5,2),
-        compliant             BOOLEAN,
-        violations            JSONB,
-        metadata              JSONB,
-        evaluation_timestamp  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        facts_id              INTEGER
-      )
-
-- name: Create compliance_results indexes
-  community.postgresql.postgresql_query:
-    login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
-    login_user: "{{ pg_user }}"
-    login_password: "{{ aac_db_password }}"
-    login_db: "{{ pg_db }}"
-    query: "{{ item }}"
-  loop:
-    - "CREATE INDEX IF NOT EXISTS idx_results_hostname   ON compliance_results(hostname)"
-    - "CREATE INDEX IF NOT EXISTS idx_results_framework  ON compliance_results(framework)"
-    - "CREATE INDEX IF NOT EXISTS idx_results_timestamp  ON compliance_results(evaluation_timestamp DESC)"
-    - "CREATE INDEX IF NOT EXISTS idx_results_compliant  ON compliance_results(compliant)"
-  failed_when: false
+    query: "{{ lookup('ansible.builtin.file', role_path ~ '/files/compliance_results.sql') }}"
 
 # ── compliance_facts ───────────────────────────────────────────────────────────
 # Raw Ansible facts stored before OPA evaluation (feeds store_fact_in_db.yml pattern).
@@ -52,7 +20,7 @@
 - name: Create compliance_facts table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -71,7 +39,7 @@
 - name: Create compliance_facts indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -89,7 +57,7 @@
 - name: Create host_facts table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -115,7 +83,7 @@
 - name: Create host_facts indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -131,7 +99,7 @@
 - name: Create host_facts_latest view
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -147,7 +115,7 @@
 - name: Create sidecar_datasets table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -167,7 +135,7 @@
 - name: Create sidecar_datasets indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -182,7 +150,7 @@
 - name: Create sidecar_datasets_latest view
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -199,7 +167,7 @@
 - name: Create technical_debt_items table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -227,7 +195,7 @@
 - name: Create technical_debt_items indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -248,7 +216,7 @@
 - name: Create technical_debt_summary table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -278,7 +246,7 @@
 - name: Create technical_debt_summary indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -292,7 +260,7 @@
 - name: Create technical_debt_summary_latest view
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -309,7 +277,7 @@
 - name: Add sovereignty and critical_infrastructure columns (migration)
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -322,7 +290,7 @@
 - name: Add missing columns to compliance_results (migration)
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -372,7 +340,7 @@
 - name: Create remediation_rates table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -390,7 +358,7 @@
 - name: Seed default remediation rates
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -423,7 +391,7 @@
 - name: Create framework_catalog table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -446,7 +414,7 @@
 - name: Create framework_catalog indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -464,7 +432,7 @@
 - name: Create customer_frameworks table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -483,7 +451,7 @@
 - name: Create customer_frameworks indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -501,7 +469,7 @@
 - name: Create remediation_budgets table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -525,7 +493,7 @@
 - name: Create compliance_certifications table
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -560,7 +528,7 @@
 - name: Create compliance_certifications indexes
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -580,7 +548,7 @@
 - name: Widen policy_library_sha column to TEXT (migration)
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -598,7 +566,7 @@
 - name: Add signed_projection column (migration)
   community.postgresql.postgresql_query:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -614,7 +582,7 @@
 - name: Create AI governance decision-log schema
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -628,7 +596,7 @@
 - name: Apply the evidence append-only guard and hash chain
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -661,7 +629,7 @@
 - name: Create inventory catalog schema (installed_inventory, manual_product_declarations, inventory_catalog)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -670,7 +638,7 @@
 - name: Create CVE cache schema (cve_events_received, cve_vendor_remediations)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -679,7 +647,7 @@
 - name: Create patch worklist schema (patch_manifest_raw, patch_worklist)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -688,7 +656,7 @@
 - name: Create patch closure-evidence schema (patch_closure_evidence)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -697,7 +665,7 @@
 - name: Create support status schema (product_lifecycle, support_status_map, host_support_status)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -706,7 +674,7 @@
 - name: Create patch risk schema (patch_risk_parameters, patch_risk_scores, patch_heatmap_cells, views)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -715,7 +683,7 @@
 - name: Create Golden Image schema (golden_image_baselines, helpdesk_tickets, remediation_log)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"
@@ -724,7 +692,7 @@
 - name: Create patch change-record schema (helpdesk_tickets columns, patch_traffic_state, patch_assurance_results, patch_backup_manifests)
   community.postgresql.postgresql_script:
     login_host: "{{ pg_host }}"
-    login_port: "{{ pg_port | default(5432) }}"
+    login_port: "{{ pg_port }}"
     login_user: "{{ pg_user }}"
     login_password: "{{ aac_db_password }}"
     login_db: "{{ pg_db }}"

@@ -97,7 +97,6 @@
     # Used when source=database|baseline
     tenant_id: "default"
     framework_catalog_file: "{{ playbook_dir }}/../vars/framework_catalog.yml"
-    aac_db_password: "{{ compliance_db_password }}"
 
     # Each entry has: name, url, frameworks[]
     # Each framework entry has: dir, prefix, key
@@ -232,6 +231,9 @@
           - { dir: "frameworks/federal/nist/ai_rmf",                        prefix: "nist_ai_rmf_",  key: nist_ai_rmf }
           - { dir: "threat_detection/crypto_mining",                        prefix: "security_",     key: crypto_miner_detection }
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # ── Auto-discover RHPDS EC2 OPA host if running in RHPDS workflow ─────────
     - name: Look up Elastic IP by tag (RHPDS mode detection)
@@ -311,18 +313,18 @@
     - name: Fall back to the baseline when the database settings are missing (database mode)
       ansible.builtin.set_fact:
         _eff_source: baseline
-        _fallback_reason: "database settings missing (pg_host / compliance_db_password)"
+        _fallback_reason: "database settings missing (pg_host / pg_password)"
       when:
         - _eff_source == 'database'
-        - (pg_host | default('', true) | length == 0) or (compliance_db_password | default('', true) | length == 0)
+        - (pg_host | default('', true) | length == 0) or (pg_password | default('', true) | length == 0)
 
     - name: Query customer_frameworks table (database mode)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres', true) }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ aac_db_password }}"
-        login_db: "{{ pg_db | default('compliance', true) }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT loader_key, (SELECT count(*) FROM customer_frameworks c2 WHERE c2.tenant_id = %(tenant_id)s) AS tenant_rows
           FROM   customer_frameworks

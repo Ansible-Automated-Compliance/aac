@@ -55,15 +55,17 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password: "{{ compliance_db_password }}"
     facts_schema_version: "2.0"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
     - name: Store facts for each managed host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -84,7 +86,7 @@
     - name: Check for unchanged hosts (same checksum as previous collection)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

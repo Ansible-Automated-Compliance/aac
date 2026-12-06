@@ -39,7 +39,7 @@
 #                              checkouts intentionally do not), else extra_vars.
 #   pg_port / pg_db / pg_user  Honored from site_config when set; default to the
 #                              repo-standard 5432 / compliance / postgres.
-#   pg_password (or compliance_db_password)  DB password from vault_secrets.yml,
+#   pg_password  DB password from vault_secrets.yml,
 #                              an AAP credential, or extra_vars. Omitted → trust
 #                              auth (in-cluster exec path).
 #
@@ -50,6 +50,9 @@
   hosts: localhost
   connection: local
   gather_facts: false
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # site_config.yml / vault_secrets.yml are gitignored by design
@@ -113,25 +116,25 @@
           qualified) and re-run.
 
     # Connection honors the site_config contract (pg_host/pg_port/pg_db/pg_user,
-    # password from vault as pg_password or compliance_db_password) with the
+    # password from vault as pg_password) with the
     # repo-standard defaults, so a customer profile with a non-default role,
     # database, or port reaches the right target.
     - name: Ensure the AI governance decision-log schema exists
       community.postgresql.postgresql_script:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
         path: "{{ playbook_dir }}/../files/ai_action_log_schema.sql"
 
     - name: Record the gate decision
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
+        login_port: "{{ pg_port }}"
+        login_db: "{{ pg_db }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
         # Parameterized (%(name)s) — gate outputs and agent text are
         # model-influencable content; never Jinja-interpolate into SQL.
         query: |

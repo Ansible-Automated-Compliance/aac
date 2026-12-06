@@ -46,12 +46,12 @@
     hourly_rate:        185   # fallback only — overridden per-category from remediation_rates table
     enable_ai_summary:  false
 
-    pg_db:              "compliance"
-    pg_user:            "postgres"
-    pg_password:        "{{ compliance_db_password | mandatory }}"
 
     report_timestamp:   "{{ lookup('pipe', 'date +%Y%m%dT%H%M%S') }}"
     assessment_label:   "technical_debt_{{ report_timestamp }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -75,7 +75,7 @@
     - name: Query latest compliance results per host/framework
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -206,7 +206,7 @@
     - name: Mark previously open items as resolved if not in current scan
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -225,7 +225,7 @@
     - name: Upsert open debt items
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -276,7 +276,7 @@
     - name: Upsert technical_debt_summary per host
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -321,7 +321,7 @@
     - name: Query top debt items for AI prompt
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -340,7 +340,7 @@
     - name: Query debt summary totals for AI prompt
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -419,7 +419,7 @@
     - name: Store AI roadmap in summary
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -444,7 +444,7 @@
     - name: Query final totals for summary display
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

@@ -48,6 +48,9 @@
   vars_files:
     - ../vars/site_config.yml
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     - name: Fail if ServiceNow credentials not provided
@@ -68,9 +71,10 @@
     - name: Get non-compliant results (all frameworks)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_user: "postgres"
-        login_password: "{{ compliance_db_password }}"
-        login_db: compliance
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT DISTINCT ON (hostname, framework)
               hostname, framework, compliance_percentage,
@@ -87,9 +91,10 @@
     - name: Get non-compliant results (single framework)
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_user: "postgres"
-        login_password: "{{ compliance_db_password }}"
-        login_db: compliance
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: |
           SELECT DISTINCT ON (hostname, framework)
               hostname, framework, compliance_percentage,

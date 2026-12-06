@@ -18,6 +18,9 @@
     - ../vars/site_config.yml
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Build synthetic OPA decision + input
       set_fact:
@@ -50,10 +53,10 @@
     - name: Show the inserted CAA row
       community.postgresql.postgresql_query:
         login_host:     "{{ pg_host }}"
-        login_port:     "{{ pg_port | default(5433) }}"
-        login_user:     "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password) }}"
-        login_db:             "{{ pg_db | default('compliance') }}"
+        login_port:     "{{ pg_port }}"
+        login_user:     "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db:             "{{ pg_db }}"
         query: |
           SELECT certification_id,
                  framework,

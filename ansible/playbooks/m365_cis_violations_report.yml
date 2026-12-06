@@ -46,6 +46,9 @@
     report_file: "{{ report_output_dir }}/m365_cis_violations_report-{{ ansible_date_time.date }}.html"
     report_md_file: "{{ report_output_dir }}/m365_cis_violations_report-{{ ansible_date_time.date }}.md"
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # site_config.yml / vault_secrets.yml are gitignored, so an AAP project
     # checkout may not carry them — load them as tasks (skippable) instead of
@@ -78,10 +81,10 @@
         - name: Find the tenant with the newest stored result
           community.postgresql.postgresql_query:
             login_host: "{{ pg_host | mandatory }}"
-            login_port: "{{ pg_port | default(5432) }}"
-            login_user: "{{ pg_user | default('postgres') }}"
-            login_password: "{{ compliance_db_password }}"
-            login_db: "{{ pg_database | default('compliance') }}"
+            login_port: "{{ pg_port }}"
+            login_user: "{{ pg_user }}"
+            login_password: "{{ pg_password }}"
+            login_db: "{{ pg_db }}"
             ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
             query: |
               SELECT hostname FROM compliance_results
@@ -109,10 +112,10 @@
     - name: Query latest stored result per section for the tenant
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host | mandatory }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_database | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
         query: |
           SELECT DISTINCT ON (policy_name)

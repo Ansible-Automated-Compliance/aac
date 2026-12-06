@@ -37,14 +37,13 @@
   gather_facts: false
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
 
     # Synthesize missing fix metadata so the unbuilt stages can be demonstrated
     simulate: "{{ simulate_missing | default(true) | bool }}"
     hourly_rate: "{{ rate_usd | default(185) | int }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # site_config.yml and vault_secrets.yml are gitignored and absent from AAP
@@ -69,9 +68,9 @@
         that:
           - pg_host is defined
           - pg_host | string | length > 0
-          - compliance_db_password is defined
+          - pg_password is defined
         fail_msg: >-
-          pg_host and compliance_db_password must be set — from ansible/vars/site_config.yml
+          pg_host and pg_password must be set — from ansible/vars/site_config.yml
           and vault_secrets.yml on a workstation, or from extra_vars / a credential on AAP.
           No in-cluster default is assumed.
         quiet: true

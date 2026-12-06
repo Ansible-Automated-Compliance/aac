@@ -18,13 +18,6 @@
     opa_policies_repo: "{{ git_repo_url | default('https://github.com/ansible-automated-compliance/aac.git') }}"
     opa_policies_branch: "{{ git_branch | default('main') }}"
     opa_server_port: 8181
-    
-    database_config:
-      host: "{{ vault_db_host }}"
-      port: 5432
-      database: compliance
-      username: "{{ vault_db_user }}"
-      password: "{{ vault_db_password }}"
 
   pre_tasks:
     - name: Install required packages
@@ -165,48 +158,6 @@
       debug:
         var: opa_test_results.stdout_lines
       when: opa_test_results is defined
-
-    # ==========================================
-    # DATABASE INTEGRATION
-    # ==========================================
-
-    - name: Register OPA policies in database
-      postgresql_query:
-        login_host: "{{ database_config.host }}"
-        login_user: "{{ database_config.username }}"
-        login_password: "{{ database_config.password }}"
-        login_db: "{{ database_config.database }}"
-        query: |
-          INSERT INTO cis_policies (framework_id, policy_name, platform, version, file_path, package_name)
-          VALUES (
-            (SELECT id FROM compliance_frameworks WHERE name = 'CIS'),
-            %(policy_name)s,
-            %(platform)s,
-            %(version)s,
-            %(file_path)s,
-            %(package_name)s
-          )
-          ON CONFLICT (platform, version) DO UPDATE SET
-            file_path = EXCLUDED.file_path,
-            package_name = EXCLUDED.package_name,
-            updated_at = CURRENT_TIMESTAMP
-        named_args:
-          policy_name: "{{ item.name }}"
-          platform: "{{ item.platform }}"
-          version: "{{ item.version }}"
-          file_path: "{{ item.path }}"
-          package_name: "{{ item.package }}"
-      loop: "{{ discovered_policies }}"
-      delegate_to: localhost
-      become: false  # delegated to the controller/EE: no sudo there
-      vars:
-        discovered_policies:
-          - { name: "CIS RHEL 8", platform: "rhel8", version: "1.0", path: "cis_benchmarks/rhel_8/cis_rhel_8.rego", package: "cis_rhel_8" }
-          - { name: "CIS RHEL 9", platform: "rhel9", version: "1.0", path: "cis_benchmarks/rhel_9/cis_rhel_9.rego", package: "cis_rhel_9" }
-          - { name: "CIS Ubuntu 20.04", platform: "ubuntu2004", version: "1.0", path: "cis_benchmarks/ubuntu_20_04_lts/cis_ubuntu_20_04.rego", package: "cis_ubuntu_20_04" }
-          - { name: "CIS Windows Server 2022", platform: "windows2022", version: "1.0", path: "cis_benchmarks/windows_server_2022/cis_windows_server_2022.rego", package: "cis_windows_server_2022" }
-          - { name: "CIS VMware vCenter 8.0", platform: "vcenter8", version: "1.0", path: "cis_benchmarks/vmware/vcenter/cis_vcenter_8.rego", package: "cis_vcenter_8" }
-          - { name: "CIS VMware ESXi 8.0", platform: "esxi8", version: "1.0", path: "cis_benchmarks/vmware/esxi/cis_esxi_8.rego", package: "cis_esxi_8" }
 
     # ==========================================
     # OPA SERVER STARTUP AND MONITORING

@@ -28,8 +28,9 @@
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
     - ../vars/site_config.yml
 
-  vars:
-    pg_password: "{{ compliance_db_password }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -41,7 +42,7 @@
     - name: Fetch change record to display before authorizing
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -97,7 +98,7 @@
     - name: Authorize the change
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -118,7 +119,7 @@
     - name: Log to remediation_actions
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

@@ -12,7 +12,7 @@
     login_host: "{{ findings_pg_host }}"
     login_port: "{{ findings_pg_port }}"
     login_user: "{{ findings_pg_user }}"
-    login_password: "{{ compliance_db_password }}"
+    login_password: "{{ pg_password }}"
     login_db: "{{ findings_pg_db }}"
     ssl_mode: "{{ findings_pg_ssl_mode }}"
     path: "{{ role_path }}/files/schema.sql"
@@ -22,7 +22,7 @@
     login_host: "{{ findings_pg_host }}"
     login_port: "{{ findings_pg_port }}"
     login_user: "{{ findings_pg_user }}"
-    login_password: "{{ compliance_db_password }}"
+    login_password: "{{ pg_password }}"
     login_db: "{{ findings_pg_db }}"
     ssl_mode: "{{ findings_pg_ssl_mode }}"
     query: |
@@ -65,7 +65,7 @@
     login_host: "{{ findings_pg_host }}"
     login_port: "{{ findings_pg_port }}"
     login_user: "{{ findings_pg_user }}"
-    login_password: "{{ compliance_db_password }}"
+    login_password: "{{ pg_password }}"
     login_db: "{{ findings_pg_db }}"
     ssl_mode: "{{ findings_pg_ssl_mode }}"
     query: |
@@ -101,7 +101,7 @@
     login_host: "{{ findings_pg_host }}"
     login_port: "{{ findings_pg_port }}"
     login_user: "{{ findings_pg_user }}"
-    login_password: "{{ compliance_db_password }}"
+    login_password: "{{ pg_password }}"
     login_db: "{{ findings_pg_db }}"
     ssl_mode: "{{ findings_pg_ssl_mode }}"
     query: |
@@ -129,7 +129,7 @@
     login_host: "{{ findings_pg_host }}"
     login_port: "{{ findings_pg_port }}"
     login_user: "{{ findings_pg_user }}"
-    login_password: "{{ compliance_db_password }}"
+    login_password: "{{ pg_password }}"
     login_db: "{{ findings_pg_db }}"
     ssl_mode: "{{ findings_pg_ssl_mode }}"
     query: |
@@ -160,7 +160,7 @@
     login_host: "{{ findings_pg_host }}"
     login_port: "{{ findings_pg_port }}"
     login_user: "{{ findings_pg_user }}"
-    login_password: "{{ compliance_db_password }}"
+    login_password: "{{ pg_password }}"
     login_db: "{{ findings_pg_db }}"
     ssl_mode: "{{ findings_pg_ssl_mode }}"
     query: |
@@ -174,7 +174,7 @@
     login_host: "{{ findings_pg_host }}"
     login_port: "{{ findings_pg_port }}"
     login_user: "{{ findings_pg_user }}"
-    login_password: "{{ compliance_db_password }}"
+    login_password: "{{ pg_password }}"
     login_db: "{{ findings_pg_db }}"
     ssl_mode: "{{ findings_pg_ssl_mode }}"
     query: |

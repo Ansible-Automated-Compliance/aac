@@ -38,10 +38,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
 
     change_action: "{{ action | default('open') }}"
     target_host: "{{ target_hostname | default('') }}"
@@ -54,6 +50,9 @@
     change_provider: "{{ provider | default('native') }}"
     change_severity: "{{ severity | default('high') }}"
     aap_job: "{{ tower_job_id | default(0) }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 

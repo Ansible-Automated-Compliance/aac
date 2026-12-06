@@ -19,6 +19,9 @@
   connection: local
   gather_facts: false
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     # Secrets are expected from the profile's secret_source (an AAP credential
     # injecting extra_vars, or a vault file for CLI). Defaults keep the probe
@@ -80,10 +83,10 @@
     - name: Probe PostgreSQL server version
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
         login_password: "{{ compliance_db_password }}"
-        login_db: "{{ 'postgres' if topology == 'containers' else pg_db | default('compliance') }}"
+        login_db: "{{ 'postgres' if topology == 'containers' else pg_db }}"
         query: "SHOW server_version"
       register: _pg_probe
       ignore_errors: true
@@ -213,7 +216,7 @@
             hard: true
           - name: "PostgreSQL reachable"
             ok: "{{ (_pg_probe.query_result | default([]) | length > 0) | bool }}"
-            detail: "{{ pg_host ~ ':' ~ (pg_port | default(5432)) ~ ' -> ' ~ ((_pg_probe.query_result[0].server_version) if (_pg_probe.query_result | default([]) | length > 0) else 'unreachable') }}"
+            detail: "{{ pg_host ~ ':' ~ (pg_port) ~ ' -> ' ~ ((_pg_probe.query_result[0].server_version) if (_pg_probe.query_result | default([]) | length > 0) else 'unreachable') }}"
             hard: "{{ _pg_hard | bool }}"
           - name: "PostgreSQL version >= 15"
             ok: "{{ ((_pg_major | default(0) | int) >= 15) | bool }}"

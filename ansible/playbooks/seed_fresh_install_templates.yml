@@ -195,6 +195,9 @@
               required: true
               default: ""
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     # ── Look up object IDs by name ─────────────────────────────────────────────

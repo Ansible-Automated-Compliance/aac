@@ -22,7 +22,7 @@ findings_python: python3
 
 # ── DB connection (inherit from site_config; no literal fallbacks) ───────────
 findings_pg_host: "{{ pg_host | mandatory }}"
-findings_pg_port: "{{ pg_port | default(5432) }}"
-findings_pg_user: "{{ pg_user | default('postgres') }}"
-findings_pg_db: "{{ pg_database | default('compliance') }}"
+findings_pg_port: "{{ pg_port }}"
+findings_pg_user: "{{ pg_user }}"
+findings_pg_db: "{{ pg_db }}"
 findings_pg_ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"

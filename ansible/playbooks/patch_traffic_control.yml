@@ -51,10 +51,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
 
     traffic_action: "{{ action | default('drain') }}"
     target_host: "{{ target_hostname | default('') }}"
@@ -64,6 +60,9 @@
     ticket_id: "{{ patch_ticket_id | default(none) }}"
     # Set true for OT/AMI assets — drain is not a valid operation there
     is_ot_asset: "{{ ot_asset | default(false) | bool }}"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 

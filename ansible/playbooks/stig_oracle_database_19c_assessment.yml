@@ -42,8 +42,9 @@
     framework: "stig_oracle_database_19c"
     report_dir: "{{ playbook_dir }}/../../reports"
     timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     # site_config.yml / vault_secrets.yml are gitignored and absent from a synced
@@ -69,7 +70,7 @@
           - opa_framework_map is defined
           - opa_framework_path is defined
           - opa_endpoints is defined
-          - (compliance_db_password | default('', true)) | length > 0
+          - (pg_password | default('', true)) | length > 0
           - framework in opa_framework_map
           - framework in opa_framework_path
         fail_msg: >-
@@ -267,7 +268,6 @@
       include_role:
         name: aac_store_results
       vars:
-        pg_password:               "{{ compliance_db_password }}"
         aac_result_framework:      "{{ framework }}"
         aac_result_policy_name:    "DISA STIG Oracle Database 19c"
         aac_result_policy_version: "{{ stig_title }}{{ (' ' ~ stig_version) if stig_version else '' }}"

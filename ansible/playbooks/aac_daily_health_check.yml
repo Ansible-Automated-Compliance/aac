@@ -38,7 +38,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port: 5432
     check_time: "{{ lookup('pipe', 'date +\"%Y-%m-%d %H:%M:%S UTC\"') }}"
     check_date: "{{ lookup('pipe', 'date +\"%Y-%m-%d\"') }}"
     # Defaults via shadow vars — naming them differently from the
@@ -49,7 +48,7 @@
     # value below kicks in. Each use-site picks up the live value via
     # `(var | default(shadow))`.
     # _aap_token_default: <set via extra_vars / survey / inventory>
-    # No default password: compliance_db_password comes from the vault (asserted below).
+    # No default password: pg_password comes from the vault (asserted below).
     # No default password. An unset grafana_admin_password must fail the
     # check, not silently authenticate with a value baked into the repo.
     # _grafana_admin_password_default: <set via extra_vars / survey / inventory>
@@ -68,15 +67,18 @@
     min_aap_templates: 20
     min_pg_rows: 5
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
 
     - name: Require the compliance DB password from the vault
       ansible.builtin.assert:
         that:
-          - compliance_db_password is defined
-          - compliance_db_password | string | length > 0
+          - pg_password is defined
+          - pg_password | string | length > 0
         fail_msg: >-
-          compliance_db_password is not set. Passwords are never stored in the repo:
+          pg_password is not set. Passwords are never stored in the repo:
           set it in ansible-vault (ansible/vars/vault_secrets.yml) or an AAP credential.
         quiet: true
       no_log: true
@@ -236,9 +238,9 @@
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
         login_port: "{{ pg_port }}"
-        login_user: postgres
-        login_password: "{{ compliance_db_password }}"
-        login_db: compliance
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: >-
           SELECT
             COUNT(*) AS total_rows,
@@ -264,7 +266,7 @@
     # password in case the driver echoed the connection string back.
     - name: Surface why the PostgreSQL query failed
       vars:
-        _pg_pw: "{{ compliance_db_password }}"
+        _pg_pw: "{{ pg_password }}"
       ansible.builtin.debug:
         msg: >-
           PostgreSQL check FAILED — host={{ pg_host }} port={{ pg_port }}
@@ -277,9 +279,9 @@
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
         login_port: "{{ pg_port }}"
-        login_user: postgres
-        login_password: "{{ compliance_db_password }}"
-        login_db: compliance
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: >-
           SELECT framework,
                  COUNT(*) AS rows,
@@ -537,8 +539,8 @@
         login_password: >-
           {{ compliance_writer_password
              if (aac_evidence_writer_user | default('', true) | length > 0)
-             else (compliance_db_password) }}
-        login_db: compliance
+             else (pg_password) }}
+        login_db: "{{ pg_db }}"
         query: >-
           INSERT INTO compliance_results
             (hostname, framework, policy_name, policy_version,

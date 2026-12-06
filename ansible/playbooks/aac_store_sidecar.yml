@@ -36,10 +36,12 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_password:  "{{ compliance_db_password }}"
     sidecar_type: "digital_sovereignty"
     entity_id:    "default_org"
     sidecar_file: "examples/sidecars/digital_sovereignty.yml"
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
@@ -58,7 +60,7 @@
     - name: Store sidecar dataset to PostgreSQL
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"
@@ -77,7 +79,7 @@
     - name: Verify stored sidecar
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5433) }}"
+        login_port: "{{ pg_port }}"
         login_user: "{{ pg_user }}"
         login_password: "{{ pg_password }}"
         login_db: "{{ pg_db }}"

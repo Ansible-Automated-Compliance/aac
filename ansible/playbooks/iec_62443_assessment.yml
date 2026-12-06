@@ -27,9 +27,6 @@
 
   vars:
     opa_url: "{{ opa_ot_url }}"
-    db_host: "{{ compliance_db_host | default('localhost') }}"
-    db_name: "{{ compliance_db_name | default('compliance') }}"
-    db_user: "{{ compliance_db_user | default('postgres') }}"
     target_sl: "{{ target_security_level | default(2) | int }}"
     system_name: "{{ ics_system_name | default('ICS System') }}"
     # compliance_trigger: <set via extra_vars / survey / inventory>   # default 'manual'

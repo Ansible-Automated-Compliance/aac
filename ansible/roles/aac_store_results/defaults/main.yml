@@ -34,11 +34,11 @@ aac_result_metadata:          {}     # free-form JSONB (hostname, assessment_tim
 # exactly as the password below does — set `pg_host` in site_config for this
 # environment.
 aac_result_pg_host:     "{{ pg_host | mandatory }}"
-aac_result_pg_port:     "{{ pg_port | default(5432) }}"
+aac_result_pg_port:     "{{ pg_port }}"
 # Evidence is stored as the least-privilege writer when site_config sets
 # aac_evidence_writer_user (INSERT + SELECT only; see docs/EVIDENCE_IMMUTABILITY.md);
 # otherwise as pg_user, the pre-existing behaviour.
-aac_result_pg_user:     "{{ aac_evidence_writer_user | default(pg_user | default('postgres'), true) }}"
+aac_result_pg_user:     "{{ aac_evidence_writer_user | default(pg_user, true) }}"
 # No literal fallback. The previous chain ended in `default('compliance', true)`,
 # so a run with no credential configured did not stop — it authenticated with a
 # password baked into the repository. Either variable may supply it; neither
@@ -47,8 +47,8 @@ aac_result_pg_user:     "{{ aac_evidence_writer_user | default(pg_user | default
 aac_result_pg_password: >-
   {{ (compliance_writer_password | mandatory)
      if (aac_evidence_writer_user | default('', true) | length > 0)
-     else (pg_password | default(compliance_db_password, true) | mandatory) }}
-aac_result_pg_db:       "{{ pg_db | default('compliance') }}"
+     else pg_password }}
+aac_result_pg_db:       "{{ pg_db }}"
 
 # ── Behaviour ─────────────────────────────────────────────────────────────────
 aac_result_delegate_to: localhost   # where the postgresql_query task runs

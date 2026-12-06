@@ -32,15 +32,14 @@
     - ../files/nerc_cip_exposure_model.yml
 
   vars:
-    pg_port: "{{ compliance_db_port | default(5432) }}"
-    pg_db: "compliance"
-    pg_user: "postgres"
-    pg_password: "{{ compliance_db_password }}"
     exposure_framework: "nerc_cip"
     # Currency is opt-in twice: here AND in the model file. Both must agree.
     exposure_enable_currency: false
     # Persist the ranking, or report only.
     exposure_store: true
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 

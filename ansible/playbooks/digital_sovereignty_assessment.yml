@@ -26,9 +26,6 @@
 
   vars:
     opa_server_url:         "{{ opa_compliance_url }}"
-    pg_db:                  "compliance"
-    pg_user:                "postgres"
-    pg_password:            "{{ compliance_db_password | mandatory }}"
     organization_name:      "My Organization"
     assessment_input_file:  "examples/digital_sovereignty/compliant.json"
     fail_on_non_sovereign:  true

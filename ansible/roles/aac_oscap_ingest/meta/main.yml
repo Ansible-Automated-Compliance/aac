@@ -10,4 +10,7 @@ galaxy_info:
     - name: EL
       versions: ["8", "9"]
   galaxy_tags: [compliance, openscap, scap, security]
-dependencies: []
+# The connection settings (pg_host, pg_port, pg_db, pg_user, pg_password) have
+# one definition, in aac_db_connection. It runs no tasks.
+dependencies:
+  - role: aac_db_connection

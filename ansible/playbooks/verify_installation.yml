@@ -24,7 +24,6 @@
     - ../vars/site_config.yml
 
   vars:
-    pg_port:     5432
 
     results: []
 
@@ -33,17 +32,20 @@
     # `key: "{{ key | default(x) }}"`). Use-sites reference
     # `(var | default(_var_default))`.
     # _aap_token_default: <set via extra_vars / survey / inventory>
-    # No default password: compliance_db_password comes from the vault (asserted below).
+    # No default password: pg_password comes from the vault (asserted below).
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
 
     - name: Require the compliance DB password from the vault
       ansible.builtin.assert:
         that:
-          - compliance_db_password is defined
-          - compliance_db_password | string | length > 0
+          - pg_password is defined
+          - pg_password | string | length > 0
         fail_msg: >-
-          compliance_db_password is not set. Passwords are never stored in the repo:
+          pg_password is not set. Passwords are never stored in the repo:
           set it in ansible-vault (ansible/vars/vault_secrets.yml) or an AAP credential.
         quiet: true
       no_log: true
@@ -125,9 +127,9 @@
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
         login_port: "{{ pg_port }}"
-        login_user: postgres
-        login_password: "{{ compliance_db_password }}"
-        login_db: compliance
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: >-
           SELECT
             (SELECT COUNT(*) FROM information_schema.tables

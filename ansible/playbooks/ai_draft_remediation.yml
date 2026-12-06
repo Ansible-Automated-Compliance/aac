@@ -55,6 +55,9 @@
     # target_path: <set via extra_vars / survey / inventory>
     # desired_state: <set via extra_vars / survey / inventory>
 
+  roles:
+    - role: aac_db_connection
+
   tasks:
     - name: Require a finding to draft against
       ansible.builtin.assert:
@@ -120,11 +123,11 @@
       when: store_draft | bool
       ansible.builtin.assert:
         that:
-          - compliance_db_password is defined
-          - compliance_db_password | length > 0
-          - compliance_db_password != 'PLACEHOLDER'
+          - pg_password is defined
+          - pg_password | length > 0
+          - pg_password != 'PLACEHOLDER'
         fail_msg: >-
-          store_draft is true but compliance_db_password is unset or still
+          store_draft is true but pg_password is unset or still
           PLACEHOLDER. Attach the Ansible Vault credential, or run with
           store_draft=false to print the draft without storing it.
 
@@ -218,10 +221,10 @@
       when: store_draft | bool
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host | mandatory }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: >-
           CREATE TABLE IF NOT EXISTS remediation_drafts (
             id                    SERIAL PRIMARY KEY,
@@ -242,10 +245,10 @@
       when: store_draft | bool
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host | mandatory }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ compliance_db_password }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password }}"
+        login_db: "{{ pg_db }}"
         query: >-
           INSERT INTO remediation_drafts
             (control_id, finding_description, draft_content,

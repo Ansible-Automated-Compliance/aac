@@ -25,7 +25,7 @@
 # ── Required extra_vars ─────────────────────────────────────────────────────
 #   target_host   Hostname the row is recorded against (compliance_results.hostname)
 # ── Database (all three) ────────────────────────────────────────────────────
-#   pg_host / pg_user / pg_db / pg_password (or compliance_db_password)
+#   pg_host / pg_user / pg_db / pg_password
 #                 Evidence database. From site_config.yml / vault_secrets.yml
 #                 when the checkout has them (gitignored; AAP project checkouts
 #                 do not), else from a credential or extra_vars. pg_host has no
@@ -60,6 +60,9 @@
           if not (route == 'compliant' or _remediation_route | bool) else
           ['CIP-010 baseline: drift detected and remediation NOT verified (route=' ~ route ~
            ', rollback_verified=' ~ (rollback_verified | bool) ~ ')']) }}
+
+  roles:
+    - role: aac_db_connection
 
   tasks:
     - name: Load site config if present
@@ -96,10 +99,10 @@
     - name: Record the enforcement outcome
       community.postgresql.postgresql_query:
         login_host: "{{ pg_host }}"
-        login_port: "{{ pg_port | default(5432) }}"
-        login_user: "{{ pg_user | default('postgres') }}"
-        login_password: "{{ pg_password | default(compliance_db_password | default(omit)) }}"
-        login_db: "{{ pg_db | default('compliance') }}"
+        login_port: "{{ pg_port }}"
+        login_user: "{{ pg_user }}"
+        login_password: "{{ pg_password | default(omit) }}"
+        login_db: "{{ pg_db }}"
         query: |
           INSERT INTO compliance_results
             (hostname, framework, policy_name, policy_version,

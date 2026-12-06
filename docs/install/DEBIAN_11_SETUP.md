@@ -285,10 +285,9 @@ Assessment reports are saved to `/tmp/compliance_assessments/`:
 
 The Debian 11 assessments are compatible with the existing PostgreSQL historical trending workflow:
 
-1. Facts are collected in JSON format
-2. Use `store_compliance_facts.yml` playbook
-3. Use `store_compliance_results.yml` playbook
-4. Query trends via `compliance_trending_report.yml`
+1. The assessment playbook stores its own result: every assessment writes one row to `compliance_results` through the `aac_store_results` role
+2. Nightly facts are stored by `aac_gather_facts.yml`
+3. Query trends via `compliance_trending_report.yml`
 
 ### AAP Job Template Configuration
 
