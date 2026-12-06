@@ -31,6 +31,14 @@ the added fields are ignored.
 For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
 classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
 
+## Endpoint: TLS, STARTTLS and SSH read over the network
+
+`captured/endpoint_rhel9.txt` is the endpoint collector's own shell block, run in one RHEL 9.8
+container against a second one over the container network (first line of the file says what was
+listening). Through the mapper and the policy at the pinned library commit, federal profile:
+44 inventory rows, 22 quantum-vulnerable, none unrecognised, one `not_read` note for the port
+nothing listened on.
+
 ## Linux: sshd lists, authorised keys, NSS databases, key stores, TLS listeners
 
 `captured/linux_rhel9.txt` and `captured/linux_rhel10.txt` are the collector's own shell block, run as root

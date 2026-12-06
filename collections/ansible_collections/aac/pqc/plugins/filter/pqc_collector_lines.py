@@ -729,6 +729,8 @@ def _parse_linux(raw):
 
 
 PARSERS = {
+    # an endpoint read over the network emits the same kinds of line as the Linux collector
+    "endpoint": _parse_linux,
     "ios": _parse_ios,
     "linux": _parse_linux,
     "windows": _parse_windows,
@@ -757,6 +759,60 @@ def _mark_unsafe(lines):
     return wrap_var(lines)
 
 
+_CLOSED_STORE = "not_read|keystore|"
+
+
+def pqc_keystore_send(lines, passwords):
+    """[[path, password], ...]: what ONE host is sent for the second key store pass.
+
+    lines: the first-pass lines of that host. passwords: pqc_keystore_passwords (store path or
+    "*" -> password). A host is sent the password of each store that stayed closed ON IT, its
+    own path entry before the "*" entry, and nothing else from the dict: a password for a path
+    that host does not have, or for a store that opened without one, never leaves the controller.
+    A path the collector had to hash (unsafe name) and a password that is not one non-empty
+    line are skipped.
+    """
+    if not isinstance(passwords, dict) or not isinstance(lines, (list, tuple)):
+        return []
+    send, seen = [], set()
+    for l in lines:
+        l = str(l)
+        if not l.startswith(_CLOSED_STORE):
+            continue
+        path = l.split("|")[2]
+        if not path.startswith("/") or path in seen:
+            continue
+        seen.add(path)
+        pw = passwords.get(path, passwords.get("*"))
+        if isinstance(pw, str) and pw and "\n" not in pw and "\r" not in pw:
+            send.append([_mark_unsafe([path])[0], pw])
+    return send
+
+
+def pqc_keystore_merge(first, second):
+    """First-pass lines with the result of the second key store pass folded in.
+
+    A store the second pass tried loses its first-pass not_read note and gains what the second
+    pass said about it (its cert lines, or the note that the password did not open it). A second
+    pass that did not run, or did not reach end:ok, changes nothing: the first-pass notes stand.
+    """
+    first = [str(x) for x in first] if isinstance(first, (list, tuple)) else []
+    second = [str(x) for x in second] if isinstance(second, (list, tuple)) else []
+    if "end:ok" not in second:
+        return first
+    tried = set()
+    for l in second:
+        p = l.split("|")
+        if l.startswith(_CLOSED_STORE) and len(p) >= 3:
+            tried.add(p[2])
+        elif p[0] == "cert" and len(p) >= 2:
+            tried.add(p[1].rsplit("#", 1)[0])
+    kept = [l for l in first if not (l.startswith(_CLOSED_STORE) and l.split("|")[2] in tried)]
+    return kept + [l for l in second if not l.startswith("end:")]
+
+
 class FilterModule(object):
     def filters(self):
-        return {"pqc_collector_lines": pqc_collector_lines}
+        return {"pqc_collector_lines": pqc_collector_lines,
+                "pqc_keystore_send": pqc_keystore_send,
+                "pqc_keystore_merge": pqc_keystore_merge}

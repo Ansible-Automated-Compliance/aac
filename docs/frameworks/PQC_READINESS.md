@@ -9,14 +9,21 @@ post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Exec
 with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
 the policy.
 
-AAC scans each target with Ansible fact gathering. Three collectors ship, one per platform, and
-all three emit the same line protocol into the same mapper:
+AAC scans each target with Ansible fact gathering. Four collectors ship: one per platform that is
+logged in to, and one that reads any endpoint over the network. All four emit the same line
+protocol into the same mapper:
 
 | Platform | Collector | Reads with |
 |---|---|---|
 | Linux | `ansible/tasks/collect_pqc_crypto_facts.yml` | a read-only shell block (`openssl`, `ssh-keygen`, `sshd -T`, `ss`) |
 | Windows | `ansible/tasks/collect_pqc_windows_facts.yml` | `ansible.windows.win_powershell`: `Get-TlsCipherSuite`, `Get-TlsEccCurve`, the Schannel registry, the machine certificate store |
 | Cisco IOS / IOS-XE | `ansible/tasks/collect_pqc_ios_facts.yml` | `cisco.ios.ios_command`, show commands only |
+| Any endpoint that answers TLS or SSH | `ansible/tasks/collect_pqc_endpoint_facts.yml` | TLS, STARTTLS and SSH handshakes from the execution environment; no login, no credential |
+
+**No collector per technology.** The policy, the mapper and the line protocol are shared. A platform
+collector reads what is stored and configured on a target it can log in to. The endpoint collector
+reads what any target shows on the network, whatever it is: an appliance, a mainframe, a load
+balancer, a SaaS service. Set `pqc_platform: endpoint` on the host or group to select it.
 
 The playbook picks the collector from the inventory: `ansible_network_os: cisco.ios.ios` selects
 IOS (no setup module runs on a network device); otherwise `ansible_os_family` from a minimal fact
@@ -112,15 +119,22 @@ vault_pqc_keystore_passwords:
 pqc_keystore_passwords: "{{ vault_pqc_keystore_passwords }}"
 ```
 
-- **Where the password goes:** to the host on the standard input of the collector task, then on a
-  pipe to `openssl pkcs12 -passin stdin` or `keytool`. It is never in the task environment or on a
-  command line, and it is not written to disk on the host.
-- **What is hidden:** the collector task runs with `no_log` whenever the variable is set, so the job
-  output and the host's module log show neither the passwords nor that task's raw lines. The
-  inventory rows and notes are still stored as usual.
+- **Which host gets which password:** the collector first reads every store without a password.
+  Only then is a host sent the password of each store that stayed closed on it: the entry for that
+  path, else the `*` entry. A password for a path the host does not have, or for a store that
+  opened without one, never leaves the controller. Prefer path entries; a `*` entry is sent to
+  every host in the run that has a closed store with no entry of its own.
+- **Where the password goes:** to the host on the standard input of a second task, then on a pipe
+  to `openssl pkcs12 -passin stdin` or `keytool`. It is never in the task environment or on a
+  command line. Ansible carries it in the module arguments like any task input: with
+  pipelining on they stay in memory, otherwise they are in a temporary file in the remote user's
+  private Ansible directory, removed when the task ends.
+- **What is hidden:** that second task always runs with `no_log`, so the job output and the host's
+  module log show nothing of it. The first pass stays visible. The inventory rows and notes are
+  stored as usual.
 - **What is read:** certificates only (`-nokeys`, `keytool -list`). Private keys are not exported.
-- **What is recorded:** `collector_info.keystore_passwords` says that passwords were supplied and
-  how many stores one of them opened. A password that does not open its store leaves the note
+- **What is recorded:** `collector_info.keystore_passwords` says for how many stores a password was
+  sent and how many opened. A password that does not open its store leaves the note
   `not_read|keystore|<path>|the supplied store password did not open it`.
 - A path must be absolute, and a password must be one line.
 
@@ -163,6 +177,44 @@ unrecognised, with a collector note. A size the device did not print is never fi
 `esp-aes` with no key size is emitted as `AES` with an `unsized` note, and a suite hash printed as
 `sha2` produces a note and no row. A command the device refuses is recorded as `missing_cmd`; the
 collector ends in `end:ok` when at least one command answered.
+
+## What the collector reads from an endpoint (no login)
+
+`pqc_platform: endpoint` reads a target from the outside. The handshakes run in the execution
+environment (`delegate_to: localhost`) and connect to the inventory host. Nothing runs on the target
+and no machine credential is used.
+
+```yaml
+# inventory: group_vars/appliances.yml
+pqc_platform: endpoint
+pqc_endpoint_tls_ports: [443, 8443, "25/smtp", "5432/postgres"]   # port, or port/protocol for STARTTLS
+pqc_endpoint_ssh_port: 22                                         # 0 (the default) = no SSH read
+# pqc_endpoint_host: name or address to connect to; default ansible_host, else the inventory name
+```
+
+| Line | Read from | Inventory rows |
+|---|---|---|
+| `tls`, `tlssuite`, `tls13`, `cert\|tls:<port>` | the same four handshakes the Linux collector makes against a local listener (the probe function is shared between the two task files, and a test keeps the copies identical): negotiated group, whether the ML-KEM hybrid is negotiated when offered, cipher suite, TLS 1.3, served certificate | as on Linux, on asset `<host>:tls:<port>` |
+| the same, after STARTTLS | a `port/protocol` entry: `smtp lmtp pop3 imap ftp xmpp xmpp-server irc nntp sieve ldap postgres mysql` | the same |
+| `kex`, `sshcfg\|ciphers/macs/hostkeyalgorithms` | the algorithm lists the SSH server sends in its key-exchange message, before any authentication | as on Linux: `<host>:sshd`, `<host>:ssh:encryption`, `<host>:ssh:mac`, `<host>:ssh:hostkey_algorithms` |
+| `sshkey\|ssh:<port>:hostkey:<type>` | `ssh-keyscan`: the type and size of each host key | one signature row per key |
+| `not_read\|endpoint\|<port>\|…` | a listed port that accepted no TCP connection from the execution environment | a collector note |
+
+- **Fail closed.** When no listed port accepts a connection, the block ends in `end:unreachable` and
+  the playbook refuses to store a result.
+- **What the target sees.** A few TLS handshakes per port, and for SSH one connection that asks for
+  no authentication method as user `pqc-readiness-probe`, plus the `ssh-keyscan` connections. An
+  SSH server logs these as connections closed before authentication.
+- **Settings are checked first.** The host must be a host name, an IPv4 address or a bracketed IPv6
+  address, and the ports must be numbers, before anything reaches the shell.
+- **The execution environment needs** `openssl` and, for SSH, `openssh-clients`
+  (`aac-compliance-ee` lists both). Offering the ML-KEM hybrid needs OpenSSL 3.5 or later there;
+  `collector_info.probed_from` records the version used. With an older OpenSSL the row carries no
+  claim about the hybrid.
+- **What it does not show:** certificates and keys at rest, client-side settings, and every group or
+  suite an endpoint would accept (a handshake shows the one chosen for this client). A target with a
+  platform collector is read more fully by it; both can be run against the same host under two
+  inventory names.
 
 ## What the policy does with the rows
 
@@ -232,6 +284,9 @@ These fields are additive. A library pinned before module v1.1 ignores them.
 - IOS: the SSH algorithm lists are read as single lines; `show crypto pki certificates verbose`
   for an EC key is parsed by analogy with the RSA form. NX-OS, ASA and Junos need their sibling
   parser (see the `aac.pqc` README).
+- Endpoint: tested against RHEL 9.8 containers over a container network (TLS 1.2, TLS 1.3, STARTTLS
+  SMTP, OpenSSH). It has not been run against an appliance, a non-OpenSSH SSH server or as an AAP
+  job. The other STARTTLS protocols rely on `openssl s_client -starttls` and were not exercised.
 - One job template carries one machine credential, so a mixed LIMIT needs per-group connection
   variables or one launch per platform.
 - Linux: the TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the

@@ -1,6 +1,7 @@
 ---
 # PQC Readiness assessment (EO 14412 / OMB M-26-15, NIST IR 8547, FIPS 203/204/205,
-# CNSA 2.0) for Linux hosts, Windows hosts and Cisco IOS / IOS-XE devices, using
+# CNSA 2.0) for Linux hosts, Windows hosts, Cisco IOS / IOS-XE devices and any
+# endpoint that answers TLS or SSH (read over the network, no login), using
 # the Rego library's frameworks/federal/pqc.
 #
 # Collect  — one collector per platform, all read-only, all emitting the same
@@ -15,11 +16,16 @@
 #                       listener certificates, OpenSSH for Windows
 #              IOS      ../tasks/collect_pqc_ios_facts.yml      show commands: SSH, key
 #                       pairs, IKEv2, IKEv1, IPsec transforms, PKI certificates, HTTPS
+#              Endpoint ../tasks/collect_pqc_endpoint_facts.yml TLS, STARTTLS and SSH
+#                       handshakes from the execution environment to the inventory host:
+#                       group, suite, TLS 1.3, served certificate, the SSH lists the server
+#                       offers and its host keys. For any technology with no collector of
+#                       its own. Selected only by pqc_platform: endpoint
 #            The platform is taken from the inventory: ansible_network_os
 #            cisco.ios.ios selects IOS (no setup module is run on a network
 #            device); otherwise ansible_os_family from a minimal fact gather
-#            selects Windows or Linux. pqc_platform (linux | windows | ios) as a
-#            host or extra var overrides the detection.
+#            selects Windows or Linux. pqc_platform (linux | windows | ios |
+#            endpoint) as a host or extra var overrides the detection.
 # Map      — ../tasks/pqc_build_opa_input.yml: collector lines + the site's
 #            attestations (ansible/vars/pqc_attestations.yml) → input.pqc.*
 #            (never fabricates; absent attestations stay absent)
@@ -55,9 +61,14 @@
 #                           or group variables, e.g.
 #                             pqc_keystore_passwords: "{{ vault_pqc_keystore_passwords }}"
 #                           Unset (the default), no password is sent to any host and a
-#                           protected store is recorded as not read. Set, the passwords
-#                           reach the host on the task standard input (not the command
-#                           line or the environment) and the collector task runs no_log
+#                           protected store is recorded as not read. Set, a host is sent
+#                           only the passwords of the stores that stayed closed on it, on
+#                           the standard input of a second, no_log task (never on a
+#                           command line or in the environment)
+#   pqc_endpoint_host, pqc_endpoint_tls_ports, pqc_endpoint_ssh_port — endpoint platform:
+#                           the name or address to connect to (default ansible_host), the
+#                           TLS ports (default [443]; "25/smtp" = STARTTLS) and one SSH
+#                           port (default 0 = none). Host or group variables
 #   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
 #                           system context for the hosts assessed (per host or
 #                           group); see ansible/vars/pqc_attestations.yml.example
@@ -214,14 +225,15 @@
     - name: Refuse a platform this playbook has no collector task for
       ansible.builtin.assert:
         that:
-          - pqc_platform_resolved in ['linux', 'windows', 'ios']
+          - pqc_platform_resolved in ['linux', 'windows', 'ios', 'endpoint']
         fail_msg: >-
           {{ inventory_hostname }}: platform '{{ pqc_platform_resolved }}'
           (ansible_network_os='{{ ansible_network_os | default('') }}'). This playbook ships
           collector tasks for Linux, Windows and cisco.ios.ios. Another network OS is read
           with its own command module (cisco.nxos.nxos_command, cisco.asa.asa_command,
           junipernetworks.junos.junos_command) and a sibling parser registered in
-          aac.pqc.pqc_collector_lines; the mapper and the policy do not change.
+          aac.pqc.pqc_collector_lines; the mapper and the policy do not change. What the
+          device shows on the network (TLS, SSH) is read today with pqc_platform: endpoint.
 
     - name: Collect the cryptographic inventory (Linux)
       ansible.builtin.include_tasks:
@@ -238,6 +250,10 @@
       ansible.builtin.include_tasks: ../tasks/collect_pqc_ios_facts.yml
       when: pqc_platform_resolved == 'ios'
 
+    - name: Collect the cryptographic inventory (endpoint, TLS and SSH handshakes with no login)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_endpoint_facts.yml
+      when: pqc_platform_resolved == 'endpoint'
+
     - name: Build PQC OPA input from collected facts and attestations
       include_tasks: ../tasks/pqc_build_opa_input.yml
       vars:
@@ -253,6 +269,7 @@
           rc={{ pqc_raw.rc | default('n/a') }}). Refusing to store a result built on partial
           evidence. Linux: is openssl installed? Windows: did Get-TlsCipherSuite and the
           certificate store read run? IOS: did the credential run any of the show commands?
+          Endpoint: did any listed port accept a connection from the execution environment?
 
     - name: Save OPA input to local file
       copy:

@@ -693,7 +693,7 @@ def test_linux_collector_shell_block_survives_ansible_argument_splitting():
             "from ansible.parsing.splitter import split_args\n"
             "tasks = yaml.safe_load(open(sys.argv[1]))\n"
             "split_args(tasks[0]['shell'])\n"
-            "assert tasks[1]['ansible.builtin.set_fact']['pqc_raw']['stdout_lines'].count(\"pqc_collector_lines('linux')\") == 1\n")
+            "assert tasks[2]['ansible.builtin.set_fact']['pqc_raw']['stdout_lines'].count(\"pqc_collector_lines('linux')\") == 1\n")
     res = subprocess.run([sys.executable, "-c", code, str(REPO / "ansible" / "tasks" / "collect_pqc_crypto_facts.yml")],
                          capture_output=True, text=True, cwd=tempfile.gettempdir())
     assert res.returncode == 0, res.stderr[-1500:]
@@ -703,15 +703,49 @@ def test_linux_store_passwords_travel_on_stdin_and_the_task_is_hidden_when_they_
     # A store password must never be in the environment or on a command line: Ansible writes the
     # task environment into the remote command line, and argv is readable by every local user.
     yaml = pytest.importorskip("yaml")
-    task = yaml.safe_load((REPO / "ansible" / "tasks" / "collect_pqc_crypto_facts.yml").read_text())[0]
-    assert "pqc_keystore_passwords" in task["args"]["stdin"]
-    assert "pqc_keystore_passwords" in task["no_log"]
-    env = task["environment"]
-    assert env["PQC_KEYSTORE_PW"].count("length > 0") == 1 and ".items()" not in " ".join(env.values())
+    tasks = yaml.safe_load((REPO / "ansible" / "tasks" / "collect_pqc_crypto_facts.yml").read_text())
+    task = tasks[0]
+    assert "password" not in " ".join(task["environment"].values()).lower()
     shell = task["shell"]
     for on_argv in ("-passin pass:", "-storepass", "-password", "export PWS", "export pw"):
         assert on_argv not in shell, on_argv
     assert shell.count("-passin stdin") == 2 and 'printf \'%s\\n\' "$pw" | timeout 30 keytool' in shell
+    # the first pass is sent nothing; the second pass is the same block, hidden, and gets only
+    # what pqc_keystore_send chose for this host
+    assert "stdin" not in task["args"] and "no_log" not in task
+    second = tasks[1]
+    assert second["shell"] == shell and second["no_log"] is True
+    assert second["environment"] == {"PQC_KEYSTORE_PASS": "1"}
+    assert "_pqc_ks_send" in second["args"]["stdin"] and "pqc_keystore_send" in second["vars"]["_pqc_ks_send"]
+    assert "pqc_keystore_passwords" not in second["args"]["stdin"]
+
+
+def test_a_host_is_sent_only_the_passwords_of_its_own_closed_stores():
+    first = ["cert|/opt/app/conf/app.jks#1|rsaEncryption|3072||sha384WithRSAEncryption",
+             "not_read|keystore|/opt/app/conf/protected.p12|no certificate can be read without the store password",
+             "not_read|keystore|/opt/app/conf/other.p12|no certificate can be read without the store password",
+             "not_read|keystore|unsafe:0123456789abcdef|no certificate can be read without the store password",
+             "not_read|nss|/etc/ipsec.d|certutil is not installed", "end:ok"]
+    pws = {"/opt/app/conf/protected.p12": "S3cretpw", "/opt/app/conf/app.jks": "opens-without",
+           "/other/host/store.p12": "elsewhere", "*": "fallback"}
+    assert plugin.pqc_keystore_send(first, pws) == [["/opt/app/conf/protected.p12", "S3cretpw"],
+                                                 ["/opt/app/conf/other.p12", "fallback"]]
+    del pws["*"]
+    assert plugin.pqc_keystore_send(first, pws) == [["/opt/app/conf/protected.p12", "S3cretpw"]]
+    assert plugin.pqc_keystore_send(first, {}) == [] and plugin.pqc_keystore_send(["end:ok"], pws) == []
+    assert plugin.pqc_keystore_send(first, {"*": "two\nlines"}) == []
+
+
+def test_second_key_store_pass_replaces_the_note_only_when_it_ran_to_the_end():
+    first = ["not_read|keystore|/a.p12|no certificate can be read without the store password",
+             "not_read|keystore|/b.p12|no certificate can be read without the store password",
+             "not_read|keystore|/c.p12|no certificate can be read without the store password", "end:ok"]
+    second = ["cert|/a.p12#1|id-ecPublicKey|256|prime256v1|ecdsa-with-SHA384",
+              "not_read|keystore|/b.p12|the supplied store password did not open it",
+              "info|keystore_passwords|sent for 2 stores that did not open without one, 1 opened", "end:ok"]
+    assert plugin.pqc_keystore_merge(first, second) == [first[2], "end:ok"] + second[:3]
+    assert plugin.pqc_keystore_merge(first, second[:3]) == first      # killed before end:ok
+    assert plugin.pqc_keystore_merge(first, []) == first              # skipped
 
 
 def test_linux_store_opened_with_a_supplied_password_is_rows_and_a_wrong_one_is_a_note():
@@ -720,12 +754,13 @@ def test_linux_store_opened_with_a_supplied_password_is_rows_and_a_wrong_one_is_
            "cert|/opt/app/conf/protected.p12#1|id-ecPublicKey|256|prime256v1|ecdsa-with-SHA384",
            "cert|/srv/app/old.p12#1|rsaEncryption|2048||sha256WithRSAEncryption",
            "info|keystore_passwords|supplied, 2 stores opened with one", "end:ok"]
+    raw[3] = "info|keystore_passwords|sent for 3 stores that did not open without one, 2 opened"
     out = _render(lines_for(raw, "linux"), _attested("general"), host="web-01")
     assets = {r["asset"] for r in out["pqc"]["crypto_inventory"]}
     assert assets == {"web-01:/opt/app/conf/protected.p12#1", "web-01:/srv/app/old.p12#1"}
     assert out["system_info"]["collector_notes"] == [
         "not_read|keystore|/etc/app-trust.truststore|the supplied store password did not open it"]
-    assert out["system_info"]["collector_info"]["keystore_passwords"] == "supplied, 2 stores opened with one"
+    assert out["system_info"]["collector_info"]["keystore_passwords"].endswith("2 opened")
 
 
 # ── Linux: listener discovery and the certificate a listener serves ──
@@ -833,3 +868,58 @@ def test_linux_key_file_or_store_that_could_not_be_read_is_a_note_not_a_row():
         "unparsable|sshkey|/home/bob/.ssh/authorized_keys",
         "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB",
         "not_read|nss|/etc/brokennss|certutil could not list the database"]
+
+
+# ── Endpoint: TLS, STARTTLS and SSH handshakes from the execution environment, no login ──
+
+def _endpoint():
+    return lines_for(_linux_raw("endpoint_rhel9"), "endpoint")
+
+
+def test_endpoint_probe_function_is_the_linux_one_byte_for_byte():
+    # one probe, two callers: a fix to the TLS reading must reach both
+    def fn(name, indent):
+        text = (REPO / "ansible" / "tasks" / name).read_text()
+        start = text.index(indent + "probe() {")
+        body = text[start:text.index("\n" + indent + "}\n", start)]
+        return [l[len(indent):] for l in body.splitlines()]
+    assert fn("collect_pqc_endpoint_facts.yml", "    ") == fn("collect_pqc_crypto_facts.yml", "      ")
+
+
+def test_endpoint_shell_block_survives_ansible_argument_splitting_and_runs_on_the_controller():
+    yaml = pytest.importorskip("yaml")
+    path = REPO / "ansible" / "tasks" / "collect_pqc_endpoint_facts.yml"
+    tasks = yaml.safe_load(path.read_text())
+    code = ("import sys, yaml\nfrom ansible.parsing.splitter import split_args\n"
+            "split_args(yaml.safe_load(open(sys.argv[1]))[1]['shell'])\n")
+    res = subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True, text=True,
+                         cwd=tempfile.gettempdir())
+    assert res.returncode == 0, res.stderr[-1500:]
+    assert tasks[1]["delegate_to"] == "localhost" and tasks[1]["become"] is False
+    # the host and ports reach the shell only after the assert in front of it
+    assert "ansible.builtin.assert" in tasks[0] and len(tasks[0]["ansible.builtin.assert"]["that"]) == 3
+
+
+def test_endpoint_rows_cover_tls_starttls_and_ssh_with_no_host_block(tmp_path):
+    out = _render(_endpoint(), _attested("federal"), host="appliance-01")
+    rows = out["pqc"]["crypto_inventory"]
+    assets = {r["asset"] for r in rows}
+    assert {"appliance-01:tls:443", "appliance-01:tls:8443", "appliance-01:tls:25", "appliance-01:ssh:encryption",
+            "appliance-01:ssh:mac", "appliance-01:ssh:hostkey_algorithms", "appliance-01:ssh:22:hostkey:RSA"} <= assets
+    assert out["system_info"]["platform"] == "endpoint" and "host" not in out["pqc"]
+    assert out["system_info"]["collector_notes"] == [
+        "not_read|endpoint|tls:9999|no TCP connection from the execution environment"]
+    # the STARTTLS listener serves the ECDSA certificate; the others the RSA one
+    by = {(r["asset"], r["algorithm"]) for r in rows}
+    assert ("appliance-01:tls:25", "ECDSA-secp384r1") in by and ("appliance-01:tls:443", "RSA-2048") in by
+    report = _evaluate(out, tmp_path)
+    assert report["inventory_assets_total"] == len(rows) == 44
+    assert report["inventory_assets_unrecognised"] == 0 and report["inventory_assets_quantum_vulnerable"] == 22
+
+
+def test_endpoint_that_accepted_no_connection_gives_no_inventory():
+    raw = ["info|platform|endpoint", "not_read|endpoint|tls:443|no TCP connection from the execution environment",
+           "info|endpoint|192.0.2.10, 0 listed ports accepted a connection", "end:unreachable"]
+    out = _render(lines_for(raw, "endpoint"), _attested("general"), host="saas-01")
+    assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+    assert "assessment_date" not in out["pqc"]
