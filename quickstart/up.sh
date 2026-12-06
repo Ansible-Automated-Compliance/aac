@@ -40,8 +40,12 @@ if [ "$with_opa" = 1 ] && [ ! -d "$repo/policies/benchmarks" ]; then
 fi
 
 # One-time passwords for this pod. Nothing is written to disk, and nothing listens beyond 127.0.0.1.
+# They reach the containers through the environment (-e NAME with no value), so they are never
+# on a command line, where any local user could read them.
 rnd() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-db_pw=$(rnd); admin_pw=$(rnd)
+POSTGRESQL_PASSWORD=$(rnd); GF_SECURITY_ADMIN_PASSWORD=$(rnd)
+AAC_QS_DB_PASSWORD=$POSTGRESQL_PASSWORD
+export POSTGRESQL_PASSWORD GF_SECURITY_ADMIN_PASSWORD AAC_QS_DB_PASSWORD
 
 "$engine" pod rm -f "$pod" >/dev/null 2>&1 || true
 ports=(-p "127.0.0.1:${gport}:3000")
@@ -50,7 +54,7 @@ ports=(-p "127.0.0.1:${gport}:3000")
 
 say "Starting PostgreSQL ..."
 "$engine" run -d --pod "$pod" --name "$pod-db" \
-  -e POSTGRESQL_USER=aac_reader -e POSTGRESQL_PASSWORD="$db_pw" -e POSTGRESQL_DATABASE=compliance \
+  -e POSTGRESQL_USER=aac_reader -e POSTGRESQL_PASSWORD -e POSTGRESQL_DATABASE=compliance \
   "$pg_image" >/dev/null
 ready=0
 for _ in $(seq 1 60); do
@@ -74,11 +78,13 @@ SQL
 
 say "Starting Grafana ..."
 "$engine" run -d --pod "$pod" --name "$pod-grafana" \
-  -e GF_SECURITY_ADMIN_PASSWORD="$admin_pw" -e GF_AUTH_ANONYMOUS_ENABLED=true \
+  -e GF_SECURITY_ADMIN_PASSWORD -e GF_AUTH_ANONYMOUS_ENABLED=true \
   -e GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer -e GF_AUTH_DISABLE_LOGIN_FORM=true \
   -e GF_USERS_ALLOW_SIGN_UP=false -e GF_ANALYTICS_REPORTING_ENABLED=false \
   -e GF_ANALYTICS_CHECK_FOR_UPDATES=false -e GF_SERVER_HTTP_ADDR=0.0.0.0 \
-  -e AAC_QS_DB_PASSWORD="$db_pw" \
+  -e AAC_QS_DB_PASSWORD \
+  -e GF_SERVER_DOMAIN=127.0.0.1 -e GF_SERVER_ENFORCE_DOMAIN=true \
+  -e GF_SERVER_ROOT_URL="http://127.0.0.1:${gport}/" \
   -v "$here/grafana/datasources:/etc/grafana/provisioning/datasources:ro,z" \
   -v "$here/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro,z" \
   -v "$repo/grafana/dashboards/aac_compliance_dashboard.json:/var/lib/grafana/dashboards/aac_compliance_dashboard.json:ro,z" \
@@ -88,9 +94,10 @@ say "Starting Grafana ..."
 if [ "$with_opa" = 1 ]; then
   say "Starting OPA with the policy library ..."
   "$engine" run -d --pod "$pod" --name "$pod-opa" \
-    -v "$repo/policies:/policies:ro,z" "$opa_image" \
-    run --server --addr :8181 --ignore '*_test.rego' --ignore 'test_*.rego' \
-    --ignore .github --ignore converters /policies >/dev/null
+    -v "$repo/policies:/policies:ro,z" -v "$here/opa:/quickstart-authz:ro,z" "$opa_image" \
+    run --server --addr :8181 --authorization=basic \
+    --ignore '*_test.rego' --ignore 'test_*.rego' --ignore .github --ignore converters \
+    /policies /quickstart-authz >/dev/null
 fi
 
 if command -v curl >/dev/null 2>&1; then

@@ -54,7 +54,14 @@ def test_scripts_parse_and_bind_to_loopback_only():
         assert subprocess.run(["bash", "-n", str(QS / name)]).returncode == 0, name
     up = (QS / "up.sh").read_text()
     assert re.findall(r"-p \"?([^\s\"]+)", up) == ["127.0.0.1:${gport}:3000", "127.0.0.1:${oport}:8181"]
-    assert "docker.io/library/" not in up and "PASSWORD=\"$" in up
+    assert "docker.io/library/" not in up
+    # a password is never given a value on a container command line
+    assert re.findall(r"-e \w*PASSWORD\w*=", up) == []
+    assert up.count("-e POSTGRESQL_PASSWORD ") == 1 and up.count("-e AAC_QS_DB_PASSWORD ") == 1
+    # OPA answers queries only, and Grafana refuses a request for another host name
+    assert "--authorization=basic" in up and "GF_SERVER_ENFORCE_DOMAIN=true" in up
+    authz = (QS / "opa" / "authz.rego").read_text()
+    assert "default allow := false" in authz and "PUT" not in authz and "DELETE" not in authz
 
 
 def test_dashboards_and_datasource_are_the_products():

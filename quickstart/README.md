@@ -24,8 +24,10 @@ Open the two links it prints. When you are done, `quickstart/down.sh` removes ev
 | Evidence database | PostgreSQL with three of the product's tables, loaded from `seed/sample_results.sql` | inside the pod only |
 | Policy engine | Open Policy Agent serving the whole Rego library at the commit this repository pins | `http://127.0.0.1:8181` |
 
-Everything listens on `127.0.0.1` only. Grafana is read-only with no login. The database
-password is generated for each run and is not written anywhere.
+Everything listens on `127.0.0.1` only. Grafana is read-only with no login. The policy engine
+answers queries only: loading or changing policy through its API is refused
+(`quickstart/opa/authz.rego`). The database password is generated for each run, is not written
+anywhere and is never on a command line.
 
 ## The sample data is captured, not invented
 
