@@ -1,0 +1,10 @@
+# The product dashboards, mounted unchanged from grafana/dashboards/.
+apiVersion: 1
+providers:
+  - name: AAC
+    folder: AAC
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

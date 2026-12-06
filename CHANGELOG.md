@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Added — laptop quickstart: see AAC results with nothing installed but podman
+
+- **`quickstart/up.sh`** starts one pod, bound to `127.0.0.1` only: the evidence database loaded with sample results, the compliance dashboard and the technical debt heat map (the product's own dashboard files, unchanged), and OPA serving the Rego library at the pinned commit. About fifteen seconds once the images are pulled. `quickstart/down.sh` removes it; nothing else is created.
+- **The sample is captured, not invented:** 252 real assessment results for eight hosts and devices against seven CIS benchmarks, and 255 technical debt items, from a lab that ran AAC under Ansible Automation Platform. Host names and addresses were replaced, and the hash chain, facts and signed certifications were left out. `tests/quickstart/` fails the build if an address, account or identity from the source appears in it.
+- **`quickstart/evaluate.sh <framework key> <facts.json>`** makes a live decision with the same call a playbook makes. Two samples: the library's RHEL 9 facts, and a post-quantum readiness inventory captured from a RHEL 9.8 container.
+- It is a viewer. It does not scan, store or remediate; `quickstart/README.md` says what an install adds. Run on macOS with podman 5; not yet on RHEL or Windows.
+
+### Changed — policy library pinned to `60e7cc9f` (from `98c3291f`, 57 library commits)
+
+**Results change with this pin. Read this before you update.** The collector changes this pin needs are in the same release: numeric limits sent as numbers and reports read by their own counts (the entries below), and the PQC collector change.
+
+- **Missing or malformed evidence no longer passes.** Across the library only a boolean `true` passes a yes/no fact, a numeric limit is accepted only as a number, and a fact that was not collected is reported as "evidence missing". A control that passed for one of those reasons now fails with a message naming the fact. A rise in findings after this pin is the corrected result.
+- **Control totals are restated for 31 of the 107 catalog keys**, because a total is now a property of the standard and not of the input. Larger: NIST SP 800-53 266 → 546, DISA STIG RHEL 9 104 → 445 (the full V2 rule set), SOC 2 28 → 61, TISAX 51 → 77, and the CIS Linux and Windows benchmarks (CIS RHEL 9 263 → 352 when no profile is sent; with `level1_server` it is still 263). Smaller: NERC CIP 33 → 14 (one per standard, CIP-002 to CIP-015), IEC 62443 100 → 55, DORA 399 → 300, ISO/IEC 27701 134 → 108, SOX 35 → 31. Percentages stored after this pin are against the new totals, so compare trends across the pin with care. The full table is `docs/reference/FRAMEWORK_COVERAGE.md`.
+- **CIS benchmarks need a profile.** A CIS Linux assessment with no `profile` evaluates every recommendation and reports "PROFILE NOT SELECTED". The playbooks send it from `cis_rhel9_profile` and its siblings; check the variable is set for your hosts.
+- **DISA STIG RHEL 9 evaluates all 445 rules.** The Linux STIG collector does not yet send every fact those rules read, so expect "evidence missing" findings there until the collector work is complete.
+- **PQC Readiness module v1.1**: deadlines on the assessment date, row context, measured TLS evidence. Under the federal and nss profiles set `pqc_system_criticality` for your hosts.
+- **New in the library**: SWIFT CSCF v2026, ISO/IEC 27018:2025, ISO/IEC 27701:2025, Spain ENS, GovRAMP, TX-RAMP, OWASP ASVS 5.0.0, ISO/IEC 27017:2026. They are not yet catalog keys in this repository.
+- Measured on the repository's fixtures at both pins: CIS RHEL 9 with `level1_server` 234 of 263 pass at both; Oracle Database 19c STIG 43 of 96 pass at both; the PQC fixture goes from 18 controls and 11 violations (module v1.0) to 22 and 13 (v1.1).
+
+### Added — PQC collector sends row context, the assessment date and host evidence (policy module v1.1)
+
+- `collect_pqc_crypto_facts.yml`: the TLS probe reads the key-exchange group and not the key type (OpenSSL 3.5 prints "Peer Temp Key"), and each TLS listener gets a second probe that offers only `X25519MLKEM768`; the `tls` line carries the result (`negotiated`, `refused` or `no`).
+- `pqc_build_opa_input.yml`: every inventory row carries `protocol`; TLS rows carry `client_offered_pqc`; rows carry `criticality`, `system` and `data_lifetime_years` when the site declares `pqc_system_criticality`, `pqc_system_id` and `pqc_data_lifetime_years`; the input carries `assessment_date` and, on hosts with a system-wide cryptographic policy, `host.crypto_policy`, `host.pqc_capable` and `host.openssl_version`.
+- `pqc_attestations.yml.example`: `federal.tls_1_3_supported` added, the system context variables documented, and the note that an absent profile means "general" removed (the profile is required).
+- Additive: a library pinned before module v1.1 ignores the new fields.
+
+### Fixed — stored results: the policy's own counts, the IEC 62443 report, stored-facts profiles
+
+- **Generic framework store.** `generic_framework_assessment.yml` derived `passed`, `failed` and the percentage from the number of findings (`total_controls - violation_count`). The library fixes `total_controls` as a property of the standard and counts distinct failed controls, so a report with more findings than controls stored a negative passed count and percentage (306 findings over 55 controls: passed -251, percentage -456.4). It now stores the report's own `total_controls`, `passed_controls` and `failed_controls`, fails the job naming the framework and the missing field when the report does not state them, stores a null `compliance_percentage` as NULL (never 0), and gives a report with no percentage key the share of its applicable controls it says passed. The finding count stays the finding count (`violation_count`, `violations`).
+- **IEC 62443.** `iec_62443_assessment.yml` posted to the root package and read keys that package does not define, so every run stored "0 violations, score 0". It now resolves the endpoint through `opa_framework_map` and queries `iec_62443/main/compliance_report`, reads the real fields and fails when `total_controls` is absent.
+- **Stored facts.** `evaluate_stored_facts.yml`: the Ubuntu 22.04 and Amazon Linux 2023 rows now carry a profile (`cis_linux_profile`, default `level1_server`, checked against that benchmark's own policy files, plus `cis_linux_attestations`); the percentage and counts are the report's own, a null percentage is NULL and a report without counts is not stored; the CIS Windows Server 2022 row is skipped with a message instead of being fed the Linux-shaped input (use the Windows assessment playbook).
+- The generic playbook header states that `assessment_input` is posted as OPA's `input` unchanged (SOX facts sit under `sox`).
+- `tests/test_collector_consumers.py` keeps the three consumers on the report's counts.
+
+### Fixed — STIG Linux and Oracle Database 19c collectors: numbers as numbers, audit rules from their own sources
+
+- **Numeric limits reach the policy as numbers.** The library now accepts a numeric limit only as a JSON number. `stig_linux_build_opa_input.yml` sent every `auditd_config.*` and `ssh_config.*` value as text, so RHEL-09-255095, RHEL-09-255100 and RHEL-09-653095 reported "evidence invalid" on every host; `oracle_db_build_opa_input.yml` sent the `dba_profiles` limits and `max_idle_time` as text (five more Open on the 19c fixture, 43 of 96 became 38). A value that is only digits is now sent as a number; words (`UNLIMITED`, `DEFAULT`, `email`), paths and values with a unit stay text and no key is dropped. `auditd_config.space_left` and `admin_space_left` stay text on purpose (the policy needs the `%`).
+- **STIG audit rules from their two sources.** `audit_rules` is now the loaded rules (`auditctl -l`, `auditd_active_rules_raw`) and the new `audit_rules_d` the uncommented lines of `/etc/audit/rules.d` (`auditd_ondisk_rules_raw`), each only when its block is complete. The one-text `auditd_rules_raw` (`auditctl -l || cat rules.d/*`) is no longer read, because the running list could silently be the on-disk file. `audit_rules_file` (`/etc/audit/audit.rules`) is not collected yet.
+- `tests/stig_mapper/test_mapper_typing.py` and `fixture_linux_min.json` keep the types and sources true.
 ### Added — waivers carry a mitigation and can be held to site rules
 
 - Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.

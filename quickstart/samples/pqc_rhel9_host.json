@@ -1,0 +1,811 @@
+{
+ "pqc": {
+  "crypto_inventory": [
+   {
+    "asset": "web-01:/etc/pki/tls/certs/fixture-server.pem",
+    "algorithm": "RSA-2048",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/pki/tls/certs/fixture-server.pem",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/ssh/ssh_host_ecdsa_key.pub",
+    "algorithm": "ECDSA-P256",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/ssh/ssh_host_ed25519_key.pub",
+    "algorithm": "ED25519",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/ssh/ssh_host_rsa_key.pub",
+    "algorithm": "RSA-3072",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "curve25519-sha256",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "curve25519-sha256@libssh.org",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "ecdh-sha2-nistp256",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "ecdh-sha2-nistp384",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "ecdh-sha2-nistp521",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "DH-group-exchange-sha256",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "DH-group14-sha256",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "DH-group16-sha512",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:sshd",
+    "algorithm": "DH-group18-sha512",
+    "usage": "key_establishment",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:encryption",
+    "algorithm": "aes256-gcm@openssh.com",
+    "usage": "symmetric",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:encryption",
+    "algorithm": "chacha20-poly1305@openssh.com",
+    "usage": "symmetric",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:encryption",
+    "algorithm": "aes256-ctr",
+    "usage": "symmetric",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:encryption",
+    "algorithm": "aes128-gcm@openssh.com",
+    "usage": "symmetric",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:encryption",
+    "algorithm": "aes128-ctr",
+    "usage": "symmetric",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "hmac-sha2-256-etm@openssh.com",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "hmac-sha1-etm@openssh.com",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "umac-128-etm@openssh.com",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "hmac-sha2-512-etm@openssh.com",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "hmac-sha2-256",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "hmac-sha1",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "umac-128@openssh.com",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:mac",
+    "algorithm": "hmac-sha2-512",
+    "usage": "hashing",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ecdsa-sha2-nistp256",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ecdsa-sha2-nistp256-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "sk-ecdsa-sha2-nistp256@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ecdsa-sha2-nistp384",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ecdsa-sha2-nistp384-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ecdsa-sha2-nistp521",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ecdsa-sha2-nistp521-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ssh-ed25519",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "ssh-ed25519-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "sk-ssh-ed25519@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "sk-ssh-ed25519-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "rsa-sha2-256",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "rsa-sha2-256-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "rsa-sha2-512",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:ssh:hostkey_algorithms",
+    "algorithm": "rsa-sha2-512-cert-v01@openssh.com",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/root/.ssh/authorized_keys",
+    "algorithm": "ECDSA-P384",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/home/alice/.ssh/authorized_keys",
+    "algorithm": "ED25519",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/home/alice/.ssh/authorized_keys",
+    "algorithm": "RSA-2048",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/home/alice/.ssh/authorized_keys",
+    "algorithm": "RSA-4096",
+    "usage": "signature",
+    "protocol": "ssh",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/pki/nssdb#Fixture EC CA",
+    "algorithm": "ECDSA-secp384r1",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/pki/nssdb#Fixture EC CA",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/pki/nssdb#server-cert",
+    "algorithm": "RSA-2048",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/etc/pki/nssdb#server-cert",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/opt/app/conf/app.jks#1",
+    "algorithm": "RSA-3072",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/opt/app/conf/app.jks#1",
+    "algorithm": "SHA-384",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/opt/app/conf/app.jks#2",
+    "algorithm": "ECDSA-secp384r1",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/opt/app/conf/app.jks#2",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/srv/app/open.p12#1",
+    "algorithm": "RSA-2048",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:/srv/app/open.p12#1",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:443",
+    "algorithm": "X25519",
+    "usage": "key_establishment",
+    "protocol": "tls",
+    "client_offered_pqc": true,
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:443",
+    "algorithm": "AES256-GCM",
+    "usage": "symmetric",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:443",
+    "algorithm": "SHA384",
+    "usage": "hashing",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:443",
+    "algorithm": "RSA-2048",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:443",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:8443",
+    "algorithm": "X25519",
+    "usage": "key_establishment",
+    "protocol": "tls",
+    "client_offered_pqc": true,
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:8443",
+    "algorithm": "AES-256-GCM",
+    "usage": "symmetric",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:8443",
+    "algorithm": "SHA384",
+    "usage": "hashing",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:8443",
+    "algorithm": "RSA-2048",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:8443",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:9443",
+    "algorithm": "RSA",
+    "usage": "key_establishment",
+    "protocol": "tls",
+    "client_offered_pqc": false,
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:9443",
+    "algorithm": "AES256-GCM",
+    "usage": "symmetric",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:9443",
+    "algorithm": "SHA384",
+    "usage": "hashing",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:9443",
+    "algorithm": "RSA-2048",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:9443",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:10443",
+    "algorithm": "X25519",
+    "usage": "key_establishment",
+    "protocol": "tls",
+    "client_offered_pqc": true,
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:10443",
+    "algorithm": "AES-256-GCM",
+    "usage": "symmetric",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:10443",
+    "algorithm": "SHA384",
+    "usage": "hashing",
+    "protocol": "tls",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:10443",
+    "algorithm": "ECDSA-secp384r1",
+    "usage": "signature",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   },
+   {
+    "asset": "web-01:tls:10443",
+    "algorithm": "SHA-256",
+    "usage": "hashing",
+    "protocol": "x509",
+    "pqc_migration_planned": true,
+    "criticality": "high",
+    "system": "fixture-system",
+    "data_lifetime_years": 10
+   }
+  ],
+  "assessment_date": "2026-12-04",
+  "host": {
+   "crypto_policy": "DEFAULT",
+   "pqc_capable": true,
+   "openssl_version": "3.5.9"
+  },
+  "profile": "federal",
+  "inventory": {
+   "complete": true,
+   "refreshed_within_year": true,
+   "hndl_data_identified": true,
+   "migration_plan_exists": true
+  },
+  "agility": {
+   "algorithms_replaceable": true,
+   "library_inventory_maintained": true,
+   "vendor_roadmaps_tracked": true
+  },
+  "federal": {
+   "key_establishment_migration_on_track": true,
+   "signature_migration_on_track": true,
+   "tls_endpoints_support_pqc_kem": true,
+   "tls_1_3_supported": false,
+   "contractor_fips_pqc_required": true
+  },
+  "nss": {
+   "sw_fw_signing_cnsa": true,
+   "acquisitions_require_cnsa": true,
+   "network_equipment_on_track": true,
+   "symmetric_cnsa_compliant": true
+  }
+ }
+}

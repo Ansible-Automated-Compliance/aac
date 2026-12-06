@@ -3,6 +3,9 @@
 **Ansible Automated Compliance (AAC)** installs four ways depending on your starting point.
 Tiers and tested status for every method: [`SUPPORT_MATRIX.md`](SUPPORT_MATRIX.md).
 
+**Only want to look first?** [`../quickstart/`](../quickstart/README.md) shows captured results and a live
+policy engine on a laptop with podman, in about fifteen seconds. It installs nothing.
+
 ## Which path is right for you?
 
 | Path | Starting point | Best for |
