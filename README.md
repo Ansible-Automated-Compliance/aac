@@ -581,11 +581,11 @@ MCP tool calls are governed by OPA policy evaluation (`governance/mcp/mcp_govern
 - [x] **Q3 2026** — **OSCAL export** — machine-readable compliance evidence (`export_oscal_assessment`), validated end-to-end 2026-09
 - [x] **Q3 2026** — **Security exception waivers** — waived-never-hidden: waived findings stay visible in reports and dashboards with waiver metadata
 - [x] **Q3 2026** — **Product/demos two-repo split** (restructure Phase 6, 2026-09) — demo content moved to aac-demos, pinned to product release tags; the git tag `v2.9.0-pre-split` marks the last unified tree in this repo
+- [x] **CAA signing** — cosign ECDSA-P256-signed `compliance_certifications` rows (PR #288; verify per `docs/security/CAA_VERIFICATION.md`); opt-in per assessment playbook (`aac_caa_enabled` defaults to false); set to true today in eight playbooks: CIS RHEL 8, CIS RHEL 9, CIS Ubuntu 22.04, STIG Linux, STIG Oracle 19c, NERC CIP, PQC readiness and digital sovereignty
 
 ### In Progress / Upcoming
 
 - [ ] **Customer Portal** — self-service web UI for compliance reporting, evidence export, and executive dashboards (in active development in a separate repository); customers browse their compliance posture, download audit packages, and trigger assessments without AAP access
-- [x] **CAA signing** — cosign ECDSA-P256-signed `compliance_certifications` rows (PR #288; verify per `docs/security/CAA_VERIFICATION.md`); opt-in per assessment playbook (`aac_caa_enabled` defaults to false); set to true today in eight playbooks: CIS RHEL 8, CIS RHEL 9, CIS Ubuntu 22.04, STIG Linux, STIG Oracle 19c, NERC CIP, PQC readiness and digital sovereignty
 - [ ] **Certifiable Audit Artifact (CAA) framework** — promote `compliance_results` rows into discrete, signed, self-contained audit artifacts that auditors verify offline via `aac-verify`. Signing is done (above); still open: clause mappings, `aac-verify` CLI, portal export. Spec at [docs/strategy/AAC_CERTIFIABLE_AUDIT_ARTIFACT_SPEC.md](docs/strategy/AAC_CERTIFIABLE_AUDIT_ARTIFACT_SPEC.md) (PR #232)
 - [ ] FedRAMP High / CMMC Level 3 full control mapping
 - [ ] **AI Threat Correlation Engine** — see full feature spec below
