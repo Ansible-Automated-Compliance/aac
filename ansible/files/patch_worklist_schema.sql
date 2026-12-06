@@ -12,7 +12,7 @@
 -- package coordinates and install command needed to obtain and apply them.
 --
 -- The Portal deliberately never receives hostnames — `inventory_catalog`
--- aggregates them away before the bridge serves it. So the manifest can say
+-- aggregates them away before the push sends it. So the manifest can say
 -- "12 hosts affected" but not WHICH 12. That last resolution happens here,
 -- locally, against `installed_inventory`, which still holds the per-host rows
 -- the catalog was grouped from. Hostnames never leave the customer.

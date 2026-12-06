@@ -1,7 +1,7 @@
 # AAC Patch Remediation Lifecycle — CVE to Verified Closure
 
-**Version:** v1.5
-**Date:** 2026-08-07
+**Version:** v1.6
+**Date:** 2026-11-30
 **Audience:** Internal engineering and product; customers and partners under NDA.
 **Status:** Target-state design. Every stage carries an honest implementation
 status — ✅ shipped, ⚠️ partial, ❌ gap — so this doubles as the build roadmap.
@@ -11,6 +11,7 @@ status — ✅ shipped, ⚠️ partial, ❌ gap — so this doubles as the build
 | Version | Date | Change |
 |---|---|---|
 | v1.0 | 2026-08-07 | Initial twelve-stage lifecycle; asset-class generic; one worked example + three contrast vignettes |
+| v1.6 | 2026-11-30 | Direction rule: the inventory catalog reaches the Portal by a customer-initiated push (`push_inventory_to_portal.yml`); the inbound bridge is retired. §1 boundaries, §3 diagram, Stage 1 and the status table corrected. |
 | v1.5 | 2026-09-02 | Added **Stage 4b — Remediation-path determination** (backport vs upgrade as an agentic, debt-costed, policy-governed decision — "a backport is a loan"), §5.10 **Surface lag — the backport ledger** (lag metrics feeding `technology_lifecycle`, extending §5.9's support-status view with distance-behind-upstream), the **VEX attestation** addition to Stage 12 (evidence-backed closure when scanners stay red on backported builds), and the intent-vs-as-built (POM/SBOM) framing with pointers to the portal's SBOM-catalog design. Informed by the Mythos demo composition. |
 | v1.1 | 2026-08-07 | Added §5 **Aggregation — Technical Debt & Coverage Heat Map**: patch exposure as a debt *and risk* source, the exposure-valley concept, and the drill-down contract that makes the map the single view of gaps and risks across the estate |
 | v1.4 | 2026-08-07 | Added §11 **Roles and responsibilities**: role definitions, per-stage RACI, how accountability shifts by risk tier, the AI's fixed Consulted-only position, separation-of-duties rules and anti-patterns |
@@ -88,8 +89,8 @@ describes how it all aggregates into a single view of gaps and risks.
   │ CISA KEV     │            │ classification       │         │      │           │
   │ Vendor advis.│            │ cve_vendor_remediat. │         │      ▼           │
   └──────────────┘            │                      │         │ installed_       │
-                              │ tenant_inventory_    │◄─pull───│  inventory       │
-                              │  catalog (aggregate) │  bridge │      │           │
+                              │ tenant_inventory_    │◄─push───│  inventory       │
+                              │  catalog (aggregate) │  push   │      │           │
                               │      │               │         │      ▼           │
                               │      ▼               │         │ inventory_catalog│
                               │ tenant_cve_matches   │         │  (host_count)    │
@@ -124,8 +125,9 @@ materialised view, which aggregates to `{vendor, product, version}` plus a
 appliance firmware, network OS versions, storage microcode — are added through
 `manual_product_declarations`, which carries its own `affected_hosts[]`.
 
-The bridge serves the catalog; the Portal pulls it per tenant into
-`tenant_inventory_catalog`.
+`push_inventory_to_portal.yml` sends the catalog to the Portal, which stores it
+per tenant in `tenant_inventory_catalog`. The customer's AAC opens that
+connection; the Portal never calls in.
 
 > **Asset-class note.** Compute populates automatically. Network, storage and OT
 > assets frequently require the manual-declaration path or a class-specific
@@ -1542,7 +1544,7 @@ authorisation are both retained.
 
 | Stage | Capability | Status |
 |---|---|---|
-| 1 | Inventory baseline + catalog + bridge | ✅ Shipped |
+| 1 | Inventory baseline + catalog + push to the Portal | ✅ Shipped (the push has unit tests; a run against a live Portal is pending) |
 | 2 | CVE feed ingest + classification | ✅ Shipped |
 | 2 | Vendor remediation (fix) enrichment | ⚠️ Gap — blocks everything downstream |
 | 3 | Inventory matching + prioritisation | ✅ Shipped |

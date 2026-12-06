@@ -272,7 +272,6 @@ compliance/
 │                                #   incl. Terraform Enterprise, Vault, AWS SSM — see OVERVIEW.md)
 │
 ├── services/
-│   ├── aac_portal_bridge/       # Bridge service for the AAC Customer Portal
 │   └── mcp-server/              # MCP server exposing the AAP API to AI clients
 │
 ├── grafana/

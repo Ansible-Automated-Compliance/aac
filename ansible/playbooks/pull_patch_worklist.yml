@@ -1,10 +1,11 @@
 ---
 # pull_patch_worklist.yml — pull the Portal patch manifest and resolve it to hosts
 #
-# This is the return leg of the Portal bridge. The outbound leg already exists:
-# `refresh_inventory_catalog.yml` builds the catalog and the AAC Portal Bridge
-# serves it at GET /api/aac/v1/inventory_catalog, which the Portal pulls into
-# `tenant_inventory_catalog` and matches against CVE feeds.
+# This is the return leg of the Portal exchange. Both legs start on the customer
+# side. The first leg: `refresh_inventory_catalog.yml` builds the catalog and
+# `push_inventory_to_portal.yml` sends it to the Portal, which stores it in
+# `tenant_inventory_catalog` and matches it against CVE feeds. The Portal never
+# calls a customer endpoint.
 #
 # This playbook closes the loop:
 #
