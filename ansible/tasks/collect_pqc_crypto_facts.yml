@@ -65,7 +65,8 @@
 #
 # Expects (set by the playbook): pqc_extra_cert_dirs (list), pqc_tls_probe_ports
 # (list of ints), pqc_tls_discover_listeners (bool, default true), pqc_keystore_dirs
-# (list, default /etc /opt /srv /usr/local), pqc_extra_nss_db_dirs (list). Sets pqc_raw (rc, stdout_lines in the line protocol).
+# (list, default /etc /opt /srv /usr/local), pqc_extra_nss_db_dirs (list),
+# pqc_keystore_passwords (dict from the vault: store path or "*" -> password; default {}). Sets pqc_raw (rc, stdout_lines in the line protocol).
 
 - name: Gather the host cryptographic inventory (certificates, SSH host keys, sshd key exchange, TLS listeners)
   shell: |
@@ -197,7 +198,25 @@
         if [ -n "$t" ]; then certline "$sd#$(nm "$nick" nss)" "$t"; else echo "cert|$sd#$(nm "$nick" nss)|unparsable|||"; fi
       done < <(printf '%s\n' "$lst" | sed -e '1,/SSL,S\/MIME/d' -e 's/[[:space:]]\{2,\}[^[:space:]]*,[^[:space:]]*,[^[:space:]]*[[:space:]]*$//')
     done
-    # ── Java and PKCS#12 key stores: the certificates that can be read WITHOUT the store password ──
+    # ── Java and PKCS#12 key stores: first without a password, then with the one supplied ──
+    # Store passwords arrive on standard input (path line, password line), never in the
+    # environment or on a command line, and are handed to openssl and keytool on a pipe.
+    PWS=""
+    if [ "$PQC_KEYSTORE_PW" = 1 ]; then PWS=$(timeout 10 cat 2>/dev/null); fi
+    # kspw <file>: the password supplied for that path, else the one supplied for "*"
+    kspw() {
+      printf '%s\n' "$PWS" | f="$1" awk 'NR%2==1{hit=($0==ENVIRON["f"])} NR%2==0&&hit{print; found=1; exit} END{exit !found}' ||
+        printf '%s\n' "$PWS" | awk 'NR%2==1{hit=($0=="*")} NR%2==0&&hit{print; exit}'
+    }
+    # p12 <file> <password>: the certificates of a PKCS#12 store; the second try loads the
+    # legacy provider, which OpenSSL 3 needs for stores written with RC2 or 3DES
+    p12() {
+      local o
+      o=$(printf '%s\n' "$2" | timeout 10 openssl pkcs12 -in "$1" -nokeys -passin stdin 2>/dev/null)
+      printf '%s\n' "$o" | grep -q "BEGIN CERTIFICATE" ||
+        o=$(printf '%s\n' "$2" | timeout 10 openssl pkcs12 -in "$1" -nokeys -legacy -passin stdin 2>/dev/null)
+      printf '%s\n' "$o"
+    }
     # pemcerts <where>: stdin is PEM text; one cert line per certificate in it
     pemcerts() {
       local i=0 c="" line t
@@ -215,12 +234,12 @@
       done
     }
     if [ -n "$PQC_KEYSTORE_DIRS" ] && need find; then
-      nk=0
+      nk=0; nkp=0
       while IFS= read -r -d '' f; do
         nk=$((nk + 1)); if [ "$nk" -gt 50 ]; then echo "truncated|keystore"; break; fi
         sf=$(nm "$f" keystore)
         why="no certificate can be read without the store password"
-        pem=$(timeout 10 openssl pkcs12 -in "$f" -nokeys -passin pass: 2>/dev/null)
+        pem=$(p12 "$f" "")
         if ! printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then
           if command -v keytool >/dev/null 2>&1; then
             pem=$(timeout 30 keytool -list -rfc -keystore "$f" </dev/null 2>/dev/null)
@@ -228,10 +247,24 @@
             why="not a PKCS#12 store readable without a password, and keytool is not installed"
           fi
         fi
+        if ! printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then
+          pw=$(kspw "$f")
+          if [ -n "$pw" ]; then
+            why="the supplied store password did not open it"
+            pem=$(p12 "$f" "$pw")
+            if ! printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE" && command -v keytool >/dev/null 2>&1; then
+              pem=$(printf '%s\n' "$pw" | timeout 30 keytool -list -rfc -keystore "$f" 2>/dev/null)
+            fi
+            if printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then nkp=$((nkp + 1)); fi
+          fi
+          pw=""
+        fi
         if printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then printf '%s\n' "$pem" | pemcerts "$sf"
         else echo "not_read|keystore|$sf|$why"; fi
       done < <(timeout 30 find $PQC_KEYSTORE_DIRS -xdev -type f \( -name '*.jks' -o -name '*.jceks' -o -name '*.p12' -o -name '*.pfx' -o -name '*.keystore' -o -name '*.truststore' \) -size -20M -print0 2>/dev/null)
+      [ "$PQC_KEYSTORE_PW" = 1 ] && echo "info|keystore_passwords|supplied, $nkp stores opened with one"
     fi
+    PWS=""
     # ── local TLS listeners: negotiated group, cipher suite, TLS 1.3, served certificate ──
     if need ss; then
       lsn=$(ss -ltnH 2>/dev/null | awk '{print $4}')
@@ -341,12 +374,17 @@
     kill "$wd" 2>/dev/null; echo "end:ok"
   args:
     executable: /bin/bash
+    stdin: "{% for k, v in (pqc_keystore_passwords | default({})).items() %}{{ k }}\n{{ v }}\n{% endfor %}"
+    stdin_add_newline: false
   environment:
     PQC_EXTRA_CERT_DIRS: "{{ pqc_extra_cert_dirs | default([]) | join(' ') }}"
     PQC_NSS_DB_DIRS: "{{ pqc_extra_nss_db_dirs | default([]) | join(' ') }}"
     PQC_KEYSTORE_DIRS: "{{ pqc_keystore_dirs | default(['/etc', '/opt', '/srv', '/usr/local']) | join(' ') }}"
     PQC_TLS_PROBE_PORTS: "{{ pqc_tls_probe_ports | default([]) | map('string') | join(' ') }}"
     PQC_TLS_DISCOVER: "{{ '1' if (pqc_tls_discover_listeners | default(true) | bool) else '0' }}"
+    PQC_KEYSTORE_PW: "{{ '1' if (pqc_keystore_passwords | default({}) | length > 0) else '0' }}"
+  # Hidden from the job output and the callback log only when store passwords are supplied.
+  no_log: "{{ pqc_keystore_passwords | default({}) | length > 0 }}"
   timeout: 330
   register: pqc_linux_raw
   changed_when: false

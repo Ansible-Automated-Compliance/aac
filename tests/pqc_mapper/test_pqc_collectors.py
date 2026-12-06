@@ -699,6 +699,35 @@ def test_linux_collector_shell_block_survives_ansible_argument_splitting():
     assert res.returncode == 0, res.stderr[-1500:]
 
 
+def test_linux_store_passwords_travel_on_stdin_and_the_task_is_hidden_when_they_are_set():
+    # A store password must never be in the environment or on a command line: Ansible writes the
+    # task environment into the remote command line, and argv is readable by every local user.
+    yaml = pytest.importorskip("yaml")
+    task = yaml.safe_load((REPO / "ansible" / "tasks" / "collect_pqc_crypto_facts.yml").read_text())[0]
+    assert "pqc_keystore_passwords" in task["args"]["stdin"]
+    assert "pqc_keystore_passwords" in task["no_log"]
+    env = task["environment"]
+    assert env["PQC_KEYSTORE_PW"].count("length > 0") == 1 and ".items()" not in " ".join(env.values())
+    shell = task["shell"]
+    for on_argv in ("-passin pass:", "-storepass", "-password", "export PWS", "export pw"):
+        assert on_argv not in shell, on_argv
+    assert shell.count("-passin stdin") == 2 and 'printf \'%s\\n\' "$pw" | timeout 30 keytool' in shell
+
+
+def test_linux_store_opened_with_a_supplied_password_is_rows_and_a_wrong_one_is_a_note():
+    # lines produced for real in a ubi9 container through ansible-playbook, 2026-12-05
+    raw = ["not_read|keystore|/etc/app-trust.truststore|the supplied store password did not open it",
+           "cert|/opt/app/conf/protected.p12#1|id-ecPublicKey|256|prime256v1|ecdsa-with-SHA384",
+           "cert|/srv/app/old.p12#1|rsaEncryption|2048||sha256WithRSAEncryption",
+           "info|keystore_passwords|supplied, 2 stores opened with one", "end:ok"]
+    out = _render(lines_for(raw, "linux"), _attested("general"), host="web-01")
+    assets = {r["asset"] for r in out["pqc"]["crypto_inventory"]}
+    assert assets == {"web-01:/opt/app/conf/protected.p12#1", "web-01:/srv/app/old.p12#1"}
+    assert out["system_info"]["collector_notes"] == [
+        "not_read|keystore|/etc/app-trust.truststore|the supplied store password did not open it"]
+    assert out["system_info"]["collector_info"]["keystore_passwords"] == "supplied, 2 stores opened with one"
+
+
 # ── Linux: listener discovery and the certificate a listener serves ──
 
 @pytest.mark.parametrize("fixture", LINUX)

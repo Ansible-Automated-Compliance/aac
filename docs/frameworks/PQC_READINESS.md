@@ -76,8 +76,8 @@ leaves the host.
 | `sshkey\|path\|type\|bits` | `/etc/ssh/ssh_host_*_key.pub` through `ssh-keygen -lf` | one `signature` row (`RSA-3072`, `ECDSA-P256`, `ED25519`) |
 | `sshkey\|file\|type\|bits` (authorized keys) | each user's `authorized_keys` file, at the paths sshd's `AuthorizedKeysFile` setting names, through `ssh-keygen -lf` | one `signature` row per distinct key type and size in the file, on asset `<host>:<file>`. These are the keys that can log in to the host; only type and size are kept. The file belongs to its user and the collector runs as root, so each file is read with that user's privileges (`runuser`), up to 1 MB and for 10 seconds at most; a file that cannot be read that way, or holds no key, is a collector note |
 | `cert\|nssdir#nickname\|…` | every certificate in an NSS database (`/etc/pki/nssdb`, `/etc/ipsec.d`, `/var/lib/ipsec/nss`, `/etc/httpd/alias`, `/etc/ipa/nssdb`, `/etc/dirsrv/slapd-*`, `pqc_extra_nss_db_dirs`), through `certutil -L`. Listing certificates needs no password | the same two rows as a certificate file, on asset `<host>:<directory>#<nickname>` |
-| `cert\|keystore#n\|…` | Java and PKCS#12 key stores under `pqc_keystore_dirs` (default `/etc /opt /srv /usr/local`; files named `*.jks *.jceks *.p12 *.pfx *.keystore *.truststore`): every certificate that can be read **without the store password**, with `openssl pkcs12` and then `keytool -list -rfc`. A JKS store lists without its password; a PKCS#12 store usually does not | the same two rows, on asset `<host>:<file>#<n>` (n = position in the store) |
-| `not_read\|kind\|path\|why` | an NSS database or key store that exists and could not be read (password needed, `certutil` or `keytool` not installed) | a collector note in the stored evidence, so the store is on record as not assessed. The empty system database that ships with the `nss` package gives no note. No password is ever asked for or sent to the host |
+| `cert\|keystore#n\|…` | Java and PKCS#12 key stores under `pqc_keystore_dirs` (default `/etc /opt /srv /usr/local`; files named `*.jks *.jceks *.p12 *.pfx *.keystore *.truststore`): every certificate, read with `openssl pkcs12` (then again with the legacy provider, for stores written with RC2 or 3DES) and then `keytool -list -rfc`. Each store is first read **without a password**: a JKS store lists without one, a PKCS#12 store usually does not. A store that stays closed is tried with the password in `pqc_keystore_passwords`, when one is set for its path or for `*` | the same two rows, on asset `<host>:<file>#<n>` (n = position in the store) |
+| `not_read\|kind\|path\|why` | an NSS database or key store that exists and could not be read (password needed, `certutil` or `keytool` not installed) | a collector note in the stored evidence, so the store is on record as not assessed. The empty system database that ships with the `nss` package gives no note. No password is sent to a host unless `pqc_keystore_passwords` is set (see below) |
 | `kex\|alg` | sshd's effective list, `sshd -T` → `kexalgorithms` | one `key_establishment` row per algorithm on asset `<host>:sshd`; `diffie-hellman-group*` is renamed `DH-group*` so the policy's finite-field DH prefix matches |
 | `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, and for every other listening TCP port that answers a TLS handshake (discovery, below), the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
 | `sshcfg\|list\|alg` | sshd's effective `ciphers`, `macs` and `hostkeyalgorithms` lists, from the same `sshd -T` output | one row per algorithm, as on Windows: ciphers as `symmetric` on `<host>:ssh:encryption`, MACs as `hashing` on `<host>:ssh:mac`, host-key algorithms as `signature` on `<host>:ssh:hostkey_algorithms`. These are the lists sshd would negotiate from, so a host-key algorithm row says the algorithm is accepted, not that a key of that type exists (the `sshkey` rows say that) |
@@ -96,6 +96,33 @@ bound to. `system_info.collector_info.tls_discovery` records whether discovery r
 were listening and how many were read. A service that does not speak TLS receives one connection it
 cannot parse and may log it; set `pqc_tls_discover_listeners: false` to probe the listed ports only.
 Services that start TLS inside another protocol (STARTTLS on SMTP, LDAP, PostgreSQL) are not read.
+
+### Key stores that need a password
+
+By default the collector sends no password to any host, and a protected store is on record as not
+read. To read those stores, give their passwords from the vault, in host or group variables:
+
+```yaml
+# group_vars/java_hosts/vault.yml (ansible-vault encrypted), or an AAP credential that injects it
+vault_pqc_keystore_passwords:
+  /opt/app/conf/server.p12: "<store password>"
+  "*": "<password tried on any other store that stays closed>"
+
+# group_vars/java_hosts/vars.yml
+pqc_keystore_passwords: "{{ vault_pqc_keystore_passwords }}"
+```
+
+- **Where the password goes:** to the host on the standard input of the collector task, then on a
+  pipe to `openssl pkcs12 -passin stdin` or `keytool`. It is never in the task environment or on a
+  command line, and it is not written to disk on the host.
+- **What is hidden:** the collector task runs with `no_log` whenever the variable is set, so the job
+  output and the host's module log show neither the passwords nor that task's raw lines. The
+  inventory rows and notes are still stored as usual.
+- **What is read:** certificates only (`-nokeys`, `keytool -list`). Private keys are not exported.
+- **What is recorded:** `collector_info.keystore_passwords` says that passwords were supplied and
+  how many stores one of them opened. A password that does not open its store leaves the note
+  `not_read|keystore|<path>|the supplied store password did not open it`.
+- A path must be absolute, and a password must be one line.
 
 ## What the collector reads on a Windows host
 
@@ -212,8 +239,9 @@ These fields are additive. A library pinned before module v1.1 ignores them.
   does not enumerate every group the listener offers.
 - The second TLS probe (`client_offered_pqc`) and the `host` block are Linux evidence. Windows and
   Cisco rows are configured algorithm lists, so they carry no `client_offered_pqc`.
-- Linux: certificate files in the directories listed are read. Certificates inside keystores (Java,
-  NSS databases) are read with `keytool` / `certutil` and are a separate collector step.
+- Linux: a key store or NSS database that needs a password is on record as not read unless its
+  password is supplied (`pqc_keystore_passwords`, key stores only). NSS database passwords are not
+  taken; `certutil -L` lists certificates without one.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a FIPS PQC algorithm,
   so the policy counts it as neither vulnerable nor protected. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.

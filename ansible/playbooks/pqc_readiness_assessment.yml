@@ -49,6 +49,15 @@
 #   pqc_keystore_dirs     — Linux: directories searched for Java and PKCS#12 key stores
 #                           (default /etc /opt /srv /usr/local; [] = none)
 #   pqc_extra_nss_db_dirs — Linux: NSS database directories beyond the usual ones
+#   pqc_keystore_passwords — Linux, optional, from the vault only: a dict of key store
+#                           path (or "*" for any store) to its password, for the stores
+#                           that do not list without one. Set it in vault-encrypted host
+#                           or group variables, e.g.
+#                             pqc_keystore_passwords: "{{ vault_pqc_keystore_passwords }}"
+#                           Unset (the default), no password is sent to any host and a
+#                           protected store is recorded as not read. Set, the passwords
+#                           reach the host on the task standard input (not the command
+#                           line or the environment) and the collector task runs no_log
 #   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
 #                           system context for the hosts assessed (per host or
 #                           group); see ansible/vars/pqc_attestations.yml.example
@@ -160,6 +169,18 @@
         fail_msg: >-
           pqc_extra_cert_dirs, pqc_keystore_dirs and pqc_extra_nss_db_dirs must be lists of absolute
           paths made of letters, digits and . _ / @ + - only (no spaces, no wildcards).
+
+    - name: Refuse key store passwords in a shape the collector cannot pass on
+      ansible.builtin.assert:
+        that:
+          - pqc_keystore_passwords | default({}) is mapping
+          - (pqc_keystore_passwords | default({})).keys() | map('string') | map('regex_search', '^(\*|/[^\n|]*)$') | select('none') | list | length == 0
+          - (pqc_keystore_passwords | default({})).values() | map('string') | map('regex_search', '^[^\n]+$') | select('none') | list | length == 0
+        fail_msg: >-
+          pqc_keystore_passwords must be a dict whose keys are "*" or an absolute store path
+          and whose values are non-empty one-line passwords.
+        quiet: true
+      no_log: true
 
     - name: Fix the run timestamps
       ansible.builtin.set_fact:
