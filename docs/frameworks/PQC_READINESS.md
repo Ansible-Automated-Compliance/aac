@@ -299,7 +299,9 @@ The export computes no verdict. It never sets `nistQuantumSecurityLevel` or
 `classicalSecurityLevel`; `primitive` only names the kind of mechanism the row's usage and name
 state (a hash, a MAC, a KEM) and is `unknown` when the name does not say. It refuses an input whose
 collector did not end in `end:ok`. The same input always gives the same document, serial number
-included.
+included. When the inventory was itself imported and holds rows with no algorithm, those rows are
+listed as `aac:pqc:incomplete_row` properties on the document (a component needs a name), beside the
+`not_assessable` notes.
 
 ### Import: a CBOM from another tool, evaluated by the same policy
 
@@ -322,7 +324,19 @@ target.
 | `algorithm` | the algorithm component's `name`, with `parameterSetIdentifier`, `curve` and `mode` appended when the name lacks them (`RSA` + `2048` → `RSA-2048`) |
 | `usage` | `primitive`: `signature` → `signature`; `hash`, `mac`, `kdf`, `xof` → `hashing`; `block-cipher`, `stream-cipher`, `ae` → `symmetric`; `kem`, `key-agree`, `pke` → `key_establishment`. For `combiner`, `other`, `unknown` or no primitive, `cryptoFunctions` when they point to one usage |
 | `asset`, `protocol` | the certificate (`x509`) or protocol component that references the algorithm (`cryptoRefArray`, `cipherSuites`, `ikev2TransformTypes`, `signatureAlgorithmRef`, `subjectPublicKeyRef` through its key material, `dependencies`); `ipsec` is filed as `ike`. Otherwise the key material, the component that depends on it, `evidence.occurrences[].location`, or the component's own `bom-ref`. The asset is `<inventory host>:<that name>` |
-| `assessment_date` | `metadata.timestamp`: deadlines are evaluated against the day the inventory was taken, not the day it was imported |
+| `asset`: the host part | always the importing inventory host. An `aac:pqc:asset` property (AAC's own export) is accepted only when it names an asset of the importing host or of the document's subject, which is rewritten to the importing host; any other value is set aside with a note and the asset is built from the component |
+
+**A document is untrusted input.** Three rules follow from that:
+
+- **It cannot move the deadline clock.** `assessment_date` is the controller's date on the day of
+  the import, as for a collected inventory. The date in `metadata.timestamp` is recorded as
+  `collector_info.cbom_collected_on` and nothing else; an `aac:pqc:assessment_date` property is
+  not read.
+- **It must be current.** A document with no `metadata.timestamp`, with one in the future, or with
+  one older than `pqc_import_max_age_days` (default 30, host or extra var) is refused: the job
+  stops before anything is stored, so a stale inventory is never evaluated as today's.
+- **It cannot name another host's assets.** Every imported row is `<inventory host>:<name>`, so a
+  document cannot match an entry another host has in `pqc_migration_planned_assets`.
 
 **Fail closed.** A cryptographic asset the document describes incompletely is never dropped and
 never counted as compliant:
@@ -331,10 +345,18 @@ never counted as compliant:
   material and certificates that name no algorithm; a protocol with no algorithm: each becomes a row
   with that field missing. The policy reports the row as malformed, the result is not compliant, and
   a `not_assessable|cbom|<bom-ref>|<why>` note is stored with the evidence.
+- **every** component that has `cryptoProperties` or is of type `cryptographic-asset` gives at least
+  one row, wherever it sits (top level, nested, or under `metadata.component`): key material of any
+  kind with no resolvable algorithm, an `assetType` this import does not read, a component with no
+  `cryptoProperties` at all, and an entry that is not an object each become such an incomplete row.
+  None is skipped.
+- a `usage` or `protocol` value AAC's own export wrote is accepted only when it is one the policy
+  knows; otherwise the field is left out, with a note.
 - a name the policy's vocabulary does not know is reported by the policy as unrecognised.
 - a row with no protocol is reported under the federal and NSS profiles, as for any row.
-- a file that is missing, is not JSON, or is not a CycloneDX `1.6` BOM stops the job before
-  anything is stored. An empty CBOM is an empty inventory, which the policy reports.
+- a file that is missing, is not JSON, is not a CycloneDX `1.6` BOM, or fails the date rule above
+  stops the job before anything is stored. An empty CBOM is an empty inventory, which the policy
+  reports.
 - text in a document that could be read as a template is replaced by `unsafe:<hash>` with a note.
 
 **Declarations are not read from a document.** Profile, attestations, migration plan, criticality,
@@ -348,7 +370,8 @@ measurements.
 
 Collector fixture → export → import → mapper gives the same `input.pqc` block, row for row, and the
 same policy result (`tests/pqc_mapper/test_pqc_cbom.py`, on the Linux, Windows and Cisco fixtures),
-when the importing site makes the same declarations. Three things do not come back into
+when the importing site makes the same declarations and imports under the same host name on the
+same assessment date. Three things do not come back into
 `system_info`: the collector's notes and info (they stay in the CBOM as `aac:pqc:collector_note`
 properties) and the platform name, which becomes `cbom`.
 
@@ -386,7 +409,9 @@ the role's task files at commit `c3f4051c` (2026-12-07). The role's own `risk` a
 are not read. What the report does not hold: an EC certificate's curve (the row is `ECDSA` with an
 `unsized` note), `client_offered_pqc`, authorised keys and key stores other than the Java trust
 store. An sshd list written as a change to the default (`+`, `-`, `^`) is a note, not rows. The
-importer was tested on a fixture written from those task files; the role itself was not run.
+report's `collected_at` is treated as a CBOM's timestamp is: information only, and a report that is
+undated, dated in the future or older than `pqc_import_max_age_days` is refused. The importer was
+tested on a fixture written from those task files; the role itself was not run.
 
 ## Known limits (v1.2)
 

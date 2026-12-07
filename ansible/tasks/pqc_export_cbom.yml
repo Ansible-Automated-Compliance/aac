@@ -26,4 +26,4 @@
 
 - name: CBOM written
   ansible.builtin.debug:
-    msg: "CycloneDX 1.6 CBOM for {{ inventory_hostname }}: {{ pqc_cbom_path }} ({{ opa_input.pqc.crypto_inventory | length }} algorithm rows)"
+    msg: "CycloneDX 1.6 CBOM for {{ inventory_hostname }}: {{ pqc_cbom_path }} ({{ opa_input.pqc.crypto_inventory | length }} inventory rows)"

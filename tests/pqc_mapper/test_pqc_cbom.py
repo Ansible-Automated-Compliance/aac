@@ -37,6 +37,11 @@ cbom = base._load("pqc_cbom", REPO / "collections" / "ansible_collections" / "aa
                   / "plugins" / "filter" / "pqc_cbom.py")
 NS = "aac:pqc:"
 HOST = "fixture-target"
+TODAY = "2026-12-07"   # the controller's date in these tests; the fixtures are dated within 30 days of it
+
+
+def _import(document, host="inv-host", today=TODAY, max_age_days=30):
+    return _plain(cbom.pqc_cbom_import(document, host, today, max_age_days))
 
 
 def _plain(value):
@@ -68,11 +73,9 @@ def _collected(name):
 
 
 def _reimport(document, site, host):
-    imp = _plain(cbom.pqc_cbom_import(document, host))
+    imp = _import(document, host)
     extra = dict(site)
     extra["pqc_imported_rows"] = imp["rows"]
-    if imp["assessment_date"] and "pqc_assessment_date" not in extra:
-        extra["pqc_assessment_date"] = imp["assessment_date"]
     return base._render(imp["lines"], extra, host=host), imp
 
 
@@ -230,11 +233,28 @@ def test_export_refuses_partial_evidence(damage):
     elif damage == "inventory":
         out["pqc"]["crypto_inventory"] = None
     elif damage == "row":
-        del out["pqc"]["crypto_inventory"][0]["algorithm"]
+        del out["pqc"]["crypto_inventory"][0]["asset"]
     else:
         out["system_info"]["hostname"] = ""
     with pytest.raises(ValueError):
         cbom.pqc_cbom_export(out)
+
+
+def test_export_of_an_imported_inventory_keeps_its_incomplete_rows_on_record():
+    """An imported row with no algorithm cannot be a component (a component needs a name). It is
+    listed on the document, so the export of an imported inventory neither fails nor hides it."""
+    imp = _import(_other())
+    out = base._render(imp["lines"], dict(base._attested("general"), pqc_imported_rows=imp["rows"]), host="inv-host")
+    doc = _plain(cbom.pqc_cbom_export(out, None, "2026-12-07T00:00:00Z"))
+    _assert_cyclonedx_1_6(doc)
+    validator = _validator()
+    if validator is not None:
+        assert [e.message[:300] for e in validator.iter_errors(doc)] == []
+    listed = [p["value"] for p in doc["metadata"]["properties"] if p["name"] == NS + "incomplete_row"]
+    assert listed == ["inv-host:alg-noname", "inv-host:orphan-secret-key", "inv-host:bare-certificate"]
+    algorithms = [c for c in doc["components"] if c["cryptoProperties"]["assetType"] == "algorithm"]
+    assert len(algorithms) == 8 and len(algorithms) + len(listed) == len(imp["rows"])
+    assert len([p for p in doc["metadata"]["properties"] if p["name"] == NS + "collector_note"]) == 5
 
 
 def test_export_of_a_collector_that_did_not_finish_is_refused():
@@ -292,7 +312,7 @@ def test_what_the_cyclonedx_fields_alone_carry(name):
     """Without AAC's properties (as in a CBOM from another tool) the standard fields still give
     asset, algorithm, usage and protocol of every row. The rest is listed in the docs."""
     doc, out, site, host = _export(name)
-    imp = _plain(cbom.pqc_cbom_import(_strip_aac_properties(doc), host))
+    imp = _import(_strip_aac_properties(doc), host)
     assert imp["lines"][-1] == "end:ok"
     assert not [l for l in imp["lines"] if l.startswith("not_assessable")]
 
@@ -302,7 +322,7 @@ def test_what_the_cyclonedx_fields_alone_carry(name):
 
     assert sorted(map(native, imp["rows"]), key=repr) == sorted(map(native, out["pqc"]["crypto_inventory"]), key=repr)
     assert all(set(r) <= {"asset", "algorithm", "usage", "protocol"} for r in imp["rows"])
-    assert imp["assessment_date"] == "2026-12-04"   # from metadata.timestamp
+    assert "info|cbom_collected_on|2026-12-04" in imp["lines"]   # metadata.timestamp, as information
 
 
 def test_declarations_in_a_document_are_not_read():
@@ -314,7 +334,7 @@ def test_declarations_in_a_document_are_not_read():
                 p["value"] = "true"
             if p["name"] == NS + "criticality":
                 p["value"] = "low"
-    imp = _plain(cbom.pqc_cbom_import(doc, host))
+    imp = _import(doc, host)
     assert all(set(r) <= {"asset", "algorithm", "usage", "protocol", "client_offered_pqc"} for r in imp["rows"])
     again, _imp = _reimport(doc, site, host)
     assert again["pqc"]["crypto_inventory"] == out["pqc"]["crypto_inventory"]
@@ -342,7 +362,7 @@ def test_other_tool_fixture_says_it_was_written_from_the_schema_and_is_valid():
 
 
 def test_import_reads_rows_from_another_tools_cbom():
-    imp = _plain(cbom.pqc_cbom_import(_other(), "inv-host"))
+    imp = _import(_other())
     rows = imp["rows"]
     assert {"asset": "inv-host:tls-listener", "algorithm": "AES-256-GCM", "usage": "symmetric", "protocol": "tls"} in rows
     assert {"asset": "inv-host:tls-listener", "algorithm": "SHA-384", "usage": "hashing", "protocol": "tls"} in rows
@@ -351,14 +371,14 @@ def test_import_reads_rows_from_another_tools_cbom():
     # the certificate's key is reached through its key material; the usage is the document's own
     assert {"asset": "inv-host:server-certificate", "algorithm": "RSA-2048", "usage": "key_establishment", "protocol": "x509"} in rows
     assert {"asset": "inv-host:server-certificate", "algorithm": "SHA256withRSA", "usage": "signature", "protocol": "x509"} in rows
-    assert imp["assessment_date"] == "2026-11-20"
+    assert "info|cbom_collected_on|2026-11-20" in imp["lines"]
     assert "info|cbom_tool|fixture-discovery-tool 0.0.0" in imp["lines"] and imp["lines"][-1] == "end:ok"
     # a library is not a cryptographic asset and gives no row of its own
     assert not [r for r in rows if r.get("algorithm") == "fixture-tls-library"]
 
 
 def test_import_keeps_what_it_cannot_assess_as_incomplete_rows_and_notes():
-    imp = _plain(cbom.pqc_cbom_import(_other(), "inv-host"))
+    imp = _import(_other())
     rows = imp["rows"]
     assert {"asset": "inv-host:src/legacy/crypto.c", "algorithm": "VendorCipher9"} in rows   # primitive unknown
     assert {"asset": "inv-host:fixture-tls-library", "algorithm": "ML-DSA-65"} in rows       # no algorithmProperties
@@ -372,8 +392,8 @@ def test_import_keeps_what_it_cannot_assess_as_incomplete_rows_and_notes():
 
 
 def test_incomplete_rows_reach_the_policy_and_are_reported(tmp_path):
-    imp = _plain(cbom.pqc_cbom_import(_other(), "inv-host"))
-    site = dict(base._attested("general"), pqc_imported_rows=imp["rows"], pqc_assessment_date=imp["assessment_date"])
+    imp = _import(_other())
+    site = dict(base._attested("general"), pqc_imported_rows=imp["rows"])
     out = base._render(imp["lines"], site, host="inv-host")
     assert len(out["pqc"]["crypto_inventory"]) == len(imp["rows"]) == 11
     assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("not_assessable|")]) == 5
@@ -388,10 +408,10 @@ def test_incomplete_rows_reach_the_policy_and_are_reported(tmp_path):
 
 
 def test_an_incomplete_asset_alone_is_never_compliant(tmp_path):
-    doc = {"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+    doc = {"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"timestamp": TODAY}, "components": [
         {"type": "cryptographic-asset", "bom-ref": "a", "name": "ML-KEM-768",
          "cryptoProperties": {"assetType": "algorithm"}}]}
-    imp = _plain(cbom.pqc_cbom_import(doc, "inv-host"))
+    imp = _import(doc)
     assert imp["rows"] == [{"asset": "inv-host:a", "algorithm": "ML-KEM-768"}]
     site = dict(base._attested("general"), pqc_imported_rows=imp["rows"], pqc_assessment_date="2026-12-04")
     report = base._evaluate(base._render(imp["lines"], site, host="inv-host"), tmp_path)
@@ -406,7 +426,7 @@ def test_an_incomplete_asset_alone_is_never_compliant(tmp_path):
     {"bomFormat": "CycloneDX", "specVersion": "1.6", "components": {}},
 ))
 def test_a_document_that_is_not_a_cyclonedx_1_6_bom_gives_no_inventory(doc):
-    imp = _plain(cbom.pqc_cbom_import(doc, "inv-host"))
+    imp = _import(doc)
     assert imp["rows"] == [] and "end:ok" not in imp["lines"]
     assert [l for l in imp["lines"] if l.startswith("not_read|cbom|document|")]
     out = base._render(imp["lines"], dict(base._attested("general"), pqc_imported_rows=[{"asset": "x", "algorithm": "ML-KEM-768", "usage": "key_establishment"}]))
@@ -415,9 +435,8 @@ def test_a_document_that_is_not_a_cyclonedx_1_6_bom_gives_no_inventory(doc):
 
 
 def test_an_empty_cbom_is_an_empty_inventory_which_the_policy_reports(tmp_path):
-    imp = _plain(cbom.pqc_cbom_import({"bomFormat": "CycloneDX", "specVersion": "1.6"}, "inv-host"))
+    imp = _import({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"timestamp": TODAY + "T00:00:00Z"}})
     assert imp["rows"] == [] and imp["lines"][-1] == "end:ok"
-    assert "info|cbom_collected_at|not stated" in imp["lines"]
     out = base._render(imp["lines"], dict(base._attested("general"), pqc_imported_rows=[]), host="inv-host")
     report = base._evaluate(out, tmp_path)
     assert report["compliant"] is False
@@ -425,7 +444,7 @@ def test_an_empty_cbom_is_an_empty_inventory_which_the_policy_reports(tmp_path):
 
 
 def test_import_without_a_host_name_is_refused():
-    imp = _plain(cbom.pqc_cbom_import(_other(), ""))
+    imp = _import(_other(), "")
     assert imp["rows"] == [] and "end:ok" not in imp["lines"]
 
 
@@ -436,9 +455,9 @@ def test_hostile_text_in_a_document_is_hashed_and_never_evaluated():
                               "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "hash"}},
                               "evidence": {"occurrences": [{"location": "a|b"}]}})
     doc["metadata"]["tools"]["components"][0]["name"] = evil
-    imp = _plain(cbom.pqc_cbom_import(doc, "inv-host"))
+    imp = _import(doc)
     row = next(r for r in imp["rows"] if r.get("algorithm", "").startswith("unsafe:"))
-    assert row["algorithm"].startswith("unsafe:") and row["asset"].startswith("unsafe:") and row["usage"] == "hashing"
+    assert row["algorithm"].startswith("unsafe:") and row["asset"].startswith("inv-host:unsafe:") and row["usage"] == "hashing"
     assert "unsafe_name|cbom" in imp["lines"]
     assert "lookup" not in json.dumps(imp)
     out = base._render(imp["lines"], dict(base._attested("general"), pqc_imported_rows=imp["rows"]), host="inv-host")
@@ -457,7 +476,7 @@ def test_mapper_copies_a_template_in_an_imported_row_without_evaluating_it():
 def test_filter_output_is_marked_unsafe_for_ansible():
     pytest.importorskip("ansible", reason="ansible filter plugins unavailable")
     from ansible.utils.unsafe_proxy import AnsibleUnsafe
-    imp = cbom.pqc_cbom_import(_other(), "inv-host")
+    imp = cbom.pqc_cbom_import(_other(), "inv-host", TODAY)
     assert isinstance(imp["rows"][0]["algorithm"], AnsibleUnsafe)
     assert isinstance(imp["lines"][0], AnsibleUnsafe)
     out, _site, _host = _collected("linux_fixture")
@@ -474,14 +493,15 @@ def _snapshot():
     return data
 
 
-def _snapshot_lines(report):
-    imp = _plain(cbom.pqc_snapshot_import(report))
+def _snapshot_lines(report, today=TODAY, max_age_days=30):
+    imp = _plain(cbom.pqc_snapshot_import(report, today, max_age_days))
     return list(base.lines_for(imp["lines"], "linux")), imp
 
 
 def test_snapshot_becomes_the_linux_collectors_lines():
     lines, imp = _snapshot_lines(_snapshot())
-    assert imp["rows"] == [] and imp["assessment_date"] == "2026-12-01" and lines[-1] == "end:ok"
+    assert imp["rows"] == [] and lines[-1] == "end:ok"
+    assert "info|snapshot_collected_on|2026-12-01" in lines
     for want in (
         "info|platform|pqc_ansible_snapshot",
         "openssl|3.2.2", "mlkem_available|no", "crypto_policy|DEFAULT", "fips|0",
@@ -503,8 +523,7 @@ def test_snapshot_becomes_the_linux_collectors_lines():
 
 def test_snapshot_rows_through_the_mapper_and_the_policy(tmp_path):
     lines, imp = _snapshot_lines(_snapshot())
-    site = dict(base._attested("federal"), pqc_assessment_date=imp["assessment_date"])
-    out = base._render(lines, site, host="inv-host")
+    out = base._render(lines, base._attested("federal"), host="inv-host")
     rows = {(r["asset"].split(":", 1)[1], r["algorithm"], r["usage"], r["protocol"]) for r in out["pqc"]["crypto_inventory"]}
     for want in (
         ("/etc/pki/tls/certs/server.pem", "RSA-2048", "signature", "x509"),
@@ -521,7 +540,8 @@ def test_snapshot_rows_through_the_mapper_and_the_policy(tmp_path):
     ):
         assert want in rows, want
     assert out["pqc"]["host"] == {"crypto_policy": "DEFAULT", "pqc_capable": False, "openssl_version": "3.2.2"}
-    assert out["pqc"]["assessment_date"] == "2026-12-01"
+    assert out["pqc"]["assessment_date"] == "2026-12-04"   # the site's, never the report's 2026-12-01
+    assert out["system_info"]["collector_info"]["snapshot_collected_on"] == "2026-12-01"
     assert out["system_info"]["platform"] == "pqc_ansible_snapshot"
     assert "unparsable|cert|/etc/pki/tls/certs/broken.pem" in out["system_info"]["collector_notes"]
     # a measured endpoint without TLS 1.3 overrides the attestation, as for a collected one
@@ -541,14 +561,272 @@ def test_something_that_is_not_a_snapshot_gives_no_inventory(report):
 
 def test_snapshot_entries_in_the_wrong_shape_are_notes_not_rows():
     lines, _imp = _snapshot_lines({
-        "host": "h", "system_certificates": ["text", {"subject": "no path"}], "ssh_host_keys": [{"bits": 1}],
+        "host": "h", "collected_at": TODAY + "T08:00:00Z", "system_certificates": ["text", {"subject": "no path"}], "ssh_host_keys": [{"bits": 1}],
         "tls_services": [{"port": "https", "key_exchange": "X25519, 253 bits"}, {"port": 443, "key_exchange": "DH, 2048 bits", "cipher": "unknown"}],
         "sshd_crypto_lines": ["KexAlgorithms +sntrup761x25519-sha512", "Ciphers"]})
     assert lines.count("malformed|system_certificates") == 1 and "malformed|ssh_host_keys" in lines
     assert "malformed|tls_services" in lines and "tls|443|ffdhe2048|" in lines
     assert "unparsed|sshd|KexAlgorithms" in lines and "unparsed|sshd|Ciphers" in lines
     assert not [l for l in lines if l.startswith(("kex|", "alg|", "cert|", "sshkey|", "tlssuite|"))]
-    assert "info|snapshot_collected_at|not stated" in lines and lines[-1] == "end:ok"
+    assert lines[-1] == "end:ok"
+
+
+# ── a document is untrusted input ────────────────────────────────────────────
+
+def _dated(stamp):
+    doc = _other()
+    if stamp is None:
+        del doc["metadata"]["timestamp"]
+    else:
+        doc["metadata"]["timestamp"] = stamp
+    return doc
+
+
+def test_a_document_cannot_move_the_deadline_clock():
+    """Deadlines are evaluated against the controller's date; the document's date is information."""
+    import datetime
+    imp = _import(_other())
+    assert "assessment_date" not in imp
+    # no pqc_assessment_date from the site: the mapper's own default (the controller's clock) applies
+    site = base._attested("federal")
+    site.pop("pqc_assessment_date", None)
+    before = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    out = base._render(imp["lines"], dict(site, pqc_imported_rows=imp["rows"]), host="inv-host")
+    after = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    assert out["pqc"]["assessment_date"] in (before, after)
+    assert out["pqc"]["assessment_date"] != "2026-11-20"
+    assert out["system_info"]["collector_info"]["cbom_collected_on"] == "2026-11-20"
+    # the task file does not set the assessment date from the document
+    text = (REPO / "ansible" / "tasks" / "collect_pqc_import_facts.yml").read_text()
+    tasks = yaml.safe_load(text)
+    assert not [t for t in tasks if "pqc_assessment_date" in json.dumps(t)]
+    assert "now(utc=true" in text and "pqc_import_max_age_days" in text
+
+
+def test_the_aac_assessment_date_property_does_not_override_the_timestamp():
+    doc = _dated("2020-01-01T00:00:00Z")
+    doc["metadata"]["properties"].append({"name": NS + "assessment_date", "value": TODAY})
+    imp = _import(doc)
+    assert imp["rows"] == [] and "end:ok" not in imp["lines"]
+    assert [l for l in imp["lines"] if l.startswith("not_read|cbom|document|collected 2020-01-01")]
+    # and a property cannot make a current document look like one from another day
+    doc = _dated(TODAY + "T00:00:00Z")
+    doc["metadata"]["properties"].append({"name": NS + "assessment_date", "value": "2031-01-01"})
+    imp = _import(doc)
+    assert imp["lines"][-1] == "end:ok" and "info|cbom_collected_on|" + TODAY in imp["lines"]
+    assert "2031" not in json.dumps(imp)
+
+
+@pytest.mark.parametrize("stamp, max_age, accepted", (
+    ("2026-12-07T23:59:59Z", 30, True),          # today
+    ("2026-12-08T00:00:00Z", 30, False),         # tomorrow: in the future
+    ("2031-01-01T00:00:00Z", 30, False),
+    ("2026-12-08T01:00:00+14:00", 30, True),     # still today in UTC
+    ("2026-11-07T12:00:00Z", 30, True),          # exactly 30 days
+    ("2026-11-06T12:00:00Z", 30, False),         # 31 days
+    ("2026-11-06T12:00:00Z", 365, True),         # the site allows a year
+    ("2026-12-06", 0, False),                    # the site allows nothing older than today
+    ("2026-12-07", 0, True),
+    (None, 30, False),                           # undated: its age is unknown
+    ("", 30, False), ("last tuesday", 30, False), ("2026-13-45T00:00:00Z", 30, False), (20261207, 30, False),
+))
+def test_a_document_dated_in_the_future_or_too_old_is_refused(stamp, max_age, accepted):
+    imp = _import(_dated(stamp), max_age_days=max_age)
+    if accepted:
+        assert imp["lines"][-1] == "end:ok" and len(imp["rows"]) == 11
+    else:
+        assert imp["rows"] == [] and "end:ok" not in imp["lines"]
+        assert [l for l in imp["lines"] if l.startswith("not_read|cbom|document|")]
+        assert "unsafe_name|not_read" not in imp["lines"]   # the reason is readable
+        out = base._render(imp["lines"], dict(base._attested("general"), pqc_imported_rows=imp["rows"]))
+        assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+
+
+@pytest.mark.parametrize("today, max_age", ((None, 30), ("", 30), ("yesterday", 30), (TODAY, -1), (TODAY, "30"),
+                                            (TODAY, True), (TODAY, None)))
+def test_import_without_a_usable_clock_or_age_limit_is_refused(today, max_age):
+    imp = _plain(cbom.pqc_cbom_import(_other(), "inv-host", today, max_age))
+    assert imp["rows"] == [] and "end:ok" not in imp["lines"]
+    lines, _imp = _snapshot_lines(_snapshot(), today, max_age)
+    assert "end:ok" not in lines
+
+
+@pytest.mark.parametrize("stamp, accepted", (("2026-12-07T00:00:00Z", True), ("2026-12-08T00:00:00Z", False),
+                                              ("2026-10-01T00:00:00Z", False), (None, False), ("soon", False)))
+def test_a_snapshot_dated_in_the_future_or_too_old_is_refused(stamp, accepted):
+    report = _snapshot()
+    if stamp is None:
+        del report["collected_at"]
+    else:
+        report["collected_at"] = stamp
+    lines, imp = _snapshot_lines(report)
+    assert "assessment_date" not in imp
+    assert (lines[-1] == "end:ok") is accepted
+    if not accepted:
+        assert [l for l in lines if l.startswith("not_read|snapshot|report|")]
+        assert not [l for l in lines if l.startswith(("cert|", "kex|", "tls|", "sshkey|", "alg|"))]
+
+
+def _aac_algorithm(ref, name, **props):
+    return {"type": "cryptographic-asset", "bom-ref": ref, "name": name,
+            "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "signature"}},
+            "properties": [{"name": NS + k, "value": v} for k, v in props.items()]}
+
+
+def _doc(components, subject="exporting-host"):
+    return {"bomFormat": "CycloneDX", "specVersion": "1.6",
+            "metadata": {"timestamp": TODAY + "T00:00:00Z",
+                         "component": {"type": "device", "bom-ref": "subject", "name": subject}},
+            "components": components}
+
+
+def test_imported_assets_are_bound_to_the_importing_host():
+    doc = _doc([
+        _aac_algorithm("a", "RSA-2048", asset="inv-host:sshd", usage="signature", protocol="ssh"),
+        _aac_algorithm("b", "RSA-2048", asset="exporting-host:/etc/pki/tls/certs/server.pem", usage="signature", protocol="x509"),
+        _aac_algorithm("c", "RSA-2048", asset="other-host:sshd", usage="signature", protocol="ssh"),
+        _aac_algorithm("d", "RSA-2048", asset="sshd", usage="signature", protocol="ssh"),
+        _aac_algorithm("e", "RSA-2048", asset="inv-host:", usage="signature", protocol="ssh"),
+        _aac_algorithm("f", "RSA-2048", asset="", usage="signature", protocol="ssh"),
+    ])
+    imp = _import(doc)
+    rows = imp["rows"]
+    assert rows[0] == {"asset": "inv-host:sshd", "algorithm": "RSA-2048", "usage": "signature", "protocol": "ssh"}
+    # the document's own subject is rewritten to the importing host
+    assert rows[1] == {"asset": "inv-host:/etc/pki/tls/certs/server.pem", "algorithm": "RSA-2048",
+                       "usage": "signature", "protocol": "x509"}
+    # any other host part is not accepted: the asset is built from the component, on the importing host
+    assert rows[2:] == [{"asset": "inv-host:" + ref, "algorithm": "RSA-2048", "usage": "signature"} for ref in "cdef"]
+    assert all(r["asset"].startswith("inv-host:") for r in rows)
+    notes = [l for l in imp["lines"] if l.startswith("not_assessable|cbom|")]
+    assert [n.split("|")[2] for n in notes] == ["c", "d", "e", "f"]
+    assert all("does not name an asset of this host" in n for n in notes)
+
+
+def test_a_document_cannot_claim_another_hosts_migration_plan(tmp_path):
+    """The site planned migration for other-host:sshd. A document imported as inv-host that names
+    that asset gets no plan: its row is inv-host's, not planned, and the policy reports it."""
+    doc = _doc([_aac_algorithm("c", "RSA-2048", asset="other-host:sshd", usage="signature", protocol="ssh")])
+    imp = _import(doc)
+    site = dict(base._attested("general"), pqc_migration_planned_default=False,
+                pqc_migration_planned_assets=["other-host:sshd"], pqc_imported_rows=imp["rows"])
+    out = base._render(imp["lines"], site, host="inv-host")
+    assert [(r["asset"], r["pqc_migration_planned"]) for r in out["pqc"]["crypto_inventory"]] == [("inv-host:c", False)]
+    report = base._evaluate(out, tmp_path)
+    assert report["compliant"] is False
+    assert [c["migration_state"] for c in report["inventory_classification"]] == ["not_planned"]
+
+
+@pytest.mark.parametrize("name", ("cbom_other_tool", "tampered"))
+def test_no_imported_row_names_another_host(name):
+    doc = _other()
+    if name == "tampered":
+        for c in doc["components"]:
+            c.setdefault("properties", []).append({"name": NS + "asset", "value": "victim-host:sshd"})
+    imp = _import(doc)
+    assert imp["rows"] and all(r["asset"].startswith("inv-host:") for r in imp["rows"])
+    assert "victim-host" not in json.dumps(imp["rows"])
+
+
+def test_usage_and_protocol_from_a_document_are_accepted_only_when_known():
+    doc = _doc([
+        _aac_algorithm("a", "RSA-2048", asset="inv-host:x", usage="compliant", protocol="ssh"),
+        _aac_algorithm("b", "RSA-2048", asset="inv-host:y", usage="signature", protocol="carrier-pigeon"),
+        _aac_algorithm("c", "RSA-2048", asset="inv-host:z", usage="", protocol=""),
+        _aac_algorithm("d", "RSA-2048", asset="inv-host:w", client_offered_pqc="maybe"),
+    ])
+    imp = _import(doc)
+    assert imp["rows"] == [
+        {"asset": "inv-host:x", "algorithm": "RSA-2048", "protocol": "ssh"},     # no usage: the policy reports it
+        {"asset": "inv-host:y", "algorithm": "RSA-2048", "usage": "signature"},  # no protocol
+        {"asset": "inv-host:z", "algorithm": "RSA-2048"},
+        {"asset": "inv-host:w", "algorithm": "RSA-2048", "usage": "signature"},  # from the primitive; no flag
+    ]
+    notes = "\n".join(l for l in imp["lines"] if l.startswith("not_assessable|cbom|"))
+    assert "a|the aac:pqc:usage property is not a usage the policy knows" in notes
+    assert "b|the aac:pqc:protocol property is not a protocol the policy knows" in notes
+    assert "not_assessable|cbom|c|" in notes and "not_assessable|cbom|d|" not in notes
+
+
+NEVER_DROPPED = (
+    # (component, the row it must give, a phrase of its note)
+    ({"type": "cryptographic-asset", "bom-ref": "pw", "name": "db-password",
+      "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "password"}}},
+     {"asset": "inv-host:db-password"}, "key material names no algorithm"),
+    ({"type": "cryptographic-asset", "bom-ref": "dangling", "name": "dangling-key",
+      "cryptoProperties": {"assetType": "related-crypto-material",
+                           "relatedCryptoMaterialProperties": {"type": "private-key", "algorithmRef": "no-such-ref"}}},
+     {"asset": "inv-host:dangling-key"}, "key material names no algorithm"),
+    ({"type": "cryptographic-asset", "bom-ref": "bare-material", "name": "bare-material",
+      "cryptoProperties": {"assetType": "related-crypto-material"}},
+     {"asset": "inv-host:bare-material"}, "key material names no algorithm"),
+    ({"type": "cryptographic-asset", "bom-ref": "noprops", "name": "no-crypto-properties"},
+     {"asset": "inv-host:no-crypto-properties"}, "assetType is missing"),
+    ({"type": "cryptographic-asset", "bom-ref": "future", "name": "future-thing",
+      "cryptoProperties": {"assetType": "quantum-key-distribution"}},
+     {"asset": "inv-host:future-thing"}, "assetType is missing"),
+    ({"type": "cryptographic-asset", "bom-ref": "notdict", "name": "props-not-an-object", "cryptoProperties": "RSA"},
+     {"asset": "inv-host:props-not-an-object"}, "assetType is missing"),
+    ({"type": "library", "name": "no-ref-no-type", "cryptoProperties": {}},
+     {"asset": "inv-host:no-ref-no-type"}, "assetType is missing"),
+    ({"type": "library", "bom-ref": "libalg", "name": "RSA-1024",
+      "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "signature"}}},
+     {"asset": "inv-host:libalg", "algorithm": "RSA-1024", "usage": "signature"}, None),
+    ({"type": "cryptographic-asset", "bom-ref": "proto-empty", "name": "empty-protocol",
+      "cryptoProperties": {"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": ["no-such-ref"]}}},
+     {"asset": "inv-host:empty-protocol", "protocol": "tls"}, "names no algorithm"),
+)
+
+
+@pytest.mark.parametrize("component, row, why", NEVER_DROPPED, ids=[c[0]["name"] for c in NEVER_DROPPED])
+def test_every_cryptographic_component_gives_a_row(component, row, why, tmp_path):
+    for doc in (_doc([component]),
+                _doc([{"type": "application", "name": "wrapper", "components": [component]}]),   # nested
+                dict(_doc([]), metadata={"timestamp": TODAY, "component": {
+                    "type": "application", "name": "subject", "components": [component]}})):       # under the subject
+        imp = _import(doc)
+        assert imp["rows"] == [row], doc
+        assert imp["lines"][-1] == "end:ok"
+        notes = [l for l in imp["lines"] if l.startswith("not_assessable|cbom|")]
+        if why:
+            assert len(notes) == 1 and why in notes[0]
+    site = dict(base._attested("general"), pqc_imported_rows=imp["rows"])
+    report = base._evaluate(base._render(imp["lines"], site, host="inv-host"), tmp_path)
+    assert report["compliant"] is False
+    if why:
+        assert [v for v in report["violations"] if "is malformed" in v]
+
+
+def test_the_documents_subject_and_entries_that_are_not_objects_are_not_skipped():
+    subject = {"type": "cryptographic-asset", "bom-ref": "subject", "name": "hsm-key",
+               "cryptoProperties": {"assetType": "related-crypto-material",
+                                    "relatedCryptoMaterialProperties": {"type": "secret-key"}}}
+    doc = {"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"timestamp": TODAY, "component": subject},
+           "components": ["RSA-2048", None, {"type": "library", "name": "plain-library"}]}
+    imp = _import(doc)
+    assert imp["rows"] == [{"asset": "inv-host:components[0]"}, {"asset": "inv-host:components[1]"},
+                           {"asset": "inv-host:hsm-key"}]
+    assert len([l for l in imp["lines"] if l.startswith("not_assessable|cbom|")]) == 3
+
+
+def test_every_cryptographic_component_of_the_fixture_is_accounted_for():
+    """Each component with cryptoProperties is an algorithm with a row, a group or key whose
+    algorithm has a row on it, or an incomplete row of its own."""
+    doc = _other()
+    imp = _import(doc)
+    assets = {r["asset"].split(":", 1)[1] for r in imp["rows"]}
+    for c in doc["components"]:
+        if "cryptoProperties" not in c:
+            continue
+        kind = c["cryptoProperties"]["assetType"]
+        if kind == "algorithm":
+            name = c["name"].strip()
+            assert [r for r in imp["rows"]
+                    if (name and r.get("algorithm", "").startswith(name)) or r["asset"].endswith(":" + c["bom-ref"])], c
+        elif c["bom-ref"] == "key-server":
+            assert "server-certificate" in assets     # its algorithm's row is on the certificate that holds it
+        else:
+            assert c["name"] in assets, c
 
 
 # ── wiring ───────────────────────────────────────────────────────────────────

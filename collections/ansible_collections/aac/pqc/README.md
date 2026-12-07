@@ -33,8 +33,8 @@ Rules the parsers keep:
 
 ```yaml
 content: "{{ opa_input | aac.pqc.pqc_cbom_export(compliance_result, assessment_timestamp) | to_nice_json }}"
-imported: "{{ cbom_document | aac.pqc.pqc_cbom_import(inventory_hostname) }}"     # rows, lines, assessment_date
-imported: "{{ pqc_crypto_report | aac.pqc.pqc_snapshot_import }}"                 # pqc.ansible crypto_posture_snapshot
+imported: "{{ cbom_document | aac.pqc.pqc_cbom_import(inventory_hostname, today, max_age_days) }}"   # rows, lines
+imported: "{{ pqc_crypto_report | aac.pqc.pqc_snapshot_import(today, max_age_days) }}"               # pqc.ansible crypto_posture_snapshot
 ```
 
 The export writes the inventory AAC's collectors read, with the policy's

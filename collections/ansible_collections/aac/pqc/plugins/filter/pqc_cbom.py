@@ -2,8 +2,8 @@
 """CycloneDX 1.6 CBOM export and import for the PQC Readiness cryptographic inventory.
 
     {{ opa_input | aac.pqc.pqc_cbom_export(report, timestamp, tool_version) }}   -> CBOM document
-    {{ cbom | aac.pqc.pqc_cbom_import(inventory_hostname) }}                     -> rows + lines
-    {{ pqc_crypto_report | aac.pqc.pqc_snapshot_import }}                        -> lines
+    {{ cbom | aac.pqc.pqc_cbom_import(inventory_hostname, today, max_age) }}     -> rows + lines
+    {{ pqc_crypto_report | aac.pqc.pqc_snapshot_import(today, max_age) }}        -> lines
 
 EXPORT turns what AAC's own collectors read (the rows the mapper
 ansible/tasks/pqc_build_opa_input.yml sends to OPA as input.pqc.crypto_inventory)
@@ -34,8 +34,15 @@ FAIL CLOSED. The export refuses an input whose collector did not end in end:ok.
 The import never drops a cryptographic asset it cannot read: a component with
 no name, no usable primitive or no algorithm reference becomes a row with that
 field missing, which the policy reports as malformed (never as compliant), and
-a not_assessable note says why. A document that is not a CycloneDX 1.6 BOM
+a not_assessable note says why. Every component that is a cryptographic asset
+gives at least one row; none is skipped. A document that is not a CycloneDX 1.6
+BOM, or that is undated, dated in the future or older than the maximum age,
 produces no end:ok, so the playbook refuses to store a result.
+
+A DOCUMENT IS UNTRUSTED INPUT. Its date never becomes the assessment date
+(deadlines are evaluated against the controller's date); every imported asset is
+named <importing host>:<name>, whatever host the document names; usage and
+protocol are accepted only when they are values the policy knows.
 
 The site's declarations (migration plan, criticality, system, data lifetime,
 attestations, profile) are never read from a document. The export records them
@@ -51,6 +58,7 @@ from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
 
+import datetime
 import hashlib
 import re
 import uuid
@@ -169,10 +177,14 @@ def pqc_cbom_export(opa_input, report=None, timestamp=None, tool_version=None):
     host = str(info.get("hostname") or "")
     if not host:
         raise ValueError("pqc_cbom_export: system_info.hostname is empty")
+    incomplete = []
     for i, r in enumerate(rows):
-        if not isinstance(r, dict) or not isinstance(r.get("asset"), str) or not r.get("asset") \
-                or not isinstance(r.get("algorithm"), str) or not r.get("algorithm"):
-            raise ValueError("pqc_cbom_export: crypto_inventory[%d] has no asset or algorithm" % i)
+        if not isinstance(r, dict) or not isinstance(r.get("asset"), str) or not r.get("asset"):
+            raise ValueError("pqc_cbom_export: crypto_inventory[%d] has no asset" % i)
+        if not isinstance(r.get("algorithm"), str) or not r.get("algorithm"):
+            # an imported row the source document left without an algorithm: a component needs a
+            # name, so the row is recorded on the document instead of being left out
+            incomplete.append(r["asset"])
 
     verdicts = _verdicts(rows, report)
     host_ref = "aac:host:" + host
@@ -180,6 +192,8 @@ def pqc_cbom_export(opa_input, report=None, timestamp=None, tool_version=None):
     groups, group_order = {}, []
 
     for i, r in enumerate(rows):
+        if not isinstance(r.get("algorithm"), str) or not r.get("algorithm"):
+            continue   # recorded as aac:pqc:incomplete_row below
         ref = "aac:alg:%d" % i
         usage = r.get("usage")
         primitive, functions, mode = _primitive(usage, r["algorithm"])
@@ -238,7 +252,7 @@ def pqc_cbom_export(opa_input, report=None, timestamp=None, tool_version=None):
                            "cryptoProperties": crypto, "properties": [_prop("asset", asset)]})
         dependencies.append({"ref": gref, "dependsOn": depends})
     dependencies.insert(0, {"ref": host_ref, "dependsOn": group_refs})
-    dependencies.extend({"ref": "aac:alg:%d" % i} for i in range(len(rows)))
+    dependencies.extend({"ref": c["bom-ref"]} for c in components if c["bom-ref"].startswith("aac:alg:"))
 
     meta_props = [_prop("collector_ok", True), _prop("inventory_rows", len(rows))]
     for k in ("profile", "assessment_date"):
@@ -257,6 +271,8 @@ def pqc_cbom_export(opa_input, report=None, timestamp=None, tool_version=None):
     for k in ("supported", "not_supported", "unknown"):
         for asset in measured.get(k) or []:
             meta_props.append(_prop("tls_1_3:" + k, asset))
+    for asset in incomplete:
+        meta_props.append(_prop("incomplete_row", asset))
     for note in info.get("collector_notes") or []:
         meta_props.append(_prop("collector_note", note))
     if isinstance(report, dict):
@@ -291,7 +307,7 @@ def _verdicts(rows, report):
         if isinstance(c, dict):
             queues.setdefault((c.get("asset"), c.get("algorithm")), []).append(c)
     for i, r in enumerate(rows):
-        q = queues.get((r["asset"], r["algorithm"]))
+        q = queues.get((r["asset"], r.get("algorithm")))
         if q:
             out[i] = q.pop(0)
     return out
@@ -365,15 +381,58 @@ def _algorithm_name(component):
     return name.replace(" ", "-")
 
 
-def pqc_cbom_import(cbom, hostname):
+DEFAULT_MAX_AGE_DAYS = 30
+
+
+def _collected_on(stamp, today, max_age_days):
+    """(date the document says it was collected, reason to refuse it or None).
+
+    The date is information only: deadlines are evaluated against the controller's date. It is
+    checked so that an inventory that is undated, dated in the future or older than max_age_days
+    is refused rather than evaluated as if it were current.
+    """
+    try:
+        now = datetime.date.fromisoformat(str(today))
+    except ValueError:
+        return "", "the date of the controller was not given as YYYY-MM-DD"
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int) or max_age_days < 0:
+        return "", "the maximum age is not a whole number of days"
+    if not isinstance(stamp, str) or not stamp.strip():
+        return "", "the document does not say when it was collected"
+    text = stamp.strip()
+    try:
+        if len(text) == 10:
+            day = datetime.date.fromisoformat(text)
+        else:
+            moment = datetime.datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+            if moment.tzinfo is not None:
+                moment = moment.astimezone(datetime.timezone.utc)
+            day = moment.date()
+    except ValueError:
+        return "", "the collection date is not an ISO 8601 date"
+    if day > now:
+        return day.isoformat(), "the collection date %s is in the future" % day.isoformat()
+    if (now - day).days > max_age_days:
+        return day.isoformat(), "collected %s, older than the %d days allowed" % (day.isoformat(), max_age_days)
+    return day.isoformat(), None
+
+
+def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
     """Rows and collector lines from a CycloneDX 1.6 CBOM.
 
-    Returns {"rows": [...], "lines": [...], "assessment_date": "YYYY-MM-DD" or ""}.
-    rows go to the mapper as pqc_imported_rows; lines as pqc_raw.stdout_lines.
-    lines ends in end:ok only when the document is a CycloneDX 1.6 BOM.
+    Returns {"rows": [...], "lines": [...]}. rows go to the mapper as pqc_imported_rows; lines as
+    pqc_raw.stdout_lines. lines ends in end:ok only when the document is a CycloneDX 1.6 BOM
+    whose metadata.timestamp is not in the future and not older than max_age_days before today
+    (the controller's date, YYYY-MM-DD). Every asset is bound to hostname.
     """
     notes = _Notes()
     host = str(hostname or "")
+
+    def refuse(reason):
+        notes.lines.insert(0, "info|platform|cbom")
+        notes.note("not_read", "cbom", "document", reason)
+        return _mark_unsafe({"rows": [], "lines": notes.lines})
+
     reason = None
     if not isinstance(cbom, dict):
         reason = "the document is not a JSON object"
@@ -386,49 +445,65 @@ def pqc_cbom_import(cbom, hostname):
     elif not host:
         reason = "no host name was given for the imported assets"
     if reason:
-        notes.add("info|platform|cbom")
-        notes.note("not_read", "cbom", "document", reason)
-        return _mark_unsafe({"rows": [], "lines": notes.lines, "assessment_date": ""})
+        return refuse(reason)
+    meta = cbom.get("metadata") if isinstance(cbom.get("metadata"), dict) else {}
+    collected, reason = _collected_on(meta.get("timestamp"), today, max_age_days)
+    if reason:
+        return refuse(reason)
 
     components = []
+    malformed = []
 
-    def walk(items):
-        for c in items:
+    def walk(items, where):
+        for n, c in enumerate(items):
             if isinstance(c, dict):
                 components.append(c)
                 if isinstance(c.get("components"), list):
-                    walk(c["components"])
+                    walk(c["components"], "%s[%d].components" % (where, n))
+            else:
+                malformed.append("%s[%d]" % (where, n))
 
-    walk(cbom.get("components") or [])
+    # the document's subject can itself be, or contain, a cryptographic asset
+    if isinstance(meta.get("component"), dict):
+        walk([meta["component"]], "metadata.component")
+    walk(cbom.get("components") or [], "components")
     by_ref = {c["bom-ref"]: c for c in components if isinstance(c.get("bom-ref"), str)}
+
+    def is_crypto(c):
+        return c.get("type") == "cryptographic-asset" or "cryptoProperties" in c
 
     def asset_type(c):
         cp = c.get("cryptoProperties")
-        return cp.get("assetType") if c.get("type") == "cryptographic-asset" and isinstance(cp, dict) else None
+        return cp.get("assetType") if isinstance(cp, dict) else None
+
+    def name_of(c):
+        if isinstance(c.get("name"), str) and c["name"].strip():
+            return c["name"].strip()
+        return c["bom-ref"] if isinstance(c.get("bom-ref"), str) and c["bom-ref"] else "component"
 
     def resolve(ref, seen=()):
         """bom-refs of the algorithm components a reference leads to (through key material)."""
-        c = by_ref.get(ref)
+        c = by_ref.get(ref) if isinstance(ref, str) else None
         if c is None or ref in seen:
             return []
         if asset_type(c) == "algorithm":
             return [ref]
         if asset_type(c) == "related-crypto-material":
             m = _crypto(c, "relatedCryptoMaterialProperties") or {}
-            return resolve(m.get("algorithmRef"), seen + (ref,)) if isinstance(m.get("algorithmRef"), str) else []
+            return resolve(m.get("algorithmRef"), seen + (ref,))
         return []
 
     depends = {}
     for d in cbom.get("dependencies") or []:
         if isinstance(d, dict) and isinstance(d.get("ref"), str):
             for key in ("dependsOn", "provides"):
-                for r in d.get(key) or []:
+                for r in d.get(key) if isinstance(d.get(key), list) else []:
                     if isinstance(r, str):
                         depends.setdefault(d["ref"], []).append(r)
 
     # where each algorithm is used: [(asset name, protocol or None)], in document order
     used = {}
-    grouped = set()      # key material reached through a certificate
+    grouped = set()      # key material reached through a certificate or a protocol
     empty_groups = []    # certificates and protocols that name no algorithm
 
     def use(alg_ref, name, protocol):
@@ -439,15 +514,10 @@ def pqc_cbom_import(cbom, hostname):
     for c in components:
         kind = asset_type(c)
         ref = c.get("bom-ref")
-        name = c.get("name") if isinstance(c.get("name"), str) and c.get("name").strip() else ref
         refs = []
         if kind == "certificate":
             cert = _crypto(c, "certificateProperties") or {}
-            for key in ("subjectPublicKeyRef", "signatureAlgorithmRef"):
-                if isinstance(cert.get(key), str):
-                    refs.append(cert[key])
-                    if asset_type(by_ref.get(cert[key], {})) == "related-crypto-material":
-                        grouped.add(cert[key])
+            refs.extend(cert[k] for k in ("subjectPublicKeyRef", "signatureAlgorithmRef") if isinstance(cert.get(k), str))
             protocol = "x509"
         elif kind == "protocol":
             proto = _crypto(c, "protocolProperties") or {}
@@ -456,12 +526,11 @@ def pqc_cbom_import(cbom, hostname):
                 if isinstance(suite, dict):
                     refs.extend(r for r in suite.get("algorithms") or [] if isinstance(r, str))
             ike = proto.get("ikev2TransformTypes")
-            if isinstance(ike, dict):
-                for v in ike.values():
-                    refs.extend(r for r in v if isinstance(r, str)) if isinstance(v, list) else None
+            for v in ike.values() if isinstance(ike, dict) else []:
+                refs.extend(r for r in v if isinstance(r, str)) if isinstance(v, list) else None
             protocol = _PROTOCOL_TYPE_IN.get(proto.get("type"))
         else:
-            continue
+            continue   # not a group; every other component is handled in the loops below
         refs.extend(depends.get(ref, []) if isinstance(ref, str) else [])
         algs = []
         for r in refs:
@@ -469,31 +538,38 @@ def pqc_cbom_import(cbom, hostname):
                 grouped.add(r)
             algs.extend(resolve(r))
         for a in algs:
-            use(a, name, protocol)
+            use(a, name_of(c), protocol)
         if not algs:
-            empty_groups.append((name, protocol, kind))
+            empty_groups.append((name_of(c), protocol, kind))
 
+    keys_without_algorithm = []
     for c in components:
         kind = asset_type(c)
         ref = c.get("bom-ref")
-        if kind == "related-crypto-material" and ref not in grouped:
-            # a key on its own (an SSH host key, a key file): the asset is the key
-            name = c.get("name") if isinstance(c.get("name"), str) and c.get("name").strip() else ref
-            for a in resolve(ref):
-                use(a, name, None)
-        elif kind is None and isinstance(ref, str):
+        if kind == "related-crypto-material":
+            m = _crypto(c, "relatedCryptoMaterialProperties") or {}
+            algs = resolve(m.get("algorithmRef"))
+            if not algs:
+                keys_without_algorithm.append(id(c))
+            elif ref not in grouped:
+                # a key on its own (an SSH host key, a key file): the asset is the key
+                for a in algs:
+                    use(a, name_of(c), None)
+        elif not is_crypto(c) and isinstance(ref, str):
             # an application, library or device that depends on an algorithm directly
-            name = c.get("name") if isinstance(c.get("name"), str) and c.get("name").strip() else ref
             for r in depends.get(ref, []):
                 for a in resolve(r):
                     if a not in used:
-                        use(a, name, None)
+                        use(a, name_of(c), None)
 
     rows = []
     crypto_total = 0
+    mc = meta.get("component")
+    subject = mc["name"] if isinstance(mc, dict) and isinstance(mc.get("name"), str) else ""
 
-    def add_row(asset, algorithm, usage, protocol, extra=None, why=None, label=""):
-        row = {"asset": notes.field(asset, "cbom")}
+    def add_row(place, algorithm, usage, protocol, extra=None, why=None, label=""):
+        # every asset is the importing host's: the document never chooses the host part
+        row = {"asset": "%s:%s" % (host, notes.field(place, "cbom"))}
         if algorithm:
             row["algorithm"] = notes.field(algorithm, "cbom")
         if usage in USAGES:
@@ -503,22 +579,27 @@ def pqc_cbom_import(cbom, hostname):
         row.update(extra or {})
         rows.append(row)
         if why:
-            notes.note("not_assessable", "cbom", label or asset, why)
+            notes.note("not_assessable", "cbom", label or place, why)
 
+    no_usage = "no usage: primitive and cryptoFunctions do not say what the algorithm is used for"
+    for where in malformed:
+        add_row(where, None, None, None, why="the entry is not a component object", label=where)
     for c in components:
-        kind = asset_type(c)
-        if kind is None:
+        if not is_crypto(c):
             continue
         crypto_total += 1
+        kind = asset_type(c)
         ref = c.get("bom-ref")
-        label = ref if isinstance(ref, str) else (c.get("name") if isinstance(c.get("name"), str) else "component")
+        label = name_of(c) if not (isinstance(ref, str) and ref) else ref
+        if kind in ("certificate", "protocol"):
+            continue   # its rows are its algorithms' rows; one that names none is in empty_groups, below
         if kind == "related-crypto-material":
-            m = _crypto(c, "relatedCryptoMaterialProperties") or {}
-            if m.get("type") in ("private-key", "public-key", "secret-key", "key") and not resolve(ref):
-                add_row("%s:%s" % (host, c.get("name") or label), None, None, None,
-                        why="key material names no algorithm", label=label)
-            continue
+            if id(c) in keys_without_algorithm:
+                add_row(name_of(c), None, None, None, why="key material names no algorithm", label=label)
+            continue   # otherwise its rows are its algorithm's rows, on this key or on its certificate
         if kind != "algorithm":
+            add_row(name_of(c), None, None, None,
+                    why="cryptoProperties.assetType is missing or is not one this import reads", label=label)
             continue
         props = _props(c)
         name = _algorithm_name(c)
@@ -526,18 +607,37 @@ def pqc_cbom_import(cbom, hostname):
         why = []
         if not name:
             why.append("the algorithm has no name")
-        if props.get("asset"):
-            # written by AAC's own export: the row's own asset, usage and protocol
+        own = props.get("asset")
+        place = None
+        if own is not None:
+            # written by AAC's own export: the row's own asset, usage and protocol. The asset is
+            # accepted only as an asset of the importing host, or of the document's subject (which
+            # is rewritten to the importing host)
+            for prefix in (host, subject):
+                if prefix and own.startswith(prefix + ":") and len(own) > len(prefix) + 1:
+                    place = own[len(prefix) + 1:]
+                    break
+            if place is None:
+                why.append("the aac:pqc:asset property does not name an asset of this host or of the subject of the document")
+        if place is not None:
             extra = {}
             if props.get("client_offered_pqc") in ("true", "false"):
                 extra["client_offered_pqc"] = props["client_offered_pqc"] == "true"
-            usage = props.get("usage") if props.get("usage") in USAGES else usage
-            if usage is None:
-                why.append("no usage: primitive and cryptoFunctions do not say what the algorithm is used for")
-            add_row(props["asset"], name, usage, props.get("protocol"), extra, "; ".join(why), label)
+            protocol = None
+            if "usage" in props:
+                usage = props["usage"] if props["usage"] in USAGES else None
+                if usage is None:
+                    why.append("the aac:pqc:usage property is not a usage the policy knows")
+            if "protocol" in props:
+                protocol = props["protocol"] if props["protocol"] in PROTOCOLS else None
+                if protocol is None:
+                    why.append("the aac:pqc:protocol property is not a protocol the policy knows")
+            if usage is None and "usage" not in props:
+                why.append(no_usage)
+            add_row(place, name, usage, protocol, extra, "; ".join(why), label)
             continue
         if usage is None:
-            why.append("no usage: primitive and cryptoFunctions do not say what the algorithm is used for")
+            why.append(no_usage)
         places = list(used.get(ref, [])) if isinstance(ref, str) else []
         if not places:
             ev = c.get("evidence")
@@ -547,38 +647,28 @@ def pqc_cbom_import(cbom, hostname):
                         places.append((occ["location"].strip(), None))
         if not places:
             places = [(label, None)]
-        for place, protocol in places:
-            add_row("%s:%s" % (host, place), name, usage, protocol, None, "; ".join(why), label)
+        for where, protocol in places:
+            add_row(where, name, usage, protocol, None, "; ".join(why), label)
 
     for name, protocol, kind in empty_groups:
-        crypto_ref = "%s:%s" % (host, name)
-        add_row(crypto_ref, None, None, protocol, why="the %s names no algorithm" % kind, label=name)
+        add_row(name, None, None, protocol, why="the %s names no algorithm" % kind, label=name)
 
-    meta = cbom.get("metadata") if isinstance(cbom.get("metadata"), dict) else {}
     mprops = _props(meta)
     lines = ["info|platform|cbom",
              "info|cbom_components|%d cryptographic of %d" % (crypto_total, len(components)),
-             "info|cbom_rows|%d" % len(rows)]
+             "info|cbom_rows|%d" % len(rows),
+             # information only: the mapper evaluates deadlines against the controller's date
+             "info|cbom_collected_on|" + collected]
     if isinstance(cbom.get("serialNumber"), str):
         lines.append("info|cbom_serial|" + notes.field(cbom["serialNumber"], "cbom"))
-    mc = meta.get("component")
-    subject = mc["name"] if isinstance(mc, dict) and isinstance(mc.get("name"), str) else ""
     if subject:
-        lines.append("info|cbom_subject|" + notes.field(mc["name"], "cbom"))
+        lines.append("info|cbom_subject|" + notes.field(subject, "cbom"))
     tools = meta.get("tools")
     tool_list = tools.get("components") if isinstance(tools, dict) else tools
     for t in tool_list if isinstance(tool_list, list) else []:
         if isinstance(t, dict) and isinstance(t.get("name"), str):
             lines.append("info|cbom_tool|" + notes.field(("%s %s" % (t["name"], t.get("version") or "")).strip(), "cbom"))
             break
-    date = ""
-    stamp = meta.get("timestamp")
-    if isinstance(stamp, str) and re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T|$)", stamp):
-        date = stamp[:10]
-    if re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$", mprops.get("assessment_date", "")):
-        date = mprops["assessment_date"]
-    if not date:
-        lines.append("info|cbom_collected_at|not stated")
     # host evidence and the TLS 1.3 measurement, as AAC's own export recorded them
     if mprops.get("host:openssl_version"):
         lines.append("openssl|" + notes.field(mprops["host:openssl_version"], "cbom"))
@@ -588,17 +678,20 @@ def pqc_cbom_import(cbom, hostname):
         lines.append("crypto_policy|" + notes.field(mprops["host:crypto_policy"], "cbom"))
     if mprops.get("host:fips_enabled") in ("true", "false"):
         lines.append("fips|" + ("1" if mprops["host:fips_enabled"] == "true" else "0"))
-    for p in meta.get("properties") or []:
+    for p in meta.get("properties") if isinstance(meta.get("properties"), list) else []:
         if isinstance(p, dict) and isinstance(p.get("value"), str) and isinstance(p.get("name"), str):
             for key, word in (("supported", "yes"), ("not_supported", "no"), ("unknown", "unknown")):
                 if p["name"] == NS + "tls_1_3:" + key:
                     asset = p["value"]
-                    # the mapper puts the importing host's name in front again
-                    asset = asset[len(subject) + 1:] if subject and asset.startswith(subject + ":") else asset
+                    # the mapper puts the importing host's name in front
+                    for prefix in (host, subject):
+                        if prefix and asset.startswith(prefix + ":"):
+                            asset = asset[len(prefix) + 1:]
+                            break
                     lines.append("tls13|%s|%s" % (notes.field(asset, "cbom"), word))
     lines.extend(notes.lines)
     lines.append("end:ok")
-    return _mark_unsafe({"rows": rows, "lines": lines, "assessment_date": date})
+    return _mark_unsafe({"rows": rows, "lines": lines})
 
 
 # ── pqc.ansible crypto_posture_snapshot ──────────────────────────────────────
@@ -626,10 +719,11 @@ def _temp_key_group(text):
     return parts[0]
 
 
-def pqc_snapshot_import(report):
+def pqc_snapshot_import(report, today=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
     """Collector lines from the pqc_crypto_report fact of pqc.ansible's crypto_posture_snapshot role.
 
-    Returns {"rows": [], "lines": [...], "assessment_date": "YYYY-MM-DD" or ""}. The lines are the
+    Returns {"rows": [], "lines": [...]}. A report that is undated, dated in the future or older
+    than max_age_days before today (the controller's date) gives no end:ok. The lines are the
     Linux collector's line protocol, so they go through pqc_collector_lines('linux') and the mapper
     like collected lines. The role's own risk and posture fields are not read: the policy decides.
     """
@@ -639,15 +733,15 @@ def pqc_snapshot_import(report):
             or not any(isinstance(report.get(k), list) for k in _SNAPSHOT_SECTIONS):
         n.note("not_read", "snapshot", "report",
                "not a pqc_crypto_report: no host, or none of its inventory sections is a list")
-        return _mark_unsafe({"rows": [], "lines": out + n.lines, "assessment_date": ""})
+        return _mark_unsafe({"rows": [], "lines": out + n.lines})
+    collected, reason = _collected_on(report.get("collected_at"), today, max_age_days)
+    if reason:
+        n.note("not_read", "snapshot", "report", reason)
+        return _mark_unsafe({"rows": [], "lines": out + n.lines})
 
     out.append("info|snapshot_subject|" + n.field(report["host"], "snapshot"))
-    date = ""
-    stamp = report.get("collected_at")
-    if isinstance(stamp, str) and re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T|$)", stamp):
-        date = stamp[:10]
-    else:
-        out.append("info|snapshot_collected_at|not stated")
+    # information only: the mapper evaluates deadlines against the controller's date
+    out.append("info|snapshot_collected_on|" + collected)
 
     version = str(report.get("openssl_version") or "").split()
     if len(version) >= 2 and version[0] == "OpenSSL":
@@ -724,7 +818,7 @@ def pqc_snapshot_import(report):
             ok = p.get("handshake_ok")
             out.append("tls13|tls:%s|%s" % (port, "yes" if ok is True else ("no" if ok is False else "unknown")))
 
-    return _mark_unsafe({"rows": [], "lines": out + n.lines + ["end:ok"], "assessment_date": date})
+    return _mark_unsafe({"rows": [], "lines": out + n.lines + ["end:ok"]})
 
 
 class FilterModule(object):

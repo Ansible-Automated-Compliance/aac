@@ -24,11 +24,17 @@
 #     note says why. It is never dropped and never counted as compliant.
 # The site's declarations (profile, attestations, migration plan, criticality)
 # come from the importing site as for any collected row, never from the file.
-# The assessment date is the document's own collection date, so a deadline is
-# evaluated against when the inventory was taken, not when it was imported.
+# The document is untrusted input:
+#   - its date never becomes the assessment date. Deadlines are evaluated against
+#     the controller's date (the mapper's default), so a document cannot move the
+#     deadline clock. The date it states is recorded in collector_info only
+#   - a document that is undated, dated in the future, or older than
+#     pqc_import_max_age_days (default 30) gives no end:ok: a stale inventory is
+#     not evaluated as if it were current
+#   - every imported asset is named <inventory_hostname>:<name>, whatever host the
+#     document names
 #
-# Sets pqc_raw (rc, stdout_lines in the line protocol), pqc_imported_rows and,
-# when the document states when it was collected, pqc_assessment_date.
+# Sets pqc_raw (rc, stdout_lines in the line protocol) and pqc_imported_rows.
 
 - name: Require the document to import
   ansible.builtin.assert:
@@ -47,21 +53,21 @@
   become: false
   when: (pqc_import_path | default('', true)) | length > 0
 
+- name: Refuse a maximum document age that is not a whole number of days
+  ansible.builtin.assert:
+    that:
+      - (pqc_import_max_age_days | default(30)) | string is match('^[0-9]{1,5}$')
+    fail_msg: "pqc_import_max_age_days must be a whole number of days (got {{ pqc_import_max_age_days | default(30) }})"
+
 - name: Turn the document into inventory rows and lines (names are copied; the policy classifies)
   vars:
     _doc: "{{ (pqc_import_file.content | b64decode | from_json) if pqc_import_file.content is defined else pqc_crypto_report }}"
-    _imp: "{{ (_doc | aac.pqc.pqc_cbom_import(inventory_hostname)) if pqc_platform_resolved == 'cbom' else (_doc | aac.pqc.pqc_snapshot_import) }}"
+    _today: "{{ now(utc=true, fmt='%Y-%m-%d') }}"
+    _max_age: "{{ pqc_import_max_age_days | default(30) | int }}"
+    _imp: "{{ (_doc | aac.pqc.pqc_cbom_import(inventory_hostname, _today, _max_age | int)) if pqc_platform_resolved == 'cbom' else (_doc | aac.pqc.pqc_snapshot_import(_today, _max_age | int)) }}"
   ansible.builtin.set_fact:
     pqc_raw:
       rc: 0
       # the snapshot's lines are the Linux collector's kinds, so the same parser renames them
       stdout_lines: "{{ _imp.lines if pqc_platform_resolved == 'cbom' else (_imp.lines | aac.pqc.pqc_collector_lines('linux')) }}"
     pqc_imported_rows: "{{ _imp.rows }}"
-    pqc_import_collected_on: "{{ _imp.assessment_date }}"
-
-- name: Evaluate deadlines against the date the document says it was collected
-  ansible.builtin.set_fact:
-    pqc_assessment_date: "{{ pqc_import_collected_on }}"
-  when:
-    - pqc_assessment_date is not defined
-    - pqc_import_collected_on | length > 0

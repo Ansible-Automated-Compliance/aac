@@ -135,5 +135,7 @@ What is asserted: schema validity; that the export copies the policy's verdict a
 that it refuses a collector that did not finish; the round trip (same `input.pqc`, same report);
 what the CycloneDX fields alone carry; that declarations in a document are not read; that an
 incomplete asset reaches the policy as a malformed row and the result is not compliant; that a
-document that is not a CycloneDX 1.6 BOM gives no inventory; and that hostile text is never
-evaluated.
+document that is not a CycloneDX 1.6 BOM gives no inventory; that hostile text is never
+evaluated; that a document's date never becomes the assessment date and an undated, future or
+too-old document is refused; that every imported asset is bound to the importing host; and that
+every cryptographic component gives at least one row.
