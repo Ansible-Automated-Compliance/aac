@@ -32,10 +32,11 @@
 # the URL and the variables.
 #
 # What the API names is not connected to blindly. An endpoint from an API record is read only
-# inside pqc_aap_allowed_endpoints (domain suffixes and address ranges; unset: the platform
-# host, its parent domain, and the hosts named in the variables above), at most
-# pqc_aap_max_endpoints of them (default 64). A loopback, link-local or cloud metadata address
-# is never read, whoever names it. Each refusal is a not_read note and an `unreadable` row. A
+# inside pqc_aap_allowed_endpoints (domain suffixes and address ranges; unset: exactly the
+# platform host and the hosts named in the variables above, so a deployment with more than one
+# node sets it), at most pqc_aap_max_endpoints of them (default 64). A loopback, link-local or
+# cloud metadata address is never read, whoever names it and in whatever IPv6 form. A name is
+# resolved once, by the plan; the reader is given that address and the name for the handshake. Each refusal is a not_read note and an `unreadable` row. A
 # path the platform records as having no TLS (http URL, is_service_https false, receptor
 # protocol ws) is a `plaintext` row for the policy to evaluate. The
 # credentials list is read for the names of the input fields that are set, nothing else: the

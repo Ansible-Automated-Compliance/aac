@@ -255,15 +255,29 @@ fragment.
 |---|---|---|
 | Inside `pqc_aap_allowed_endpoints`: domain suffixes (`example.com` covers the name and everything under it) and address ranges (CIDR). A name is covered by a range only when every address it resolves to is inside it | endpoints taken from the API | `not_read` note and an `unreadable` row |
 | At most `pqc_aap_max_endpoints` (default 64) | endpoints taken from the API | the same, for as many again; then one `truncated` note with the count |
-| Never a loopback, link-local, unspecified, multicast or cloud metadata address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`), by address or by a name that resolves to one | every endpoint, including the platform URL and the ones the operator names | `not_read` note and an `unreadable` row |
+| Never a loopback, link-local, unspecified, multicast or cloud metadata address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`), by address, by a name that resolves to one, or inside an IPv6 form that carries one (IPv4-mapped, IPv4-compatible, NAT64 `64:ff9b::/96` and `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`) | every endpoint, including the platform URL and the ones the operator names | `not_read` note and an `unreadable` row |
+| A name must resolve when the plan is made | every endpoint | the same |
 
-When `pqc_aap_allowed_endpoints` is not set, the allowlist is the platform host, its parent domain
-(`aap.example.com` gives `example.com`; a registry suffix such as `co.uk` is never taken), and the
-hosts named in `pqc_aap_database_host` and `pqc_aap_extra_endpoints`. **Service nodes and mesh
-instances registered by IP address are therefore not read until their range is listed.** When the
-variable is set, it replaces that default. What was in force is stored in
-`collector_info.aap_allowed_endpoints`. Names are resolved once, when the plan is made, and again
-by the reader when it connects; a name whose answer changes between the two is not covered.
+**The address that is checked is the address that is read.** Each name is resolved once, when the
+plan is made. Every address it resolves to must pass the rules above; the reader is then given the
+first of them as a literal address and never resolves the name itself. The name is used only as
+the TLS server name in the handshake and in the asset label. `collector_info.aap_pinned_addresses`
+records which address each name was read at.
+
+**A deployment with more than one node must set `pqc_aap_allowed_endpoints` for its nodes to be
+read.** When the variable is not set, the allowlist is exactly the platform host and the hosts
+named in `pqc_aap_database_host` and `pqc_aap_extra_endpoints`. Nothing is inferred from the
+platform host: not its parent domain, not its subdomains. Every service node and mesh instance the
+API names outside the allowlist is an `unreadable` row with a `not_read` note, never silence, so a
+first run without the variable shows each node that still has to be allowed. List the domain the
+nodes are under, or their address range:
+
+```yaml
+pqc_aap_allowed_endpoints: ["example.com", "192.0.2.0/24"]
+```
+
+When the variable is set, it replaces the default. What was in force is stored in
+`collector_info.aap_allowed_endpoints`.
 
 | Connection path | How the endpoint is found | What is read |
 |---|---|---|

@@ -837,15 +837,19 @@ def pqc_aap_token_target(url, job_id, controller_host):
 
 
 def _aap_resolve(host):
-    """The addresses a host name resolves to here, [] when it does not resolve. One lookup per
-    planned host, so a name that points at an address that is never read is refused before any
-    connection. (The reader resolves the name again when it connects; a name whose answer changes
-    between the two is not covered.)"""
+    """The addresses a host name resolves to here, in the resolver's order; [] when it does not
+    resolve. Called once per planned name. The plan then hands the reader the address, so the
+    name is not resolved again and the address that was checked is the one connected to."""
     import socket
+    out = []
     try:
-        return sorted(set(x[4][0].split("%")[0] for x in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)))
+        for x in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM):
+            a = x[4][0].split("%")[0]
+            if a not in out:
+                out.append(a)
     except (OSError, UnicodeError):
         return []
+    return out
 
 
 def _aap_addresses(host):
@@ -865,18 +869,44 @@ def _aap_addresses(host):
     return out, False
 
 
+def _aap_embedded(ip):
+    """The address, and every IPv4 address an IPv6 address carries inside it, so that a
+    transition form of a refused address is refused too: IPv4-mapped (::ffff:a.b.c.d),
+    IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/96 and the local-use 64:ff9b:1::/48, read in
+    both RFC 6052 layouts), 6to4 (2002::/16) and Teredo (2001::/32: server and client)."""
+    import ipaddress
+    found = [ip]
+    if ip.version != 6:
+        return found
+    n = int(ip)
+    v4 = lambda value: ipaddress.IPv4Address(value & 0xFFFFFFFF)   # noqa: E731
+    if ip.ipv4_mapped is not None:
+        found.append(ip.ipv4_mapped)
+    if n >> 32 == 0 and n > 1:
+        found.append(v4(n))
+    if ip in ipaddress.ip_network("64:ff9b::/96"):
+        found.append(v4(n))
+    if ip in ipaddress.ip_network("64:ff9b:1::/48"):
+        found.append(v4(n))
+        found.append(v4((((n >> 64) & 0xFFFF) << 16) | ((n >> 40) & 0xFFFF)))
+    if ip.sixtofour is not None:
+        found.append(ip.sixtofour)
+    if ip.teredo is not None:
+        found.extend(ip.teredo)
+    return found
+
+
 def _aap_never_read(host, addresses):
     import ipaddress
     name = host.lower().rstrip(".")
     if name in _AAP_REFUSED_NAMES or name.endswith(".localhost"):
         return True
-    for ip in addresses:
-        if ip.version == 6 and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
-            return True
-        if any(ip == ipaddress.ip_address(x) for x in _AAP_METADATA_ADDRESSES):
-            return True
+    for outer in addresses:
+        for ip in _aap_embedded(outer):
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+                return True
+            if any(ip == ipaddress.ip_address(x) for x in _AAP_METADATA_ADDRESSES):
+                return True
     return False
 
 
@@ -899,19 +929,6 @@ def _aap_allowlist(entries, out):
     return domains, nets
 
 
-def _aap_default_domains(host):
-    """The platform host, and its parent domain when that is a domain of the site: at least two
-    labels, and not a country-code registry suffix in the co.uk / com.au form. Anything wider
-    is the operator's to state in pqc_aap_allowed_endpoints."""
-    labels = host.split(".")
-    out = [host]
-    if len(labels) >= 3 and not host.startswith("[") and not re.match(r"^[0-9.]+$", host):
-        parent = labels[1:]
-        if not (len(parent) == 2 and len(parent[1]) == 2 and len(parent[0]) <= 3):
-            out.append(".".join(parent))
-    return out
-
-
 def pqc_aap_plan(api_results, settings):
     """What to read for one Ansible Automation Platform deployment.
 
@@ -921,16 +938,20 @@ def pqc_aap_plan(api_results, settings):
     read_mesh, database_host, database_port, extra_endpoints ([{role, host, port, starttls}]),
     allowed_endpoints (domain suffixes and address ranges), max_endpoints.
 
-    Returns {"endpoints": [{"host", "ports": ["443", "5432/postgres"], "roles": {"443": "gateway"}}],
-             "lines": [...]}: the TLS endpoints, grouped by host for the endpoint reader, and
-    the lines that need no connection (what the API said, and what is not read).
+    Returns {"endpoints": [{"host", "connect", "servername", "ports": ["443", "5432/postgres"],
+                            "roles": {"443": "gateway"}}], "lines": [...]}: the TLS endpoints,
+    grouped by host for the endpoint reader, and the lines that need no connection (what the API
+    said, and what is not read). `host` labels the asset. `connect` is the ONE address the reader
+    connects to: the literal, or the first address the name resolved to here, after every address
+    it resolved to passed the checks below. `servername` is the name to ask for in the handshake.
+    The reader is never given a name to resolve, so the address checked is the address read.
     DISCOVERY ONLY. Nothing here says whether an endpoint or an algorithm is acceptable.
 
     What the API names is data, not an instruction to connect. An endpoint that comes from an API
     record is read only when it is inside the allowlist (pqc_aap_allowed_endpoints; unset, the
-    platform host, its parent domain and the hosts the operator named) and under the limit
-    (max_endpoints). No endpoint, from any source, is read at a loopback, link-local or cloud
-    metadata address. Each refusal is a not_read note AND an inventory row whose algorithm is
+    platform host and the hosts the operator named, each exactly, and nothing inferred) and under
+    the limit (max_endpoints). No endpoint, from any source, is read at a loopback, link-local or
+    cloud metadata address, in any IPv6 form that carries one, or by a name that does not resolve. Each refusal is a not_read note AND an inventory row whose algorithm is
     `unreadable`, so a path that was not read reaches the policy. A path the platform itself
     records as having no TLS (an http platform URL, is_service_https false, receptor protocol ws)
     is an inventory row whose algorithm is `plaintext` beside its note: the fact is stated, the
@@ -962,11 +983,12 @@ def pqc_aap_plan(api_results, settings):
         domains, nets = _aap_allowlist(stated, out)
         exact = set()
     else:
-        domains, nets = (_aap_default_domains(url[1]) if url else []), []
+        domains, nets = [], []
         exact = set(x.strip().lower() for x in named if x.strip())
     if url:
         exact.add(url[1])
     looked_up = {}
+    pinned = {}
 
     def addresses(host):
         if host not in looked_up:
@@ -1014,9 +1036,15 @@ def pqc_aap_plan(api_results, settings):
             out.note("not_read", "endpoint", "tls:" + where, plaintext)
             out.add("tls|%s|plaintext|none" % where)
             return
-        if _aap_never_read(host, addresses(host)[0]):
+        ips, literal = addresses(host)
+        if _aap_never_read(host, ips):
             out.note("not_read", "endpoint", "tls:" + where,
                      "refused: a loopback, link-local or cloud metadata address is never read")
+            out.add("tls|%s|unreadable|unknown" % where)
+            return
+        if not ips:
+            out.note("not_read", "endpoint", "tls:" + where,
+                     "refused: the name does not resolve from the execution environment, so there is no checked address to read")
             out.add("tls|%s|unreadable|unknown" % where)
             return
         if source == "api" and not allowed(host):
@@ -1024,6 +1052,8 @@ def pqc_aap_plan(api_results, settings):
                      "refused: the API names it and it is not inside pqc_aap_allowed_endpoints")
             out.add("tls|%s|unreadable|unknown" % where)
             return
+        pinned[host] = (host if literal else ("[%s]" % ips[0] if ips[0].version == 6 else str(ips[0])),
+                        "" if literal else host)
         ports = hosts.setdefault(host, {})
         spec, roles = ports.setdefault(str(port), [starttls, []])
         if role not in roles:
@@ -1137,10 +1167,15 @@ def pqc_aap_plan(api_results, settings):
         out.note("truncated", "aap", "endpoints", "%d more endpoints from the API are over the limit and are not listed" % (state["over"] - limit))
     out.add("info|aap_allowed_endpoints|%s" % (", ".join(sorted(set(domains) | set(str(n) for n in nets) | exact)) or "none"))
 
+    names = ["%s=%s" % (h, pinned[h][0]) for h in hosts if pinned[h][1]]
+    if names:
+        out.add("info|aap_pinned_addresses|%s" % ", ".join(names))
     endpoints = []
     for host, ports in hosts.items():
         endpoints.append({
             "host": host,
+            "connect": pinned[host][0],
+            "servername": pinned[host][1],
             "ports": [p + ("/" + v[0] if v[0] else "") for p, v in ports.items()],
             "roles": dict((p, "+".join(v[1])) for p, v in ports.items()),
         })

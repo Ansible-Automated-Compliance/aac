@@ -897,7 +897,10 @@ def test_endpoint_shell_block_survives_ansible_argument_splitting_and_runs_on_th
     assert res.returncode == 0, res.stderr[-1500:]
     assert tasks[1]["delegate_to"] == "localhost" and tasks[1]["become"] is False
     # the host and ports reach the shell only after the assert in front of it
-    assert "ansible.builtin.assert" in tasks[0] and len(tasks[0]["ansible.builtin.assert"]["that"]) == 3
+    assert "ansible.builtin.assert" in tasks[0] and len(tasks[0]["ansible.builtin.assert"]["that"]) == 4
+    # a caller that has resolved and checked the address passes the name for the handshake only
+    assert tasks[1]["environment"]["PQC_EP_SNI"] == "{{ _pqc_ep_sni }}"
+    assert 'xtra="$sni -starttls ${spec#*/}"' in tasks[1]["shell"] and "-servername $PQC_EP_SNI" in tasks[1]["shell"]
 
 
 def test_endpoint_rows_cover_tls_starttls_and_ssh_with_no_host_block(tmp_path):
@@ -949,8 +952,21 @@ def _aap_api():
 
 # No DNS in a unit test: the names the tests use resolve from this table, anything else to nothing.
 AAP_DNS = {"rebind.example.com": ["127.0.0.1"], "meta.example.com": ["169.254.169.254"],
-           "inside.example.net": ["192.0.2.77"], "split.example.net": ["192.0.2.78", "198.51.100.9"]}
-plugin._aap_resolve = lambda host: AAP_DNS.get(host, [])
+           "mixed.example.com": ["192.0.2.60", "127.0.0.1"], "nat64.example.com": ["64:ff9b::7f00:1"],
+           "inside.example.net": ["192.0.2.77"], "split.example.net": ["192.0.2.78", "198.51.100.9"],
+           "aap.example.com": ["192.0.2.10", "192.0.2.110"], "db.example.com": ["2001:db8::5432"]}
+
+
+def _aap_dns(host):
+    """Every other placeholder name resolves to one documentation address; gone.* does not resolve."""
+    if host in AAP_DNS:
+        return AAP_DNS[host]
+    if host.startswith("gone.") or not host.endswith((".example.com", ".example.net")):
+        return []
+    return ["192.0.2.250"]
+
+
+plugin._aap_resolve = _aap_dns
 
 
 def _aap_plan(api=None, **settings):
@@ -1050,6 +1066,12 @@ def test_aap_without_a_token_reads_the_url_and_the_variables_and_says_so():
     assert [(e["host"], e["ports"]) for e in plan["endpoints"]] == [
         ("aap.example.com", ["443"]), ("db.example.com", ["5432/postgres"]), ("192.0.2.50", ["8443"]),
         ("hop9.example.com", ["27199"])]
+    # the reader is given the checked address; the name is kept for the handshake and the asset
+    assert [(e["connect"], e["servername"]) for e in plan["endpoints"]] == [
+        ("192.0.2.10", "aap.example.com"), ("[2001:db8::5432]", "db.example.com"), ("192.0.2.50", ""),
+        ("192.0.2.250", "hop9.example.com")]
+    assert ("info|aap_pinned_addresses|aap.example.com=192.0.2.10, db.example.com=[2001:db8::5432], "
+            "hop9.example.com=192.0.2.250") in plan["lines"]
     assert "not_read|aap|api|no API token, aap_token is not set: endpoints come from the URL and the variables only" in plan["lines"]
     assert "not_read|aap|hub endpoint|the host, port or STARTTLS protocol on record is not one the reader accepts" in plan["lines"]
     assert "not_read|aap|extra endpoint|an entry of pqc_aap_extra_endpoints is not a mapping" in plan["lines"]
@@ -1254,28 +1276,89 @@ def _planned_hosts(plan):
     return [e["host"] for e in plan["endpoints"]]
 
 
-def test_aap_default_allowlist_is_the_platform_domain_and_what_the_operator_named():
-    api = _aap_with_nodes(["controller1.example.com", "controller.example.net", "192.0.2.40", "db.example.com",
-                           "aap.example.com.example.net"])
+def test_aap_default_allowlist_is_the_exact_platform_host_and_what_the_operator_named():
+    # nothing is inferred: not a parent domain, not a sibling, not a subdomain of the platform host
+    api = _aap_with_nodes(["controller1.example.com", "sub.aap.example.com", "controller.example.net", "192.0.2.40",
+                           "db.example.com", "aap.example.com", "aap.example.com.example.net"])
     plan = _aap_plan(api, allowed_endpoints=[])
-    assert _planned_hosts(plan) == ["aap.example.com", "controller1.example.com", "db.example.com"]
-    for host in ("controller.example.net", "192.0.2.40", "aap.example.com.example.net"):
+    assert [(e["host"], e["ports"]) for e in plan["endpoints"]] == [
+        ("aap.example.com", ["443", "8443"]), ("db.example.com", ["8443", "5432/postgres"])]
+    for host in ("controller1.example.com", "sub.aap.example.com", "controller.example.net", "192.0.2.40",
+                 "aap.example.com.example.net"):
         assert ("not_read|endpoint|tls:controller:%s:8443|refused: the API names it and it is not inside "
                 "pqc_aap_allowed_endpoints" % host) in plan["lines"]
         assert "tls|controller:%s:8443|unreadable|unknown" % host in plan["lines"]   # refused, and on record as a row
     info = dict(l.split("|")[1:3] for l in plan["lines"] if l.startswith("info|"))
-    assert info["aap_allowed_endpoints"] == "aap.example.com, db.example.com, example.com"
-    # a registry suffix is never taken as the site's domain
-    assert plugin._aap_default_domains("aap.co.uk") == ["aap.co.uk"]
-    assert plugin._aap_default_domains("example.co.uk") == ["example.co.uk"]
-    assert plugin._aap_default_domains("aap.example.co.uk") == ["aap.example.co.uk", "example.co.uk"]
-    assert plugin._aap_default_domains("192.0.2.10") == ["192.0.2.10"]
+    assert info["aap_allowed_endpoints"] == "aap.example.com, db.example.com"
+    assert not hasattr(plugin, "_aap_default_domains")
+    # the shipped fixture, with no allowlist: every node outside it is an unreadable row, never silence
+    plan = _aap_plan(allowed_endpoints=[])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    lines = _aap_lines(plan, skip=())
+    assert len([l for l in lines if l.endswith("|unreadable|unknown")]) == 8
+    assert lines[-2] == "info|aap_endpoints|12 connection paths on record, 2 hosts read, 2 hosts answered on at least one port"
+
+
+def test_aap_the_address_checked_is_the_address_connected_to():
+    yaml = pytest.importorskip("yaml")
+    plan = _aap_plan(_aap_with_nodes(["controller1.example.com", "192.0.2.40", "2001:db8::45"]),
+                     allowed_endpoints=["example.com", "192.0.2.0/24", "2001:db8::/32"])
+    by = {e["host"]: e for e in plan["endpoints"]}
+    assert (by["controller1.example.com"]["connect"], by["controller1.example.com"]["servername"]) == (
+        "192.0.2.250", "controller1.example.com")
+    assert (by["192.0.2.40"]["connect"], by["192.0.2.40"]["servername"]) == ("192.0.2.40", "")
+    assert (by["[2001:db8::45]"]["connect"], by["[2001:db8::45]"]["servername"]) == ("[2001:db8::45]", "")
+    # no endpoint leaves the plan with a name for the reader to resolve
+    import ipaddress
+    for e in _aap_plan()["endpoints"] + plan["endpoints"]:
+        ipaddress.ip_address(e["connect"].strip("[]"))
+    one = yaml.safe_load((REPO / "ansible" / "tasks" / "collect_pqc_aap_endpoint.yml").read_text())
+    assert one[0]["vars"]["pqc_endpoint_host"] == "{{ pqc_aap_ep.connect }}"
+    assert one[0]["vars"]["pqc_endpoint_servername"] == "{{ pqc_aap_ep.servername }}"
+    # the asset keeps the name
+    lines = lines_for({"plan": plan, "reads": [_aap_read("controller1.example.com", ["8443"])], "ssh_client": None}, "aap")
+    assert "tls|controller:controller1.example.com:8443|X25519|TLSv1.3|refused" in lines
+
+
+def test_aap_name_that_does_not_resolve_is_refused_and_on_record():
+    api = _aap_with_nodes(["gone.example.com"])
+    plan = _aap_plan(api, database_host="gone.example.net",
+                     extra_endpoints=[{"role": "hub", "host": "gone.hub.example.com", "port": 443}])
+    assert _planned_hosts(plan) == ["aap.example.com"]
+    why = "refused: the name does not resolve from the execution environment, so there is no checked address to read"
+    for asset in ("controller:gone.example.com:8443", "database:gone.example.net:5432", "hub:gone.hub.example.com:443"):
+        assert "not_read|endpoint|tls:%s|%s" % (asset, why) in plan["lines"]
+        assert "tls|%s|unreadable|unknown" % asset in plan["lines"]
+    # every address a name resolves to is checked, not only the one that would be used
+    plan = _aap_plan(_aap_with_nodes(["mixed.example.com", "nat64.example.com"]))
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    assert len([l for l in plan["lines"] if l.endswith("cloud metadata address is never read")]) == 2
+
+
+@pytest.mark.parametrize("address, carried", [
+    ("64:ff9b::7f00:1", "127.0.0.1"), ("64:ff9b::a9fe:a9fe", "169.254.169.254"),          # NAT64, well-known prefix
+    ("64:ff9b:1::a9fe:a9fe", "169.254.169.254"), ("64:ff9b:1:a9fe:a9:fe00::", "169.254.169.254"),  # local-use, both layouts
+    ("2002:7f00:1::1", "127.0.0.1"), ("2002:a9fe:a9fe::", "169.254.169.254"),             # 6to4
+    ("2001:0:7f00:1::1", "127.0.0.1"), ("2001:0:c000:201:0:0:5601:5601", "169.254.169.254"),  # Teredo server, client
+    ("::7f00:1", "127.0.0.1"), ("::a9fe:a9fe", "169.254.169.254"),                         # IPv4-compatible
+    ("::ffff:6464:64c8", "100.100.100.200"), ("64:ff9b::c000:c0", "192.0.0.192"),
+])
+def test_aap_ipv6_forms_that_carry_a_refused_ipv4_address_are_refused(address, carried):
+    import ipaddress
+    assert ipaddress.ip_address(carried) in plugin._aap_embedded(ipaddress.ip_address(address))
+    plan = _aap_plan(_aap_with_nodes([address]), allowed_endpoints=["::/0", "0.0.0.0/0"],
+                     extra_endpoints=[{"role": "hub", "host": address, "port": 443}])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    assert len([l for l in plan["lines"] if l.endswith("cloud metadata address is never read")]) == 2
+    # the same forms around an ordinary address are read
+    assert _planned_hosts(_aap_plan(_aap_with_nodes(["64:ff9b::c000:228", "2002:c000:228::1"]),
+                                    allowed_endpoints=["::/0"]))[1:3] == ["[64:ff9b::c000:228]", "[2002:c000:228::1]"]
 
 
 def test_aap_operator_allowlist_takes_domains_and_address_ranges():
     api = _aap_with_nodes(["controller.example.net", "192.0.2.40", "198.51.100.7", "inside.example.net",
                            "split.example.net", "controller1.example.com", "2001:db8::45"])
-    plan = _aap_plan(api, allowed_endpoints=[".example.net", "192.0.2.0/24", "2001:db8::/32", "not a range!"])
+    plan = _aap_plan(api, allowed_endpoints=[".example.net", "192.0.2.0/26", "2001:db8::/32", "not a range!"])
     # example.com is no longer implied; split.example.net is allowed by its domain
     assert _planned_hosts(plan) == ["aap.example.com", "controller.example.net", "192.0.2.40", "inside.example.net",
                                     "split.example.net", "[2001:db8::45]", "db.example.com"]

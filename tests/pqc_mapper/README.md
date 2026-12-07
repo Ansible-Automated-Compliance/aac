@@ -43,7 +43,8 @@ inventory rows of which 64 are SSH client settings, 56 quantum-vulnerable and 8 
 the federal profile (the two `unreadable` rows, the two `plaintext` rows and four `webauthn-sk-*`
 names the OpenSSH 10 client lists). Further tests cover where the token may be sent, the endpoint
 allowlist, the addresses that are never read and the limit on endpoints taken from the API; names
-resolve from a table in the test module, not from DNS.
+resolve from a table in the test module, not from DNS. The plan hands the reader the address it
+checked, and the tests assert that no planned endpoint carries a name to resolve.
 
 ## Endpoint: TLS, STARTTLS and SSH read over the network
 
