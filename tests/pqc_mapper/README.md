@@ -109,3 +109,45 @@ The parser and mapper tests run in the repository's Python test workflow. The
 policy tests need `opa` and a library checkout whose PQC policy carries the
 required-profile / `tls_1_3_supported` contract; without them they are skipped
 with that reason.
+
+## CycloneDX 1.6 CBOM export and import
+
+`test_pqc_cbom.py`: every collector fixture above is exported as a CBOM, validated, imported again
+and rendered through the mapper; the policy input and the policy result must be the same.
+
+```
+collector fixture -> mapper -> aac.pqc.pqc_cbom_export -> CBOM
+  -> aac.pqc.pqc_cbom_import -> mapper (pqc_imported_rows) -> OPA
+```
+
+- `schema/` holds `bom-1.6.schema.json`, `spdx.schema.json` and `jsf-0.82.schema.json`, copied
+  unchanged from the CycloneDX specification repository (`github.com/CycloneDX/specification`,
+  `schema/`, fetched 2026-12-07; Apache License 2.0, as the schema's own `$comment` states). With
+  `jsonschema` installed the export is validated against them; without it the same tests assert
+  the required structure by hand, so nothing is skipped.
+- `fixtures/cbom_other_tool.json` stands for a CBOM from another tool. It was **written from the
+  schema**, not produced by a tool. It holds complete assets and five the importer cannot assess.
+- `fixtures/pqc_ansible_snapshot.json` is a `pqc_crypto_report` in the shape the pqc.ansible
+  `crypto_posture_snapshot` role sets. It was **written from that role's task files** (commit
+  `c3f4051c`), not captured from a host.
+
+- `captured/pqc_ansible_crypto_report_rhel10.json` and `captured/pqc_ansible_cbom_rhel10.json` are
+  **real output, sanitised**: the pqc.ansible role and its `generate_cbom` module (commit
+  `c3f4051c`) run as an AAP job on a RHEL 10.2 host on 2026-12-07. The host name is
+  `host.example.com`, the SSH key fingerprints are fake, the serial number is fixed and the
+  bom-refs that are not hashes of an algorithm name are renumbered. Nothing else was changed.
+  Through the mapper and the policy (federal profile): 48 rows from the report, none unrecognised;
+  31 rows from the CBOM, 6 malformed and 1 unrecognised.
+- Five tests run `ansible/tasks/collect_pqc_import_facts.yml` and the mapper with
+  `python -m ansible playbook` on `localhost` (local connection, these documents only): the inline
+  `pqc_import_document`, the fact, the one-source rule, and a hostile document whose template text
+  must not run.
+
+What is asserted: schema validity; that the export copies the policy's verdict and computes none;
+that it refuses a collector that did not finish; the round trip (same `input.pqc`, same report);
+what the CycloneDX fields alone carry; that declarations in a document are not read; that an
+incomplete asset reaches the policy as a malformed row and the result is not compliant; that a
+document that is not a CycloneDX 1.6 BOM gives no inventory; that hostile text is never
+evaluated; that a document's date never becomes the assessment date and an undated, future or
+too-old document is refused; that every imported asset is bound to the importing host; and that
+every cryptographic component gives at least one row.

@@ -1,0 +1,164 @@
+{
+  "_comment": "REAL OUTPUT, SANITISED: the pqc_crypto_report fact set by the crypto_posture_snapshot role of github.com/ansible-tmm/pqc.ansible (commit c3f4051c), run as an AAP job on a RHEL 10.2 host on 2026-12-07. Sanitised: the host name is host.example.com and the SSH key fingerprints are fake. Nothing else was changed.",
+  "host": "host.example.com",
+  "collected_at": "2026-12-07T21:19:25Z",
+  "openssl_packages": {
+    "openssl": [
+      {
+        "name": "openssl",
+        "version": "3.5.5",
+        "release": "6.el10_2",
+        "epoch": 1,
+        "arch": "x86_64",
+        "source": "rpm"
+      }
+    ],
+    "openssl-libs": [
+      {
+        "name": "openssl-libs",
+        "version": "3.5.5",
+        "release": "6.el10_2",
+        "epoch": 1,
+        "arch": "x86_64",
+        "source": "rpm"
+      }
+    ]
+  },
+  "openssl_version": "OpenSSL 3.5.5 27 Jan 2026 (Library: OpenSSL 3.5.5 27 Jan 2026)",
+  "openssl_version_rc": "0",
+  "openssl_tls1_3_groups": "secp256r1:secp384r1:secp521r1:x25519:x448:brainpoolP256r1tls13:brainpoolP384r1tls13:brainpoolP512r1tls13:ffdhe2048:ffdhe3072:ffdhe4096:ffdhe6144:ffdhe8192:MLKEM512:MLKEM768:MLKEM1024:SecP256r1MLKEM768:X25519MLKEM768:SecP384r1MLKEM1024",
+  "openssl_tls1_3_groups_rc": "0",
+  "openssl_kem_algorithms": "  { 1.2.840.113549.1.1.1, 2.5.8.1.1, RSA, rsaEncryption } @ default\n  { 1.2.840.10045.2.1, EC, id-ecPublicKey } @ default\n  { 1.3.101.110, X25519 } @ default\n  { 1.3.101.111, X448 } @ default\n  { 2.16.840.1.101.3.4.4.1, id-alg-ml-kem-512, ML-KEM-512, MLKEM512 } @ default\n  { 2.16.840.1.101.3.4.4.2, id-alg-ml-kem-768, ML-KEM-768, MLKEM768 } @ default\n  { 2.16.840.1.101.3.4.4.3, id-alg-ml-kem-1024, ML-KEM-1024, MLKEM1024 } @ default\n  X25519MLKEM768 @ default\n  X448MLKEM1024 @ default\n  SecP256r1MLKEM768 @ default\n  SecP384r1MLKEM1024 @ default",
+  "openssl_kem_algorithms_rc": "0",
+  "openssl_providers": "Providers:\n  default\n    name: OpenSSL Default Provider\n    version: 3.5.5\n    status: active",
+  "openssl_providers_rc": "0",
+  "os_release": {
+    "present": true,
+    "id": "rhel",
+    "id_like": "centos fedora",
+    "name": "Red Hat Enterprise Linux",
+    "version_id": "10.2",
+    "pretty_name": "Red Hat Enterprise Linux 10.2 (Coughlan)"
+  },
+  "web_servers": {
+    "nginx": {
+      "present": false,
+      "protocol_lines": []
+    },
+    "httpd": {
+      "present": false,
+      "protocol_lines": []
+    }
+  },
+  "tls13_probes": [
+    {
+      "port": "8443",
+      "handshake_ok": true,
+      "protocol": "TLSv1.3",
+      "cipher": "TLS_AES_256_GCM_SHA384",
+      "key_exchange": "X25519MLKEM768",
+      "key_exchange_risk": "hybrid"
+    }
+  ],
+  "rpm_pq": {
+    "rpm_present": true,
+    "rpm_version": "RPM version 4.19.1.1",
+    "query_lines": [
+      "package dnf-plugin-multisig is not installed",
+      "package python3-dnf-plugin-multisig is not installed",
+      "package pqrpm is not installed"
+    ],
+    "pqrpm_rpmkeys": false
+  },
+  "crypto_policy": {
+    "profile": "DEFAULT",
+    "fips_enabled": false,
+    "fips_output": "",
+    "local_overrides": [],
+    "backends": [
+      {
+        "name": "openssl",
+        "path": "/etc/crypto-policies/back-ends/openssl.config",
+        "present": false,
+        "posture": "absent"
+      },
+      {
+        "name": "openssh",
+        "path": "/etc/crypto-policies/back-ends/openssh.config",
+        "present": true,
+        "posture": "hybrid"
+      },
+      {
+        "name": "gnutls",
+        "path": "/etc/crypto-policies/back-ends/gnutls.config",
+        "present": true,
+        "posture": "hybrid"
+      },
+      {
+        "name": "nss",
+        "path": "/etc/crypto-policies/back-ends/nss.config",
+        "present": true,
+        "posture": "hybrid"
+      },
+      {
+        "name": "java",
+        "path": "/etc/crypto-policies/back-ends/java.config",
+        "present": true,
+        "posture": "classical"
+      }
+    ]
+  },
+  "ssh_host_keys": [
+    {
+      "path": "/etc/ssh/ssh_host_rsa_key.pub",
+      "bits": "3072",
+      "fingerprint": "SHA256:FAKEFINGERPRINT1FAKEFINGERPRINT1FAKEFINGERP",
+      "algorithm": "RSA",
+      "risk": "classical"
+    },
+    {
+      "path": "/etc/ssh/ssh_host_ecdsa_key.pub",
+      "bits": "256",
+      "fingerprint": "SHA256:FAKEFINGERPRINT2FAKEFINGERPRINT2FAKEFINGERP",
+      "algorithm": "ECDSA",
+      "risk": "classical"
+    },
+    {
+      "path": "/etc/ssh/ssh_host_ed25519_key.pub",
+      "bits": "256",
+      "fingerprint": "SHA256:FAKEFINGERPRINT3FAKEFINGERPRINT3FAKEFINGERP",
+      "algorithm": "ED25519",
+      "risk": "classical"
+    }
+  ],
+  "sshd_first_kex": {
+    "name": "mlkem768x25519-sha256",
+    "posture": "hybrid"
+  },
+  "system_certificates": [],
+  "nss_certificates": [],
+  "java_certificates": [],
+  "tls_services": [
+    {
+      "port": "8443",
+      "protocol": "TLSv1.3",
+      "cipher": "TLS_AES_256_GCM_SHA384",
+      "key_exchange": "X25519MLKEM768",
+      "key_exchange_risk": "hybrid",
+      "peer_signature": "mldsa65",
+      "server_signature": "unknown"
+    }
+  ],
+  "nginx_present": false,
+  "nginx_certificates": [],
+  "sshd_crypto_lines": [
+    "Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-ctr,aes128-gcm@openssh.com,aes128-ctr",
+    "MACs hmac-sha2-256-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha1,umac-128@openssh.com,hmac-sha2-512",
+    "KexAlgorithms mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group14-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512",
+    "HostKeyAlgorithms ecdsa-sha2-nistp256,ecdsa-sha2-nistp256-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521,ecdsa-sha2-nistp521-cert-v01@openssh.com,ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,rsa-sha2-256,rsa-sha2-256-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-512-cert-v01@openssh.com",
+    "HostKey /etc/ssh/ssh_host_rsa_key",
+    "HostKey /etc/ssh/ssh_host_ecdsa_key",
+    "HostKey /etc/ssh/ssh_host_ed25519_key"
+  ],
+  "sshd_crypto_lines_commented": []
+}

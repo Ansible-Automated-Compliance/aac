@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-12-04
+**Version:** v1.2
+**Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -272,7 +272,225 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
-## Known limits (v1.1)
+## CycloneDX CBOM: export and import
+
+AAC discovers the cryptographic inventory itself, with the four collectors above. The inventory can
+also leave AAC, and an inventory from another tool can enter it, as a CycloneDX 1.6 Cryptography
+Bill of Materials (CBOM). Both directions are plain Python in the `aac.pqc` collection
+(`plugins/filter/pqc_cbom.py`); neither makes a compliance decision.
+
+### Export: the collected inventory as a CBOM
+
+Set `pqc_export_cbom: true` (extra var, or host or group variable). After the policy has answered,
+the job writes `<report_dir>/<host>_pqc_cbom_<timestamp>.json` beside the facts and report files
+(`ansible/tasks/pqc_export_cbom.yml`).
+
+| In the CBOM | Is |
+|---|---|
+| `metadata.component` (type `device`) | the assessed target |
+| one `cryptographic-asset` per asset and protocol | `assetType: certificate` for `x509` rows (`certificateProperties.subjectPublicKeyRef` → a `related-crypto-material` public key → its algorithm; `signatureAlgorithmRef` → the hash of the certificate's signature); `assetType: protocol` for every other row (`protocolProperties.type` `tls`, `ssh`, `ike`, `other` or `unknown`, with `cryptoRefArray`) |
+| one `cryptographic-asset` per inventory row | `assetType: algorithm`, named as the row is named, with `algorithmProperties.primitive`, `cryptoFunctions` and `mode` |
+| `dependencies` | target → assets → algorithms |
+| `aac:pqc:*` properties on each algorithm | the row as it was sent to the policy (`asset`, `usage`, `protocol`, `client_offered_pqc`, and the site's `pqc_migration_planned`, `criticality`, `system`, `data_lifetime_years`) |
+| `aac:pqc:policy:*` properties | **the policy's verdict, copied**: per row `class`, `migration_state`, `migration_priority`, `not_nist_approved`, `public_key_bits`; on the document `version`, `profile`, `compliant`, `readiness_state`, `controls_evaluated`, `violation_count` |
+| `aac:pqc:*` properties on `metadata` | profile, assessment date, platform, the host evidence, the TLS 1.3 measurements and the collector notes |
+
+The export computes no verdict. It never sets `nistQuantumSecurityLevel` or
+`classicalSecurityLevel`; `primitive` only names the kind of mechanism the row's usage and name
+state (a hash, a MAC, a KEM) and is `unknown` when the name does not say. It refuses an input whose
+collector did not end in `end:ok`. The same input always gives the same document, serial number
+included. When the inventory was itself imported and holds rows with no algorithm, each of those
+rows is still a component: a `cryptographic-asset` of unknown kind (`related-crypto-material`, type
+`unknown`) named after its asset and marked `aac:pqc:incomplete_row`. An import turns it back into
+the same algorithm-less row, which the policy reports again, so a non-compliant row cannot disappear
+across an export and an import. The document also states how many rows it holds
+(`aac:pqc:inventory_rows`).
+
+### Import: a CBOM from another tool, evaluated by the same policy
+
+An additional source beside the collectors: where another discovery tool already produced a CBOM
+(an application build, a vendor, a code analysis), the PQC policy can evaluate it. One inventory
+host stands for the document's subject:
+
+```yaml
+# inventory: host_vars/<name>.yml
+pqc_platform: cbom
+pqc_import_path: /path/on/the/controller/<name>.cdx.json
+```
+
+`ansible/tasks/collect_pqc_import_facts.yml` reads the file in the execution environment and
+`aac.pqc.pqc_cbom_import` turns it into the rows the collectors produce. Nothing is read from a
+target.
+
+**In an AAP workflow, hand the document over as a variable.** An execution environment is gone when
+its job ends, so a file written by one node is not there for the next. Give the document itself as
+`pqc_import_document` (a mapping) in place of `pqc_import_path`; the checks are the same.
+
+```yaml
+# node 1: the discovery job (any tool). Its last task publishes the document as a job artifact:
+- name: Hand the inventory to the next workflow node
+  ansible.builtin.set_stats:
+    data:
+      pqc_import_document: "{{ cbom_document }}"      # or the pqc_crypto_report fact, for the snapshot
+    per_host: false
+
+# node 2: "AAC - PQC Readiness Assessment", LIMIT = the one host the document describes,
+# extra variables (the artifact arrives as an extra variable by itself):
+pqc_platform: cbom            # or pqc_ansible_snapshot
+pqc_profile: federal
+```
+
+- Exactly one source is accepted: `pqc_import_path`, `pqc_import_document`, or (snapshot only) the
+  `pqc_crypto_report` fact when the role ran earlier in the same job. Two at once, or none, stops
+  the job.
+- An extra variable reaches every host of the play, so with `pqc_import_document` the play must hold
+  exactly one host. One document, one host, one launch.
+- The document is never evaluated. Ansible templates a variable when a playbook names it, so a
+  hostile document given as a variable could otherwise run commands on the controller. The task
+  reads it through `aac.pqc.raw_var` (as JSON text, as it was given), and a document that holds
+  template text (`{{`, `{%`, `{#`) anywhere is refused whole. Tested on ansible-core 2.15 and 2.22.
+
+| Row field | Read from |
+|---|---|
+| `algorithm` | the algorithm component's `name`. `parameterSetIdentifier` is appended only to a name that states no number of its own (`RSA` + `2048` → `RSA-2048`; `ED25519` stays `ED25519`); `curve` and `mode` are appended when the name lacks them |
+| `usage` | `primitive`: `signature` → `signature`; `hash`, `mac`, `kdf`, `xof` → `hashing`; `block-cipher`, `stream-cipher`, `ae` → `symmetric`; `kem`, `key-agree`, `pke` → `key_establishment`. For `combiner`, `other`, `unknown` or no primitive, `cryptoFunctions` when they point to one usage |
+| `asset`, `protocol` | the certificate (`x509`) or protocol component that references the algorithm (`cryptoRefArray`, `cipherSuites`, `ikev2TransformTypes`, `signatureAlgorithmRef`, `subjectPublicKeyRef` through its key material, `dependencies`); `ipsec` is filed as `ike`. Otherwise the key material, the component that depends on it, `evidence.occurrences[].location`, or the component's own `bom-ref`. The asset is `<inventory host>:<that name>` |
+| `asset`: the host part | always the importing inventory host. An `aac:pqc:asset` property (AAC's own export) is accepted only when it names an asset of the importing host or of the document's subject, which is rewritten to the importing host; any other value is set aside with a note and the asset is built from the component |
+
+**A document is untrusted input.** Three rules follow from that:
+
+- **It cannot move the deadline clock.** `assessment_date` is the controller's date on the day of
+  the import, as for a collected inventory. The date in `metadata.timestamp` is recorded as
+  `collector_info.cbom_collected_on` and nothing else; an `aac:pqc:assessment_date` property is
+  not read.
+- **It must be current.** A document with no `metadata.timestamp`, with one in the future, or with
+  one older than `pqc_import_max_age_days` (default 30, host or extra var) is refused: the job
+  stops before anything is stored, so a stale inventory is never evaluated as today's.
+- **It cannot name another host's assets.** Every imported row is `<inventory host>:<name>`, so a
+  document cannot match an entry another host has in `pqc_migration_planned_assets`.
+
+**Fail closed.** A cryptographic asset the document describes incompletely is never dropped and
+never counted as compliant:
+
+- an algorithm with no name, or with no primitive or function that says what it is used for; key
+  material and certificates that name no algorithm; a protocol with no algorithm: each becomes a row
+  with that field missing. The policy reports the row as malformed, the result is not compliant, and
+  a `not_assessable|cbom|<bom-ref>|<why>` note is stored with the evidence.
+- **every** component that has `cryptoProperties` or is of type `cryptographic-asset` gives at least
+  one row, wherever it sits (top level, nested, or under `metadata.component`): key material of any
+  kind with no resolvable algorithm, an `assetType` this import does not read, a component with no
+  `cryptoProperties` at all, and an entry that is not an object each become such an incomplete row.
+  None is skipped.
+- when a document states its row count (`aac:pqc:inventory_rows`, written by AAC's export) and a
+  different number of rows is read from it, the document is refused: a row was lost or added on the
+  way.
+- a `usage` or `protocol` value AAC's own export wrote is accepted only when it is one the policy
+  knows; otherwise the field is left out, with a note.
+- a name the policy's vocabulary does not know is reported by the policy as unrecognised.
+- a row with no protocol is reported under the federal and NSS profiles, as for any row.
+- a file that is missing, is not JSON, is not a CycloneDX `1.6` BOM, or fails the date rule above
+  stops the job before anything is stored. An empty CBOM is an empty inventory, which the policy
+  reports.
+- a document that holds template text is refused whole. Other characters that do not belong in a
+  name (quotes, brackets, `$`, `;`) are replaced: an algorithm name by `unsafe:<hash>`, which the
+  policy reports as unrecognised; in an asset name each such character by `_`. A note records it.
+
+**Declarations are not read from a document.** Profile, attestations, migration plan, criticality,
+system and data lifetime are the importing site's statements, made as for any collected row
+(`pqc_attestations`, `pqc_migration_planned_assets`, `pqc_system_criticality`, …). A CBOM that says
+an asset is planned for migration, or that carries a security level, changes nothing. From AAC's own
+export only measured evidence is read back: `client_offered_pqc`, the host block and the TLS 1.3
+measurements.
+
+### Round trip, and what a CBOM cannot carry
+
+Collector fixture → export → import → mapper gives the same `input.pqc` block, row for row, and the
+same policy result (`tests/pqc_mapper/test_pqc_cbom.py`, on the Linux, Windows and Cisco fixtures),
+when the importing site makes the same declarations and imports under the same host name on the
+same assessment date. Three things do not come back into
+`system_info`: the collector's notes and info (they stay in the CBOM as `aac:pqc:collector_note`
+properties) and the platform name, which becomes `cbom`.
+
+CycloneDX 1.6 has no field for the following. AAC's export writes them as `aac:pqc:*` properties; a
+CBOM from another tool does not have them:
+
+| Not in the CycloneDX fields | Effect on a CBOM from another tool |
+|---|---|
+| `client_offered_pqc` (the second TLS probe) | absent; the measured-TLS control has no evidence from that row |
+| the host's cryptographic policy, `pqc_capable`, OpenSSL version, FIPS mode | no `host` block; the host control stays out of scope |
+| the TLS 1.3 measurement per endpoint | no measured override of `federal.tls_1_3_supported` |
+| `pqc_migration_planned`, `criticality`, `system`, `data_lifetime_years` | never read from a document; the importing site declares them |
+| profile and attestations | never read from a document |
+| the policy's classification | never read back; the policy is asked again |
+| the exact `usage` and `protocol` words | recovered from `primitive` and the referencing component; `code_signing` and `s_mime` come back as `other` |
+| collector notes (an unreadable certificate, a closed key store) | not rows in any CBOM; evidence that was missing is not visible to an importer |
+| key size as a separate fact | AAC carries it in the algorithm name (`RSA-2048`) |
+
+### Import: the pqc.ansible `crypto_posture_snapshot` report
+
+The `pqc.ansible` collection (`github.com/ansible-tmm/pqc.ansible`, published as an unsupported
+demo collection) has a discovery role, `crypto_posture_snapshot`, that sets a `pqc_crypto_report`
+fact. Saved as JSON, AAC evaluates it the same way:
+
+```yaml
+pqc_platform: pqc_ansible_snapshot
+pqc_import_path: /path/on/the/controller/<name>-crypto-report.json
+```
+
+`aac.pqc.pqc_snapshot_import` turns the report into the Linux collector's own lines (certificates
+from the system, NSS, Java and nginx lists; SSH host keys; sshd's effective lists; TLS listeners with
+group and suite; the TLS 1.3 probes; OpenSSL version, ML-KEM availability, crypto policy, FIPS), so
+the Linux parser, the mapper and the policy treat them as collected lines. The format was read from
+the role's task files at commit `c3f4051c` (2026-12-07). The role's own `risk` and `posture` fields
+are not read. What the report does not hold: an EC certificate's curve (the row is `ECDSA` with an
+`unsized` note), `client_offered_pqc`, authorised keys and key stores other than the Java trust
+store. An sshd list written as a change to the default (`+`, `-`, `^`) is a note, not rows. The
+report's `collected_at` is treated as a CBOM's timestamp is: information only, and a report that is
+undated, dated in the future or older than `pqc_import_max_age_days` is refused. A listener's
+`peer_signature` (the signature type of the handshake) becomes a `signature` row on the listener; the
+report holds no served certificate, so that is the only trace of the listener's key. Give the report
+as `pqc_import_path` or, in a workflow, as `pqc_import_document`.
+
+### Measured on real pqc.ansible output
+
+The role and its `generate_cbom` module were run as an AAP job on a RHEL 10.2 host (collection commit
+`c3f4051c`, 2026-12-07). Both documents are in `tests/pqc_mapper/captured/`, sanitised (host name,
+SSH key fingerprints, serial number, bom-refs). Federal profile, through the mapper and the policy:
+
+| Document | Rows | Result |
+|---|---|---|
+| `pqc_crypto_report` (the role's fact) | 48 | none unrecognised, none malformed. The listener on 8443 is `X25519MLKEM768` (hybrid) signed with `mldsa65` (post-quantum); the host block and the TLS 1.3 measurement are present |
+| the CBOM `generate_cbom` writes from it | 31 | 6 rows malformed, 1 unrecognised, no host block |
+
+What the report holds that AAC does not read: `openssl_packages`, `openssl_tls1_3_groups` (what the
+local OpenSSL could offer, not what a listener uses), `openssl_providers`, `os_release`,
+`web_servers`, `rpm_pq`, `crypto_policy.backends` and `local_overrides`, `sshd_first_kex` (the first
+entry of the list AAC reads in full), `sshd_crypto_lines_commented`, `nginx_present`, the `HostKey`
+paths, the key fingerprints, a listener's `server_signature`, and every `risk` / `posture` word.
+
+Where that CBOM is lossy or wrong as an input (each is reported by the policy, or absent; none is
+passed as compliant):
+
+- The six SSH MACs other than the two SHA-1 ones carry `primitive: unknown` and no function, so
+  they arrive with no usage and are reported as malformed. The two SHA-1 MACs are labelled `hash`.
+- `ECDSA` carries its key size (`256`) as the parameter set, so the row is `ECDSA-256`, which the
+  policy does not recognise.
+- The RSA host key is labelled `pke`, so its row is `key_establishment`, not `signature`.
+- `mldsa65` carries `nistQuantumSecurityLevel: 0`, and classical algorithms carry levels and a
+  `pqc:algorithm-class` property. AAC reads none of these; the policy classifies `mldsa65` as
+  post-quantum from its name.
+- The sixteen host-key algorithms sshd accepts are not in the CBOM. Nor are the TLS 1.3 probe, the
+  key paths and the `tls` version on the suite rows; the crypto policy and the OpenSSL version are
+  bom-level properties and a `library` component of that tool's own, which AAC does not read, so
+  there is no `host` block.
+- Host keys have no protocol; under the federal and NSS profiles the policy reports that.
+- `TLS_AES_256_GCM_SHA384` is one algorithm component (labelled `ae`), not a cipher and a hash.
+- Asset names are the tool's labels (`SSH service (sshd)` becomes `SSH service _sshd_`), not the
+  names AAC's collectors use, so a migration plan written for one does not match the other.
+
+Where both are available, the report is the fuller input.
+
+## Known limits (v1.2)
 
 - The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
   Cisco device; their parsers are tested against documentation-derived fixtures. Output formats
@@ -302,6 +520,12 @@ These fields are additive. A library pinned before module v1.1 ignores them.
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.
 - A certificate or host key the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.
+- CBOM: the export was validated against the CycloneDX 1.6 JSON schema. The import was tested on
+  AAC's own export, on a CBOM written from the schema and on one real document from one tool
+  (pqc.ansible, above). Tools differ in how they name algorithms, so expect unrecognised names
+  (reported, never passed). CycloneDX 1.7 documents are refused. The export, the import and the
+  workflow hand-over have not been run as an AAP job; the task files were run by Ansible on
+  `localhost` with the captured documents.
 - The federal and NSS booleans are declarations. The collector gives the programme owner the
   evidence to decide them; it does not decide them.
 
