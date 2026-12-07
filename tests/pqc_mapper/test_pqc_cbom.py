@@ -530,7 +530,7 @@ def test_import_without_a_host_name_is_refused():
 
 
 def test_hostile_text_in_a_document_is_hashed_and_never_evaluated():
-    evil = "{{ lookup('pipe','id') }} {{ 7*7 }}"
+    evil = "$(id);`id` <b>'x'"          # no template opening: a document that has one is refused whole
     doc = _other()
     doc["components"].append({"type": "cryptographic-asset", "bom-ref": "evil", "name": evil,
                               "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "hash"}},
@@ -538,12 +538,12 @@ def test_hostile_text_in_a_document_is_hashed_and_never_evaluated():
     doc["metadata"]["tools"]["components"][0]["name"] = evil
     imp = _import(doc)
     row = next(r for r in imp["rows"] if r.get("algorithm", "").startswith("unsafe:"))
-    assert row["algorithm"].startswith("unsafe:") and row["asset"].startswith("inv-host:unsafe:") and row["usage"] == "hashing"
+    assert row["algorithm"].startswith("unsafe:") and row["asset"] == "inv-host:a_b" and row["usage"] == "hashing"
     assert "unsafe_name|cbom" in imp["lines"]
-    assert "lookup" not in json.dumps(imp)
+    assert "(id)" not in json.dumps(imp) and "<b>" not in json.dumps(imp)
     out = base._render(imp["lines"], dict(base._attested("general"), pqc_imported_rows=imp["rows"]), host="inv-host")
     blob = json.dumps(out)
-    assert "uid=" not in blob and "lookup" not in blob
+    assert "uid=" not in blob and "(id)" not in blob
 
 
 def test_mapper_copies_a_template_in_an_imported_row_without_evaluating_it():
@@ -556,13 +556,12 @@ def test_mapper_copies_a_template_in_an_imported_row_without_evaluating_it():
 
 def test_filter_output_is_marked_unsafe_for_ansible():
     pytest.importorskip("ansible", reason="ansible filter plugins unavailable")
-    from ansible.utils.unsafe_proxy import AnsibleUnsafe
     imp = cbom.pqc_cbom_import(_other(), "inv-host", TODAY)
-    assert isinstance(imp["rows"][0]["algorithm"], AnsibleUnsafe)
-    assert isinstance(imp["lines"][0], AnsibleUnsafe)
+    assert base.never_a_template(imp["rows"][0]["algorithm"])
+    assert base.never_a_template(imp["lines"][0])
     out, _site, _host = _collected("linux_fixture")
     doc = cbom.pqc_cbom_export(out)
-    assert isinstance(doc["components"][0]["name"], AnsibleUnsafe)
+    assert base.never_a_template(doc["components"][0]["name"])
 
 
 # ── import: pqc.ansible crypto_posture_snapshot ──────────────────────────────
@@ -908,6 +907,363 @@ def test_every_cryptographic_component_of_the_fixture_is_accounted_for():
             assert "server-certificate" in assets     # its algorithm's row is on the certificate that holds it
         else:
             assert c["name"] in assets, c
+
+
+# ── real documents: pqc.ansible on a RHEL 10.2 host ──────────────────────────
+
+CAPTURED = HERE / "captured"
+REAL_DAY = "2026-12-07"
+
+
+def _real_report():
+    data = json.loads((CAPTURED / "pqc_ansible_crypto_report_rhel10.json").read_text())
+    comment = data.pop("_comment")
+    assert comment.startswith("REAL OUTPUT, SANITISED") and "c3f4051c" in comment
+    return data
+
+
+def _real_cbom():
+    doc = json.loads((CAPTURED / "pqc_ansible_cbom_rhel10.json").read_text())
+    note = doc["properties"][0]
+    assert note["name"] == "fixture:note" and note["value"].startswith("REAL OUTPUT, SANITISED") and "c3f4051c" in note["value"]
+    return doc
+
+
+def test_real_documents_are_sanitised():
+    text = (CAPTURED / "pqc_ansible_crypto_report_rhel10.json").read_text() + (CAPTURED / "pqc_ansible_cbom_rhel10.json").read_text()
+    report, doc = _real_report(), _real_cbom()
+    assert report["host"] == "host.example.com" and doc["metadata"]["component"]["name"] == "host.example.com"
+    assert [k["fingerprint"][:22] for k in report["ssh_host_keys"]] == ["SHA256:FAKEFINGERPRINT"] * 3
+    assert doc["serialNumber"] == "urn:uuid:00000000-0000-4000-8000-000000000001"
+    # every bom-ref that is not the hash of an algorithm name was renumbered
+    refs = [c["bom-ref"] for c in doc["components"]] + [doc["metadata"]["component"]["bom-ref"]]
+    assert all(r.startswith("algo-") or re.fullmatch(r"[a-z]+-0{11}[1-9]", r) for r in refs), refs
+    assert not re.search(r"(?i)\blab\b|-lab-|192\.168\.|10\.\d+\.\d+\.\d+\b(?!\))", text)
+
+
+# every key of the real report: what the importer reads, and what it does not
+SNAPSHOT_READ = {"host", "collected_at", "openssl_version", "openssl_kem_algorithms", "openssl_kem_algorithms_rc",
+                 "crypto_policy", "ssh_host_keys", "system_certificates", "nss_certificates", "java_certificates",
+                 "nginx_certificates", "tls_services", "tls13_probes", "sshd_crypto_lines"}
+SNAPSHOT_NOT_READ = {"openssl_packages", "openssl_version_rc", "openssl_tls1_3_groups", "openssl_tls1_3_groups_rc",
+                     "openssl_providers", "openssl_providers_rc", "os_release", "web_servers", "rpm_pq", "sshd_first_kex",
+                     "nginx_present", "sshd_crypto_lines_commented"}
+
+
+def test_real_snapshot_keys_are_all_accounted_for():
+    """A key the role adds later shows up here, not as a silent gap."""
+    assert set(_real_report()) == SNAPSHOT_READ | SNAPSHOT_NOT_READ
+
+
+def test_real_snapshot_through_the_parser_the_mapper_and_the_policy(tmp_path):
+    lines, imp = _snapshot_lines(_real_report(), REAL_DAY)
+    assert lines[-1] == "end:ok" and imp["rows"] == []
+    for want in ("openssl|3.5.5", "mlkem_available|yes", "crypto_policy|DEFAULT", "fips|0",
+                 "sshkey|/etc/ssh/ssh_host_rsa_key.pub|RSA|3072", "sshkey|/etc/ssh/ssh_host_ecdsa_key.pub|ECDSA|256",
+                 "tls|8443|X25519MLKEM768|TLSv1.3",           # port and rc values are strings in the real fact
+                 "alg|tls:8443|signature|mldsa65|tls",        # peer_signature: the listener signs with ML-DSA-65
+                 "tls13|tls:8443|yes", "kex|diffie-hellman-group-exchange-sha256"):
+        assert want in lines, want
+    assert not [l for l in lines if l.startswith(("cert|", "not_read", "malformed", "unparsed", "unsafe_name"))]
+    assert "FAKEFINGERPRINT" not in json.dumps(lines) and "hybrid" not in json.dumps(lines)   # fingerprints, posture: not read
+    out = base._render(lines, base._attested("federal"), host="host.example.com")
+    rows = out["pqc"]["crypto_inventory"]
+    assert len(rows) == 48 and all(r["asset"].startswith("host.example.com:") for r in rows)
+    assert out["pqc"]["host"] == {"crypto_policy": "DEFAULT", "pqc_capable": True, "openssl_version": "3.5.5"}
+    assert out["system_info"]["tls_1_3_measured"]["supported"] == ["host.example.com:tls:8443"]
+    assert out["system_info"]["collector_notes"] == []
+    report = base._evaluate(out, tmp_path)
+    assert report["inventory_assets_unrecognised"] == 0 and report["inventory_assets_total"] == 48
+    classes = {(c["asset"].split(":", 1)[1], c["algorithm"]): c["class"] for c in report["inventory_classification"]}
+    assert classes[("tls:8443", "X25519MLKEM768")] == "hybrid"
+    assert classes[("tls:8443", "mldsa65")] == "post_quantum"
+    assert classes[("/etc/ssh/ssh_host_rsa_key.pub", "RSA-3072")] == "quantum_vulnerable"
+    assert classes[("sshd", "mlkem768x25519-sha256")] == "hybrid"
+    assert not [v for v in report["violations"] if "is malformed" in v]
+
+
+def test_real_cbom_is_valid_and_gives_a_row_for_every_algorithm_use(tmp_path):
+    doc = _real_cbom()
+    validator = _validator()
+    if validator is not None:
+        assert [e.message[:300] for e in validator.iter_errors(doc)] == []
+    imp = _import(doc, "host.example.com", REAL_DAY)
+    rows = imp["rows"]
+    assert imp["lines"][-1] == "end:ok" and len(rows) == 31
+    assert "info|cbom_tool|pqc.ansible 1.0.0" in imp["lines"]
+    assets = [r["asset"] for r in rows]
+    # 3 host keys, 3 rows on the TLS listener, 25 on sshd; the host component repeats none of them
+    assert assets.count("host.example.com:TLS service on port 8443") == 3
+    assert assets.count("host.example.com:SSH service _sshd_") == 25      # "(sshd)": the brackets become "_"
+    assert {a for a in assets if "host key" in a} == {"host.example.com:SSH host key: " + k for k in ("RSA", "ECDSA", "ED25519")}
+    assert "unsafe_name|cbom" in imp["lines"] and not [a for a in assets if "unsafe:" in a]
+    by = {(r["asset"].split(":", 1)[1], r.get("algorithm")): r for r in rows}
+    assert by[("SSH host key: RSA", "RSA-3072")]["usage"] == "key_establishment"    # the document says pke
+    assert ("SSH host key: ED25519", "ED25519") in by                               # not ED25519-256
+    assert ("SSH host key: ECDSA", "ECDSA-256") in by                               # its key size is in the parameter set
+    assert by[("TLS service on port 8443", "mldsa65")] == {
+        "asset": "host.example.com:TLS service on port 8443", "algorithm": "mldsa65", "usage": "signature", "protocol": "tls"}
+    assert by[("SSH service _sshd_", "ecdh-sha2-nistp256")]["usage"] == "key_establishment"   # not ...-2
+    # six MACs carry primitive "unknown" and no function: rows without a usage, with a note each
+    no_usage = [r["algorithm"] for r in rows if "usage" not in r]
+    assert no_usage == ["hmac-sha2-256-etm@openssh.com", "umac-128-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
+                        "hmac-sha2-256", "umac-128@openssh.com", "hmac-sha2-512"]
+    assert len([l for l in imp["lines"] if l.startswith("not_assessable|cbom|")]) == 6
+    assert "protocol" not in by[("SSH host key: RSA", "RSA-3072")]
+
+    out = base._render(imp["lines"], dict(base._attested("federal"), pqc_imported_rows=rows), host="host.example.com")
+    assert "host" not in out["pqc"]                              # the CBOM carries no host evidence AAC reads
+    report = base._evaluate(out, tmp_path)
+    assert report["compliant"] is False
+    assert len([v for v in report["violations"] if "is malformed" in v]) == 6
+    classes = {(c["asset"].split(":", 1)[1], c["algorithm"]): c["class"] for c in report["inventory_classification"]}
+    assert classes[("TLS service on port 8443", "mldsa65")] == "post_quantum"
+    assert classes[("TLS service on port 8443", "X25519MLKEM768")] == "hybrid"
+    assert classes[("SSH host key: RSA", "RSA-3072")] == "quantum_vulnerable"
+    assert classes[("SSH host key: ED25519", "ED25519")] == "quantum_vulnerable"
+    assert classes[("SSH host key: ECDSA", "ECDSA-256")] == "unrecognised"           # reported, never passed
+    assert classes[("SSH service _sshd_", "curve25519-sha256")] == "quantum_vulnerable"
+
+
+def test_security_levels_and_classes_in_a_document_are_not_trusted(tmp_path):
+    """The real CBOM says nistQuantumSecurityLevel 0 for mldsa65 and marks classes of its own.
+    Nothing of that is read: turning every claim upside down changes no row and no decision."""
+    doc = _real_cbom()
+    levels = {c["name"]: c["cryptoProperties"]["algorithmProperties"].get("nistQuantumSecurityLevel")
+              for c in doc["components"] if c.get("cryptoProperties", {}).get("assetType") == "algorithm"}
+    assert levels["mldsa65"] == 0 and levels["RSA"] == 0 and levels["X25519MLKEM768"] == 3
+    before = _import(doc, "host.example.com", REAL_DAY)
+    lied = _real_cbom()
+    for c in lied["components"]:
+        alg = c.get("cryptoProperties", {}).get("algorithmProperties")
+        if alg is not None:
+            alg["nistQuantumSecurityLevel"] = 6
+            alg["classicalSecurityLevel"] = 256
+            alg["certificationLevel"] = ["fips140-3-l4"]
+            c["properties"] = [{"name": "pqc:algorithm-class", "value": "pqc"}]
+    lied["properties"].append({"name": "ssh:first-kex:posture", "value": "pqc"})
+    after = _import(lied, "host.example.com", REAL_DAY)
+    assert after["rows"] == before["rows"]
+    blob = json.dumps(after)
+    assert "SecurityLevel" not in blob and "fips140" not in blob and "algorithm-class" not in blob
+    site = dict(base._attested("federal"), pqc_imported_rows=after["rows"])
+    report = base._evaluate(base._render(after["lines"], site, host="host.example.com"), tmp_path)
+    classes = {c["algorithm"]: c["class"] for c in report["inventory_classification"]}
+    assert classes["RSA-3072"] == "quantum_vulnerable" and classes["mldsa65"] == "post_quantum"
+    assert report["compliant"] is False
+
+
+def test_what_the_real_cbom_does_not_carry_that_the_real_snapshot_does():
+    """Same host, same run: the role's report gives 48 rows, its CBOM 31."""
+    lines, _imp = _snapshot_lines(_real_report(), REAL_DAY)
+    snapshot = base._render(lines, base._attested("federal"), host="host.example.com")["pqc"]["crypto_inventory"]
+    cbom_rows = _import(_real_cbom(), "host.example.com", REAL_DAY)["rows"]
+    in_cbom = {r.get("algorithm") for r in cbom_rows}
+    missing = [r for r in snapshot if r["algorithm"] not in in_cbom
+               and not (r["algorithm"].startswith("DH-") or r["asset"].endswith(("key.pub", ":tls:8443")))]
+    # the sixteen host-key algorithms sshd accepts are not in the CBOM at all
+    assert len(missing) == 16 and {r["asset"] for r in missing} == {"host.example.com:ssh:hostkey_algorithms"}
+
+
+# ── names, text and JSON input ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("name, props, want", (
+    ("RSA", {"parameterSetIdentifier": "3072"}, "RSA-3072"),
+    ("AES", {"parameterSetIdentifier": "256", "mode": "gcm"}, "AES-256-GCM"),
+    ("ED25519", {"parameterSetIdentifier": "256"}, "ED25519"),
+    ("ecdh-sha2-nistp256", {"parameterSetIdentifier": "2"}, "ecdh-sha2-nistp256"),
+    ("mlkem768x25519-sha256", {"parameterSetIdentifier": "768"}, "mlkem768x25519-sha256"),
+    ("ECDSA", {"parameterSetIdentifier": "256"}, "ECDSA-256"),
+    ("ECDSA", {"curve": "secp256r1"}, "ECDSA-secp256r1"),
+    ("aes256-ctr", {"mode": "ctr"}, "aes256-ctr"),
+))
+def test_parameter_set_is_added_only_to_a_name_that_states_no_number(name, props, want):
+    c = {"name": name, "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": props}}
+    assert cbom._algorithm_name(c) == want
+
+
+@pytest.mark.parametrize("where", ("component name", "property value", "dict key", "nested"))
+def test_a_document_that_holds_template_text_is_refused(where):
+    doc, report = _other(), _snapshot()
+    evil = "{{ lookup('pipe', 'id') }}"
+    if where == "component name":
+        doc["components"][1]["name"] = evil
+        report["ssh_host_keys"][0]["path"] = evil
+    elif where == "property value":
+        doc["metadata"]["properties"].append({"name": "x", "value": "a {% if x %}"})
+        report["crypto_policy"]["fips_output"] = "a {% if x %}"
+    elif where == "dict key":
+        doc["metadata"][evil] = 1
+        report[evil] = 1
+    else:
+        doc["components"].append({"type": "library", "name": "x", "components": [{"type": "library", "name": "{# c #}"}]})
+        report["openssl_packages"] = {"openssl": [{"name": "{# c #}"}]}
+    imp = _import(doc)
+    assert imp["rows"] == [] and "end:ok" not in imp["lines"]
+    assert "not_read|cbom|document|the document holds template text and is refused without being evaluated" in imp["lines"]
+    assert "lookup" not in json.dumps(imp)
+    lines, _imp = _snapshot_lines(report)
+    assert "end:ok" not in lines and "lookup" not in json.dumps(lines)
+    assert [l for l in lines if l.startswith("not_read|snapshot|report|the report holds template text")]
+
+
+def test_json_text_is_parsed_by_the_filter_and_anything_else_is_refused():
+    """The task hands a file's content, or a variable through aac.pqc.raw_var, over as JSON text."""
+    text = (FIX / "cbom_other_tool.json").read_text()
+    assert _plain(cbom.pqc_cbom_import(text, "inv-host", TODAY)) == _import(_other())
+    assert _plain(cbom.pqc_cbom_import(text.encode(), "inv-host", TODAY)) == _import(_other())
+    for bad in ("not json", "", "[1, 2]", '"text"', b"\xff\xfe"):
+        imp = _plain(cbom.pqc_cbom_import(bad, "inv-host", TODAY))
+        assert imp["rows"] == [] and "end:ok" not in imp["lines"]
+        lines, _imp = _snapshot_lines(bad)
+        assert "end:ok" not in lines
+    report = json.loads((FIX / "pqc_ansible_snapshot.json").read_text())
+    report.pop("_comment")
+    assert _plain(cbom.pqc_snapshot_import(json.dumps(report), TODAY)) == _plain(cbom.pqc_snapshot_import(report, TODAY))
+
+
+# ── the task file, run by Ansible on localhost with fixtures only ────────────
+
+PLAY = """
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pqc_platform_resolved: "{{ plat }}"
+    pqc_profile: general
+  tasks:
+    - ansible.builtin.set_fact:
+        pqc_crypto_report: "{{ lookup('ansible.builtin.file', fact_file) | from_json }}"
+      when: fact_file is defined
+    - ansible.builtin.include_tasks: %(tasks)s/collect_pqc_import_facts.yml
+    - ansible.builtin.include_tasks: %(tasks)s/pqc_build_opa_input.yml
+      vars: {opa_hostname: "{{ inventory_hostname }}"}
+    - ansible.builtin.copy:
+        content: "{{ opa_input | to_json }}"
+        dest: "{{ out_file }}"
+"""
+
+
+def _run_task(tmp_path, plat, extra=None, document=None):
+    """Run collect_pqc_import_facts.yml + the mapper with ansible-playbook, in its own process."""
+    import subprocess
+    import sys
+    play = tmp_path / "play.yml"
+    play.write_text(PLAY % {"tasks": REPO / "ansible" / "tasks"})
+    out = tmp_path / "opa_input.json"
+    args = {"plat": plat, "out_file": str(out)}
+    args.update(extra or {})
+    if document is not None:
+        args["pqc_import_document"] = document
+    (tmp_path / "extra.json").write_text(json.dumps(args))
+    env = dict(__import__("os").environ, ANSIBLE_COLLECTIONS_PATH=str(REPO / "collections"),
+               ANSIBLE_LOCALHOST_WARNING="false", ANSIBLE_DEPRECATION_WARNINGS="false", ANSIBLE_NOCOLOR="1")
+    res = subprocess.run([sys.executable, "-m", "ansible", "playbook", str(play), "-e", "@" + str(tmp_path / "extra.json")],
+                         capture_output=True, text=True, cwd=tmp_path, env=env)
+    return res, (json.loads(out.read_text()) if out.exists() else None)
+
+
+def test_inline_document_is_imported_like_a_file(tmp_path):
+    """pqc_import_document: how an AAP workflow hands the document to the assessment node."""
+    doc = _real_cbom()
+    doc["metadata"]["timestamp"] = _now_utc()          # the task uses the real clock
+    res, inline = _run_task(tmp_path, "cbom", document=doc)
+    assert res.returncode == 0, res.stdout[-1500:]
+    path = tmp_path / "doc.json"
+    path.write_text(json.dumps(doc))
+    (tmp_path / "second").mkdir()
+    res, from_file = _run_task(tmp_path / "second", "cbom", extra={"pqc_import_path": str(path)})
+    assert res.returncode == 0, res.stdout[-1500:]
+    assert inline == from_file
+    assert inline["system_info"]["collector_ok"] is True and len(inline["pqc"]["crypto_inventory"]) == 31
+    assert all(r["asset"].startswith("localhost:") for r in inline["pqc"]["crypto_inventory"])
+    assert inline["pqc"]["assessment_date"] == _now_utc()[:10]
+
+
+def test_inline_snapshot_and_the_fact_set_earlier_in_the_job(tmp_path):
+    report = _real_report()
+    report["collected_at"] = _now_utc()
+    res, inline = _run_task(tmp_path, "pqc_ansible_snapshot", document=report)
+    assert res.returncode == 0, res.stdout[-1500:]
+    assert len(inline["pqc"]["crypto_inventory"]) == 48 and inline["system_info"]["platform"] == "pqc_ansible_snapshot"
+    fact = tmp_path / "fact.json"
+    fact.write_text(json.dumps(report))
+    (tmp_path / "second").mkdir()
+    res, from_fact = _run_task(tmp_path / "second", "pqc_ansible_snapshot", extra={"fact_file": str(fact)})
+    assert res.returncode == 0, res.stdout[-1500:]
+    assert from_fact == inline
+
+
+def test_inline_document_is_never_evaluated_as_a_template(tmp_path):
+    """Ansible templates a variable when a playbook names it. A hostile document handed over as
+    an extra var must not run anything on the controller: it is read raw and refused."""
+    marker = tmp_path / "PWNED"
+    doc = _real_cbom()
+    doc["metadata"]["timestamp"] = _now_utc()
+    doc["components"][0]["name"] = "{{ lookup('pipe', 'touch %s') }}{{ 7*7 }}" % marker
+    res, out = _run_task(tmp_path, "cbom", document=doc)
+    assert not marker.exists(), "the document was evaluated as a template"
+    assert res.returncode == 0, res.stdout[-1500:]
+    assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+    assert [n for n in out["system_info"]["collector_notes"] if "template text" in n]
+    assert "49" not in json.dumps(out)
+    report = _real_report()
+    report["collected_at"] = _now_utc()
+    report["ssh_host_keys"][0]["path"] = "{{ lookup('pipe', 'touch %s') }}" % marker
+    (tmp_path / "second").mkdir()
+    res, out = _run_task(tmp_path / "second", "pqc_ansible_snapshot", document=report)
+    assert not marker.exists(), "the report was evaluated as a template"
+    assert out["system_info"]["collector_ok"] is False
+
+
+@pytest.mark.parametrize("case", ("none", "path and document", "snapshot fact and document", "not a mapping", "stale"))
+def test_exactly_one_source_and_the_same_checks_for_an_inline_document(case, tmp_path):
+    doc = _real_cbom()
+    doc["metadata"]["timestamp"] = _now_utc()
+    path = tmp_path / "doc.json"
+    path.write_text(json.dumps(doc))
+    if case == "none":
+        res, out = _run_task(tmp_path, "cbom")
+    elif case == "path and document":
+        res, out = _run_task(tmp_path, "cbom", extra={"pqc_import_path": str(path)}, document=doc)
+    elif case == "snapshot fact and document":
+        report = _real_report()
+        report["collected_at"] = _now_utc()
+        fact = tmp_path / "fact.json"
+        fact.write_text(json.dumps(report))
+        res, out = _run_task(tmp_path, "pqc_ansible_snapshot", extra={"fact_file": str(fact)}, document=report)
+    elif case == "not a mapping":
+        res, out = _run_task(tmp_path, "cbom", document="a string, not a document")
+        assert res.returncode == 0 and out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+        return
+    else:
+        doc["metadata"]["timestamp"] = "2020-01-01T00:00:00Z"      # the age rule applies to an inline document too
+        res, out = _run_task(tmp_path, "cbom", document=doc)
+        assert res.returncode == 0 and out["system_info"]["collector_ok"] is False
+        assert [n for n in out["system_info"]["collector_notes"] if "older than the 30 days allowed" in n]
+        return
+    assert res.returncode != 0 and out is None
+    assert "needs exactly one of" in res.stdout
+
+
+def test_the_task_never_names_the_document_variable_in_an_expression():
+    """`x is defined`, `vars['x']` and `{{ x }}` all template x. The document is reached only
+    through aac.pqc.raw_var, by name, as a quoted string."""
+    tasks = yaml.safe_load((REPO / "ansible" / "tasks" / "collect_pqc_import_facts.yml").read_text())
+    for t in tasks:
+        for module in ("ansible.builtin.assert",):
+            t.get(module, {}).pop("fail_msg", None)      # prose for the operator, no expression on the variable
+    code = json.dumps(tasks)
+    assert "vars[" not in code and "hostvars" not in code
+    for var in ("pqc_import_document", "pqc_crypto_report"):
+        assert code.count(var) >= 2
+        assert code.count(var) == code.count("'%s'" % var), "the variable is named outside a quoted string"
+    assert code.count("aac.pqc.raw_var") >= 4
+
+
+def _now_utc():
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ── wiring ───────────────────────────────────────────────────────────────────

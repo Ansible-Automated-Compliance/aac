@@ -60,6 +60,7 @@ __metaclass__ = type
 
 import datetime
 import hashlib
+import json
 import re
 import uuid
 
@@ -334,6 +335,15 @@ class _Notes(object):
             return "unsafe:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:16]
         return value
 
+    def place(self, value, tag):
+        """An asset name from a document, kept readable: each character field() would refuse
+        becomes "_" (a component is often named "SSH service (sshd)"), with the same note."""
+        value = "" if value is None else str(value).strip()
+        clean = _UNSAFE_FIELD.sub("_", value).replace("|", "_")
+        if clean != value:
+            self.add("unsafe_name|%s" % tag)
+        return clean
+
     def add(self, line):
         if line not in self.lines:
             self.lines.append(line)
@@ -379,10 +389,15 @@ def _algorithm_name(component):
         return None
     name = name.strip()
     alg = _crypto(component, "algorithmProperties") or {}
-    for key in ("parameterSetIdentifier", "curve"):
-        v = alg.get(key)
-        if isinstance(v, str) and v.strip() and v.strip().lower() not in name.lower():
-            name = "%s-%s" % (name, v.strip())
+    # A parameter set is added only to a name that states no number of its own (RSA + 2048,
+    # AES + 256): a name such as ED25519 or mlkem768x25519-sha256 is already complete, and tools
+    # put other things in this field (a key size beside a curve name, a stray digit).
+    v = alg.get("parameterSetIdentifier")
+    if isinstance(v, str) and v.strip() and not re.search(r"[0-9]", name):
+        name = "%s-%s" % (name, v.strip())
+    v = alg.get("curve")
+    if isinstance(v, str) and v.strip() and v.strip().lower() not in name.lower():
+        name = "%s-%s" % (name, v.strip())
     mode = alg.get("mode")
     if isinstance(mode, str) and mode not in ("other", "unknown") and mode.lower() not in name.lower():
         name = "%s-%s" % (name, mode.upper())
@@ -390,6 +405,42 @@ def _algorithm_name(component):
 
 
 DEFAULT_MAX_AGE_DAYS = 30
+
+
+def _parsed(document):
+    """The document as plain data. JSON text (a file's content, or what aac.pqc.raw_var returns)
+    is parsed here, so its strings never pass through a template; text that is not JSON gives
+    None, which the importers refuse."""
+    if isinstance(document, (bytes, bytearray)):
+        try:
+            document = document.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if isinstance(document, str):
+        try:
+            return json.loads(document)
+        except ValueError:
+            return None
+    return document
+
+
+def _template_text(value, depth=0):
+    """True when any string in the document holds a Jinja opening ({{, {% or {#).
+
+    A document handed over as a variable (a workflow artifact) is templated by Ansible when it is
+    read as an ordinary variable, so the task reads it raw and this check refuses it outright: no
+    name, path or note in a cryptographic inventory needs those characters. (The task hands a
+    variable over through aac.pqc.raw_var, untemplated, so the text is still here to be seen.)
+    """
+    if isinstance(value, str):
+        return "{{" in value or "{%" in value or "{#" in value
+    if depth > 64:
+        return True
+    if isinstance(value, dict):
+        return any(_template_text(k, depth + 1) or _template_text(v, depth + 1) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_template_text(v, depth + 1) for v in value)
+    return False
 
 
 def _collected_on(stamp, today, max_age_days):
@@ -435,6 +486,7 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
     """
     notes = _Notes()
     host = str(hostname or "")
+    cbom = _parsed(cbom)
 
     def refuse(reason):
         notes.lines.insert(0, "info|platform|cbom")
@@ -452,6 +504,8 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
         reason = "components is not a list"
     elif not host:
         reason = "no host name was given for the imported assets"
+    elif _template_text(cbom):
+        reason = "the document holds template text and is refused without being evaluated"
     if reason:
         return refuse(reason)
     meta = cbom.get("metadata") if isinstance(cbom.get("metadata"), dict) else {}
@@ -563,8 +617,11 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
                 # a key on its own (an SSH host key, a key file): the asset is the key
                 for a in algs:
                     use(a, name_of(c), None)
-        elif not is_crypto(c) and isinstance(ref, str):
-            # an application, library or device that depends on an algorithm directly
+    for c in components:
+        ref = c.get("bom-ref")
+        if not is_crypto(c) and isinstance(ref, str):
+            # an application, library or device that depends directly on an algorithm nothing
+            # else in the document places (after the keys, so a key's algorithm stays on the key)
             for r in depends.get(ref, []):
                 for a in resolve(r):
                     if a not in used:
@@ -577,7 +634,7 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
 
     def add_row(place, algorithm, usage, protocol, extra=None, why=None, label=""):
         # every asset is the importing host's: the document never chooses the host part
-        row = {"asset": "%s:%s" % (host, notes.field(place, "cbom"))}
+        row = {"asset": "%s:%s" % (host, notes.place(place, "cbom"))}
         if algorithm:
             row["algorithm"] = notes.field(algorithm, "cbom")
         if usage in USAGES:
@@ -762,12 +819,15 @@ def pqc_snapshot_import(report, today=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
     """
     n = _Notes()
     out = ["info|platform|pqc_ansible_snapshot"]
+    report = _parsed(report)
     if not isinstance(report, dict) or not isinstance(report.get("host"), str) or not report.get("host") \
             or not any(isinstance(report.get(k), list) for k in _SNAPSHOT_SECTIONS):
         n.note("not_read", "snapshot", "report",
                "not a pqc_crypto_report: no host, or none of its inventory sections is a list")
         return _mark_unsafe({"rows": [], "lines": out + n.lines})
     collected, reason = _collected_on(report.get("collected_at"), today, max_age_days)
+    if _template_text(report):
+        reason = "the report holds template text and is refused without being evaluated"
     if reason:
         n.note("not_read", "snapshot", "report", reason)
         return _mark_unsafe({"rows": [], "lines": out + n.lines})
@@ -844,6 +904,11 @@ def pqc_snapshot_import(report, today=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
         cipher = str(s.get("cipher") or "").strip()
         if cipher and cipher not in ("unknown", "0000", "(NONE)"):
             out.append("tlssuite|%s|%s|%s" % (port, protocol, n.field(cipher, "tlssuite")))
+        # "Peer signature type" of the handshake: what the listener signed with. The report holds
+        # no served certificate, so this is the only trace of the listener's key
+        sig = str(s.get("peer_signature") or "").strip()
+        if sig and sig != "unknown":
+            out.append("alg|tls:%s|signature|%s|tls" % (port, n.field(sig, "tls").replace(" ", "-")))
 
     for p in report.get("tls13_probes") if isinstance(report.get("tls13_probes"), list) else []:
         port = str(p.get("port") or "") if isinstance(p, dict) else ""

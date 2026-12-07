@@ -72,7 +72,8 @@
 #   pqc_export_cbom       — true: also write the collected inventory as a CycloneDX 1.6
 #                           CBOM beside the report file (../tasks/pqc_export_cbom.yml),
 #                           with the policy's classification of every row
-#   pqc_platform: cbom | pqc_ansible_snapshot, pqc_import_path — evaluate an inventory
+#   pqc_platform: cbom | pqc_ansible_snapshot, pqc_import_path or pqc_import_document
+#                           (the document itself, as an AAP workflow hands it on) — evaluate an inventory
 #                           another tool produced (a CycloneDX 1.6 CBOM, or the
 #                           pqc_crypto_report of pqc.ansible's crypto_posture_snapshot
 #                           role) instead of reading the target: an additional source

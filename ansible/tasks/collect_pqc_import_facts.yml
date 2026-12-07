@@ -11,6 +11,17 @@
 #   pqc_import_path                      the file, on the controller / in the execution
 #                                        environment. Host or group variable: one
 #                                        inventory host stands for the document's subject
+#   pqc_import_document                  or the document itself, as a mapping. This is how
+#                                        an AAP workflow hands it over: an execution
+#                                        environment is gone when its job ends, so the
+#                                        discovery node publishes the document with
+#                                        set_stats and the next node receives it as an
+#                                        extra var. An extra var reaches every host of the
+#                                        play, so the play must then hold exactly one host
+#
+# Exactly one source: pqc_import_path, pqc_import_document, or (snapshot only) the
+# pqc_crypto_report fact the role set earlier in the same job. The same checks apply
+# to all three.
 #
 # Nothing is read from a target and nothing in the document is trusted as a
 # decision. The filters (aac.pqc.pqc_cbom_import, aac.pqc.pqc_snapshot_import)
@@ -34,16 +45,30 @@
 #   - every imported asset is named <inventory_hostname>:<name>, whatever host the
 #     document names
 #
+#   - a document given as a variable is never named in a Jinja expression here, not even
+#     with "is defined": Ansible templates a variable when it is named, and would run any
+#     "{{ lookup(...) }}" a hostile document carries. It is read with aac.pqc.raw_var, as
+#     JSON text, and the filters refuse a document that holds template text at all
+#
 # Sets pqc_raw (rc, stdout_lines in the line protocol) and pqc_imported_rows.
 
-- name: Require the document to import
+- name: Require exactly one source for the document to import
+  vars:
+    _path: "{{ (pqc_import_path | default('', true)) | length > 0 }}"
+    _inline: "{{ lookup('aac.pqc.raw_var', 'pqc_import_document', exists=true) }}"
+    _fact: "{{ pqc_platform_resolved == 'pqc_ansible_snapshot' and lookup('aac.pqc.raw_var', 'pqc_crypto_report', exists=true) }}"
   ansible.builtin.assert:
     that:
-      - (pqc_import_path | default('', true)) | length > 0
-        or (pqc_platform_resolved == 'pqc_ansible_snapshot' and pqc_crypto_report is defined)
+      - ([_path | bool, _inline | bool, _fact | bool] | select | list | length) == 1
+      - not (_inline | bool) or (ansible_play_hosts_all | length) == 1
     fail_msg: >-
-      {{ inventory_hostname }}: pqc_platform '{{ pqc_platform_resolved }}' needs pqc_import_path,
-      the path of the document on the controller (host or group variable).
+      {{ inventory_hostname }}: pqc_platform '{{ pqc_platform_resolved }}' needs exactly one of
+      pqc_import_path (a file on the controller), pqc_import_document (the document as a mapping,
+      for example a workflow artifact){{ ', or the pqc_crypto_report fact set earlier in this job'
+      if pqc_platform_resolved == 'pqc_ansible_snapshot' else '' }}
+      (path given: {{ _path }}, document given: {{ _inline }}, fact present: {{ _fact }}).
+      A document given as a variable belongs to one host: the play must then hold exactly one
+      host (it holds {{ ansible_play_hosts_all | length }}).
 
 - name: Read the document (controller side)
   ansible.builtin.slurp:
@@ -59,12 +84,20 @@
       - (pqc_import_max_age_days | default(30)) | string is match('^[0-9]{1,5}$')
     fail_msg: "pqc_import_max_age_days must be a whole number of days (got {{ pqc_import_max_age_days | default(30) }})"
 
+# aac.pqc.raw_var hands the variable over as JSON text, as it was given: text in a document is data.
 - name: Turn the document into inventory rows and lines (names are copied; the policy classifies)
   vars:
-    _doc: "{{ (pqc_import_file.content | b64decode | from_json) if pqc_import_file.content is defined else pqc_crypto_report }}"
     _today: "{{ now(utc=true, fmt='%Y-%m-%d') }}"
     _max_age: "{{ pqc_import_max_age_days | default(30) | int }}"
-    _imp: "{{ (_doc | aac.pqc.pqc_cbom_import(inventory_hostname, _today, _max_age | int)) if pqc_platform_resolved == 'cbom' else (_doc | aac.pqc.pqc_snapshot_import(_today, _max_age | int)) }}"
+    _var: "{{ 'pqc_import_document' if lookup('aac.pqc.raw_var', 'pqc_import_document', exists=true) else 'pqc_crypto_report' }}"
+    _imp: >-
+      {{ (((pqc_import_file.content | b64decode) if pqc_import_file.content is defined
+           else lookup('aac.pqc.raw_var', _var))
+          | aac.pqc.pqc_cbom_import(inventory_hostname, _today, _max_age | int))
+         if pqc_platform_resolved == 'cbom' else
+         (((pqc_import_file.content | b64decode) if pqc_import_file.content is defined
+           else lookup('aac.pqc.raw_var', _var))
+          | aac.pqc.pqc_snapshot_import(_today, _max_age | int)) }}
   ansible.builtin.set_fact:
     pqc_raw:
       rc: 0

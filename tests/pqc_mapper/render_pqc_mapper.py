@@ -27,11 +27,31 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TASK = os.path.join(HERE, "..", "..", "ansible", "tasks", "pqc_build_opa_input.yml")
 
 
+try:
+    # ansible-core 2.19 and later template only text that is marked as a trusted template. The
+    # task file is this repository's own; what yaml.safe_load returns carries no such mark.
+    from ansible.template import trust_as_template
+except ImportError:      # 2.18 and earlier: every string is a template unless marked unsafe
+    trust_as_template = None
+
+
+def _trusted(value):
+    if trust_as_template is None:
+        return value
+    if isinstance(value, str):
+        return trust_as_template(value)
+    if isinstance(value, dict):
+        return {k: _trusted(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_trusted(v) for v in value]
+    return value
+
+
 def render(build, ctx):
     ctx = dict(ctx)
     for key, expr in build["vars"].items():
-        ctx[key] = Templar(loader=DataLoader(), variables=ctx).template(expr)
-    return Templar(loader=DataLoader(), variables=ctx).template(build["set_fact"]["opa_input"])
+        ctx[key] = Templar(loader=DataLoader(), variables=ctx).template(_trusted(expr))
+    return Templar(loader=DataLoader(), variables=ctx).template(_trusted(build["set_fact"]["opa_input"]))
 
 
 def main():

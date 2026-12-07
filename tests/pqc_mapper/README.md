@@ -131,6 +131,18 @@ collector fixture -> mapper -> aac.pqc.pqc_cbom_export -> CBOM
   `crypto_posture_snapshot` role sets. It was **written from that role's task files** (commit
   `c3f4051c`), not captured from a host.
 
+- `captured/pqc_ansible_crypto_report_rhel10.json` and `captured/pqc_ansible_cbom_rhel10.json` are
+  **real output, sanitised**: the pqc.ansible role and its `generate_cbom` module (commit
+  `c3f4051c`) run as an AAP job on a RHEL 10.2 host on 2026-12-07. The host name is
+  `host.example.com`, the SSH key fingerprints are fake, the serial number is fixed and the
+  bom-refs that are not hashes of an algorithm name are renumbered. Nothing else was changed.
+  Through the mapper and the policy (federal profile): 48 rows from the report, none unrecognised;
+  31 rows from the CBOM, 6 malformed and 1 unrecognised.
+- Five tests run `ansible/tasks/collect_pqc_import_facts.yml` and the mapper with
+  `python -m ansible playbook` on `localhost` (local connection, these documents only): the inline
+  `pqc_import_document`, the fact, the one-source rule, and a hostile document whose template text
+  must not run.
+
 What is asserted: schema validity; that the export copies the policy's verdict and computes none;
 that it refuses a collector that did not finish; the round trip (same `input.pqc`, same report);
 what the CycloneDX fields alone carry; that declarations in a document are not read; that an
