@@ -20,6 +20,17 @@
 # out or carries the empty/zero it produced, and the policy reports the control
 # Open. Nothing here is a constant that says "configured".
 #
+# RULE: MISSING EVIDENCE IS NEVER A PASSING VALUE. Where the passing answer is
+# "nothing found" (an empty list of offenders, an "..._ok: true", a "no" the
+# policy accepts), the key is sent ONLY when the collector showed the source was
+# read: its section header (=== name ===), its "<name>_read:yes" sentinel, or the
+# shared collector's completed-sweep flag. A task that timed out, a file that
+# could not be read or a command that is absent leaves the key out, and every
+# Linux STIG module reports an absent key as Open / evidence missing. The
+# "collected only" stage below (_gated_*, _collected_only_input) does this in one
+# place for every such key; tests/stig_mapper/test_mapper_missing_evidence.py
+# holds it against all four modules.
+#
 # Parser notes: `sshd -T` prints lowercase keys; the modules read the OpenSSH
 # spelling (PermitRootLogin), so the names are mapped through _ssh_names. The
 # /etc/shadow-derived list holds account names only. Multi-valued raw outputs
@@ -285,5 +296,76 @@
         architecture: "{{ _af.architecture | default('') }}"
       facts_schema_version: "{{ facts_data.schema_version | default('') }}"
       collection_timestamp: "{{ facts_data.collection_timestamp | default('') }}"
+
+    # ── collected only: keys whose passing answer is "nothing found" ─────────
+    # _stig_input (above) builds every key from the raw text; an empty raw text
+    # gives an empty list or a true "..._ok". This stage decides which of those
+    # keys were really collected. A key that was not is dropped from the input.
+    #   accounts_raw / perms_raw : the section header is printed only when the
+    #                              source was readable and the block got that far
+    #   system_raw, unsigned_raw, repos_raw : "<name>_read:yes" sentinel
+    #   crypto_raw               : the "policy:" row the block always prints first
+    #   certs_raw                : the rows printed before and after the anchors loop
+    #   SUID / world-writable    : the shared collector's <name>_truncated flag
+    #                              (true = timed out, did not run, or over the cap);
+    #                              a capped list that still names files is sent (it
+    #                              is a finding), an empty one is not
+    #   mounts, selinux          : the Ansible fact itself is present and non-empty
+    _acc_collected: "{{ _acc | regex_findall('(?m)^=== ([a-z_]+) ===$') }}"
+    _perm_collected: "{{ _perms | regex_findall('(?m)^=== ([a-z_]+) ===$') }}"
+    _wireless_read: "{{ (_sr.system_raw | default('')) is search('(?m)^wireless_read:yes$') }}"
+    _promisc_read: "{{ (_sr.system_raw | default('')) is search('(?m)^promisc_read:yes$') }}"
+    _unsigned_read: "{{ (_sr.unsigned_raw | default('')) is search('(?m)^unsigned_read:yes$') }}"
+    _unsigned_rows: "{{ (_sr.unsigned_raw | default('')) | regex_findall('(?m)^unsigned:(\\S+)$') }}"
+    _repos_read: "{{ (_sr.repos_raw | default('')) is search('(?m)^repos_read:yes$') }}"
+    _crypto_read: "{{ (_sr.crypto_raw | default('')) is search('(?m)^policy:') }}"
+    _certs_read: "{{ _certs is search('(?m)^dod_root_ca:(yes|no)$') and _certs is search('(?m)^openssl_system_policy:(yes|no)$') }}"
+    _suid_complete: "{{ _cf.suid_sgid_truncated is defined and _cf.suid_sgid_truncated is boolean and not _cf.suid_sgid_truncated }}"
+    _ww_complete: "{{ _cf.world_writable_truncated is defined and _cf.world_writable_truncated is boolean and not _cf.world_writable_truncated }}"
+    _mounts_collected: "{{ _af.mounts is defined and _af.mounts is iterable and _af.mounts is not string and _af.mounts is not mapping and (_af.mounts | length) > 0 }}"
+    _selinux_fact: "{{ _af.selinux if (_af.selinux is defined and _af.selinux is mapping) else {} }}"
+    _selinux_status: "{{ _selinux_fact.mode | default(_selinux_fact.status | default('', true), true) }}"
+    _selinux_input: >-
+      {{ {} | combine(({'status': _selinux_status} if _selinux_status != '' else {}),
+                      ({'policy': _selinux_fact.type} if (_selinux_fact.type | default('', true)) != '' else {})) }}
+    # every top-level key this stage owns (always removed, put back only when collected)
+    _gated_top: [local_accounts_with_empty_passwords, duplicate_uids, duplicate_gids, invalid_group_references,
+                 wireless_interfaces, promiscuous_interfaces, unsigned_packages, crypto_policy_overrides,
+                 yum_repos, filesystem_mounts, selinux]
+    # nested keys that were NOT collected, per parent object
+    _gated_nested_drop:
+      file_permissions: >-
+        {{ ([] if 'unowned' in _perm_collected else ['unowned_files'])
+           + ([] if 'ungrouped' in _perm_collected else ['ungrouped_files'])
+           + ([] if 'home_dirs' in _perm_collected else ['insecure_home_dirs'])
+           + ([] if 'cmd_group_or_world_writable' in _perm_collected else ['system_commands_ok'])
+           + ([] if 'lib_group_or_world_writable' in _perm_collected else ['library_files_ok'])
+           + ([] if 'lib_dirs_not_root' in _perm_collected else ['library_dirs_owned_root'])
+           + ([] if ((_suid_complete | bool) or (_undocumented_suid | length) > 0) else ['undocumented_suid_files'])
+           + ([] if ((_ww_complete | bool) or (_ww | length) > 0) else ['world_writable_files']) }}
+      network_config: >-
+        {{ ([] if 'net.ipv4.ip_forward' in _kernel_params else ['ipv4_forwarding'])
+           + ([] if _wireless_read | bool else ['wireless_disabled']) }}
+      certificates: "{{ [] if _certs_read | bool else ['expired_certs'] }}"
+      openssl_config: "{{ [] if _crypto_policy != '' else ['legacy_override'] }}"
+    _collected_only_input: >-
+      {%- set o = {} -%}
+      {%- for parent, drop in _gated_nested_drop.items() -%}
+        {%- set _ = o.update({parent: (_stig_input[parent] | dict2items | rejectattr('key', 'in', drop) | items2dict)}) -%}
+      {%- endfor -%}
+      {{ o
+         | combine({'local_accounts_with_empty_passwords': _empty_pw} if 'empty_password' in _acc_collected else {})
+         | combine({'duplicate_uids': _dup_uid} if 'duplicate_uid' in _acc_collected else {})
+         | combine({'duplicate_gids': _dup_gid} if 'duplicate_gid' in _acc_collected else {})
+         | combine({'invalid_group_references': _invalid_grp} if 'invalid_group' in _acc_collected else {})
+         | combine({'wireless_interfaces': _wireless} if _wireless_read | bool else {})
+         | combine({'promiscuous_interfaces': _promisc} if _promisc_read | bool else {})
+         | combine({'unsigned_packages': _unsigned_rows} if _unsigned_read | bool else {})
+         | combine({'crypto_policy_overrides': _crypto_overrides} if _crypto_read | bool else {})
+         | combine({'yum_repos': _stig_input.yum_repos} if _repos_read | bool else {})
+         | combine({'filesystem_mounts': _stig_input.filesystem_mounts} if _mounts_collected | bool else {})
+         | combine({'selinux': _selinux_input} if (_selinux_input | length) > 0 else {}) }}
+    _stig_input_collected: >-
+      {{ (_stig_input | dict2items | rejectattr('key', 'in', _gated_top) | items2dict) | combine(_collected_only_input) }}
   set_fact:
-    opa_input: "{{ _base | combine(_stig_input if _have_stig else {}) }}"
+    opa_input: "{{ _base | combine(_stig_input_collected if _have_stig else {}) }}"

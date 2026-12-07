@@ -1,0 +1,33 @@
+{
+  "ansible_facts": {
+    "hostname": "fixture-host",
+    "distribution": "RedHat",
+    "distribution_version": "9.4",
+    "kernel": "5.14.0-fixture",
+    "architecture": "x86_64",
+    "selinux": {"status": "enabled", "mode": "enforcing", "type": "targeted"},
+    "mounts": [
+      {"mount": "/", "device": "/dev/mapper/rhel-root", "fstype": "xfs", "options": "rw,relatime"},
+      {"mount": "/home", "device": "/dev/mapper/rhel-home", "fstype": "xfs", "options": "rw,nodev,nosuid"}
+    ]
+  },
+  "custom_facts": {
+    "suid_sgid_files": ["/usr/bin/sudo", "/usr/bin/passwd"],
+    "suid_sgid_count": 2,
+    "suid_sgid_truncated": false,
+    "world_writable_files": [],
+    "world_writable_count": 0,
+    "world_writable_truncated": false,
+    "stig_raw": {
+      "sysctl_raw": "kernel.randomize_va_space = 2\nnet.ipv4.ip_forward = 0\nnet.ipv6.conf.all.disable_ipv6 = 1\n",
+      "repos_raw": "repos_read:yes\nbaseos|1|1\nappstream|1|1",
+      "dnf_conf_raw": "gpgcheck=1\nlocalpkg_gpgcheck=1",
+      "crypto_raw": "policy:FIPS",
+      "accounts_raw": "=== empty_password ===\n=== duplicate_uid ===\n=== duplicate_gid ===\n=== invalid_group ===",
+      "system_raw": "fips:1\nmodule_sig_enforce:Y\ngrub_password_entries:1\nfirewalld_state:running\nwireless_read:yes\npromisc_read:yes",
+      "perms_raw": "=== files ===\n0644|root|root|/etc/passwd\n0000|root|root|/etc/shadow\n=== audit_log_dir ===\n0700|root|root|/var/log/audit\n=== cron_allow ===\n0600|root|root|/etc/cron.allow\n=== home_dirs ===\n0700|alice|/home/alice\n=== unowned ===\n=== ungrouped ===\n=== cmd_group_or_world_writable ===\n=== lib_group_or_world_writable ===\n=== lib_dirs_not_root ===",
+      "unsigned_raw": "unsigned_read:yes",
+      "certs_raw": "dod_root_ca:yes\nopenssl_system_policy:yes"
+    }
+  }
+}
