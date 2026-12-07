@@ -9,6 +9,7 @@ One filter, one parser per platform:
 ```yaml
 stdout_lines: "{{ by_command | aac.pqc.pqc_collector_lines('ios') }}"       # {show command: output}
 stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('windows') }}"
+stdout_lines: "{{ {'plan': plan, 'reads': reads, 'ssh_client': lines} | aac.pqc.pqc_collector_lines('aap') }}"
 ```
 
 Each parser returns lines in the protocol `ansible/tasks/pqc_build_opa_input.yml`
@@ -27,6 +28,21 @@ Rules the parsers keep:
   keys and signature algorithms → `signature`; ciphers → `symmetric`; MACs,
   hashes and PRFs → `hashing`.
 
+## Ansible Automation Platform
+
+`aac.pqc.pqc_aap_plan` turns the platform's own API records (gateway services, service nodes and
+service clusters; controller instances, instance groups, ping and machine credentials) and the
+site's variables into the list of TLS endpoints to read, grouped by host. It discovers; it does
+not judge. An endpoint the API names is planned only inside the operator's allowlist and under a
+limit, never at a loopback, link-local or cloud metadata address, and each refusal is a note and
+an `unreadable` row. Each name is resolved once and the reader is handed that address, so what was
+checked is what is read; a path on record as having no TLS is a `plaintext` row.
+`aac.pqc.pqc_aap_token_target` says whether the API token may be sent to a URL: over https only,
+and inside a job only to the job's own controller. The `aap` parser then refiles what `collect_pqc_endpoint_facts.yml` read for each host
+on `tls:<role>:<host>:<port>`, adds a row marked `unreadable` for a planned port that gave no
+handshake, and files the `ssh -G` client lists by usage. See
+`ansible/tasks/collect_pqc_aap_facts.yml`.
+
 ## Adding a platform
 
 NX-OS, ASA and Junos are read the same way: run the platform's command module
@@ -41,4 +57,5 @@ it in `PARSERS`. The mapper and the policy do not change.
 `tests/pqc_mapper/test_pqc_collectors.py` runs the parsers over fixtures
 written from vendor documentation, renders the mapper and evaluates the result
 with OPA. The parsers have not been run against a real Windows host or Cisco
-device.
+device. The `aap` plan and parser are tested against a fixture written from the
+documented API fields; they have not been run against a deployment.

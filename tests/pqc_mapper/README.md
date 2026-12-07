@@ -31,6 +31,24 @@ the added fields are ignored.
 For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
 classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
 
+## Ansible Automation Platform control plane
+
+`fixtures/aap_api_results.json` is the registered result of the API reads in
+`ansible/tasks/collect_pqc_aap_facts.yml`, written from the documented field names (its `_comment`
+names each source); it was not captured from a deployment. `captured/ssh_client_openssh_10.txt` is
+real `ssh -G` output. The tests plan the endpoints, feed each one endpoint-reader lines in the
+shape of `captured/endpoint_rhel9.txt`, and take the result through the mapper and the policy:
+12 connection paths on 9 hosts read and 2 recorded as having no TLS, two endpoints not read, 108
+inventory rows of which 64 are SSH client settings, 56 quantum-vulnerable and 8 unrecognised under
+the federal profile (the two `unreadable` rows, the two `plaintext` rows and four `webauthn-sk-*`
+names the OpenSSH 10 client lists). Further tests cover where the token may be sent, the endpoint
+allowlist, the addresses that are never read and the limit on endpoints taken from the API; names
+resolve from a table in the test module, not from DNS. The plan hands the reader the address it
+checked, and the tests assert that no planned endpoint carries a name to resolve. The NAT64
+decoding is checked against the example addresses of RFC 6052 section 2.4 for every prefix length,
+and one test feeds the parser what the endpoint reader prints when the execution environment has
+no `openssl` command (`missing_cmd|openssl`, `end:skipped`).
+
 ## Endpoint: TLS, STARTTLS and SSH read over the network
 
 `captured/endpoint_rhel9.txt` is the endpoint collector's own shell block, run in one RHEL 9.8

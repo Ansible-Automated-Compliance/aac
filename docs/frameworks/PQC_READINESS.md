@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-12-04
+**Version:** v1.2
+**Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -9,9 +9,10 @@ post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Exec
 with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
 the policy.
 
-AAC scans each target with Ansible fact gathering. Four collectors ship: one per platform that is
-logged in to, and one that reads any endpoint over the network. All four emit the same line
-protocol into the same mapper:
+AAC scans each target with Ansible fact gathering. Five collectors ship: one per platform that is
+logged in to, one that reads any endpoint over the network, and one that reads every connection
+path of an Ansible Automation Platform deployment. All five emit the same line protocol into the
+same mapper:
 
 | Platform | Collector | Reads with |
 |---|---|---|
@@ -19,6 +20,7 @@ protocol into the same mapper:
 | Windows | `ansible/tasks/collect_pqc_windows_facts.yml` | `ansible.windows.win_powershell`: `Get-TlsCipherSuite`, `Get-TlsEccCurve`, the Schannel registry, the machine certificate store |
 | Cisco IOS / IOS-XE | `ansible/tasks/collect_pqc_ios_facts.yml` | `cisco.ios.ios_command`, show commands only |
 | Any endpoint that answers TLS or SSH | `ansible/tasks/collect_pqc_endpoint_facts.yml` | TLS, STARTTLS and SSH handshakes from the execution environment; no login, no credential |
+| Ansible Automation Platform or AWX control plane | `ansible/tasks/collect_pqc_aap_facts.yml` | the platform API (`ansible.builtin.uri`, read-only) to find the endpoints, the endpoint collector to read each one, `ssh -G` for the client settings |
 
 **No collector per technology.** The policy, the mapper and the line protocol are shared. A platform
 collector reads what is stored and configured on a target it can log in to. The endpoint collector
@@ -207,14 +209,156 @@ pqc_endpoint_ssh_port: 22                                         # 0 (the defau
   SSH server logs these as connections closed before authentication.
 - **Settings are checked first.** The host must be a host name, an IPv4 address or a bracketed IPv6
   address, and the ports must be numbers, before anything reaches the shell.
-- **The execution environment needs** `openssl` and, for SSH, `openssh-clients`
-  (`aac-compliance-ee` lists both). Offering the ML-KEM hybrid needs OpenSSL 3.5 or later there;
+- **The execution environment needs** `openssl` and, for SSH, `openssh-clients` (see "What the
+  execution environment needs" below). Offering the ML-KEM hybrid needs OpenSSL 3.5 or later there;
   `collector_info.probed_from` records the version used. With an older OpenSSL the row carries no
   claim about the hybrid.
 - **What it does not show:** certificates and keys at rest, client-side settings, and every group or
   suite an endpoint would accept (a handshake shows the one chosen for this client). A target with a
   platform collector is read more fully by it; both can be run against the same host under two
   inventory names.
+
+## What the collector reads from an Ansible Automation Platform deployment
+
+`pqc_platform: aap` answers one question with evidence: which cryptography protects each connection
+of the automation control plane, and does each one have a post-quantum path. It is set on one
+inventory host that stands for the deployment. Nothing logs in to that host: every task runs in
+the execution environment. The same collector reads an AWX deployment.
+
+```yaml
+# inventory: host_vars/aap-control-plane.yml
+pqc_platform: aap
+pqc_aap_url: "https://aap.example.com"          # optional in an AAP job: CONTROLLER_HOST is used
+pqc_aap_database_host: "db.example.com"         # the API does not publish the database address
+# pqc_aap_database_port: 5432
+# pqc_aap_extra_endpoints:                      # anything the API does not list
+#   - {role: loadbalancer, host: "192.0.2.10", port: 443}
+# pqc_aap_read_mesh: true
+# pqc_aap_allowed_endpoints: ["example.com", "192.0.2.0/24"]   # which API-named endpoints may be read
+# pqc_aap_max_endpoints: 64
+# AWX: pqc_aap_gateway_api_path: ""  and  pqc_aap_controller_api_path: "/api/v2"
+```
+
+The API token is `aap_token`, from the "AAP Token (extra_vars)" credential, as in "AAC - Platform
+Readiness Check". An auditor-level token is enough: every call is a `GET`.
+
+**Where the token goes.** The task that sends it is `no_log` and follows no redirect. The token is
+sent over `https` only. Inside a job it is sent only to the job's own controller: the host and port
+of the platform URL must equal those of `CONTROLLER_HOST`. A `pqc_aap_url` or `aap_url` that names
+another host, another port or an `http` URL is read without the token, and a note says so. No
+setting changes this. The platform URL must be `scheme://host[:port]` with no user, path, query or
+fragment.
+
+**What may be connected to.** A record in the API is data, not an instruction to connect.
+
+| Rule | Applies to | Result when it stops an endpoint |
+|---|---|---|
+| Inside `pqc_aap_allowed_endpoints`: domain suffixes (`example.com` covers the name and everything under it) and address ranges (CIDR). A name is covered by a range only when every address it resolves to is inside it | endpoints taken from the API | `not_read` note and an `unreadable` row |
+| At most `pqc_aap_max_endpoints` (default 64) | endpoints taken from the API | the same, for as many again; then one `truncated` note with the count |
+| Never a loopback, link-local, unspecified, multicast or cloud metadata address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`), by address, by a name that resolves to one, or inside an IPv6 form that carries one (IPv4-mapped, IPv4-compatible, 6to4 `2002::/16`, Teredo `2001::/32`) | every endpoint, including the platform URL and the ones the operator names | `not_read` note and an `unreadable` row |
+| Never a NAT64 address (`64:ff9b::/96`, `64:ff9b:1::/48`) unless its prefix is listed in `pqc_aap_nat64_prefixes`. Under a listed prefix the IPv4 address inside is decoded for that prefix length (RFC 6052: 32, 40, 48, 56, 64 or 96 bits, skipping bits 64 to 71) and held to the rule above | every endpoint | the same; the note says the address is a NAT64 form |
+| A record whose address is the wildcard bind address (`0.0.0.0`, `::`) names where a service listens, not where it is reached | endpoints taken from the API | a row labelled with the record's service name (`<role>:<service-name>:<port>`), `plaintext` when the record says the path has no TLS and `unreadable` otherwise, with a note that says so |
+| A name must resolve when the plan is made | every endpoint | the same |
+
+**The address that is checked is the address that is read.** Each name is resolved once, when the
+plan is made. Every address it resolves to must pass the rules above; the reader is then given the
+first of them as a literal address and never resolves the name itself. The name is used only as
+the TLS server name in the handshake and in the asset label. `collector_info.aap_pinned_addresses`
+records which address each name was read at.
+
+**A deployment with more than one node must set `pqc_aap_allowed_endpoints` for its nodes to be
+read.** When the variable is not set, the allowlist is exactly the platform host and the hosts
+named in `pqc_aap_database_host` and `pqc_aap_extra_endpoints`. Nothing is inferred from the
+platform host: not its parent domain, not its subdomains. Every service node and mesh instance the
+API names outside the allowlist is an `unreadable` row with a `not_read` note, never silence, so a
+first run without the variable shows each node that still has to be allowed. List the domain the
+nodes are under, or their address range:
+
+```yaml
+pqc_aap_allowed_endpoints: ["example.com", "192.0.2.0/24"]
+# only where the platform nodes are reached through NAT64: the site's own prefix, with its length
+# pqc_aap_nat64_prefixes: ["64:ff9b:1:abcd::/64"]
+```
+
+`pqc_aap_nat64_prefixes` is empty by default, and every NAT64 address is then refused. The layout
+of an address under `64:ff9b:1::/48` depends on the prefix length the site chose, which only the
+site knows, so nothing is guessed. An entry must be an IPv6 prefix of an RFC 6052 length; any other
+entry is a note and permits nothing.
+
+When the variable is set, it replaces the default. What was in force is stored in
+`collector_info.aap_allowed_endpoints`.
+
+| Connection path | How the endpoint is found | What is read |
+|---|---|---|
+| Client to platform gateway | the platform URL | TLS version, key-exchange group, whether `X25519MLKEM768` is negotiated when offered, cipher suite, TLS 1.3, the served certificate's key and signature algorithm |
+| Gateway to automation controller, Event-Driven Ansible and automation hub | `GET <gateway>/services/`, `/service_nodes/`, `/service_clusters/`: each service's `service_port` on every node `address` of its cluster, named by the cluster's `service_type` | the same |
+| Automation mesh (receptor) | `GET <controller>/instances/`: `hostname` and `listener_port` of every control, hybrid, hop and execution node that has a listener | the same, from the network side |
+| Platform to its database | `pqc_aap_database_host` (PostgreSQL STARTTLS) | the same |
+| Platform to managed nodes over SSH, client side | `ssh -G` in the execution environment: the effective `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms` and `PubkeyAcceptedAlgorithms`, with no connection made | one row per algorithm on `<host>:ssh_client:kex`, `:encryption`, `:mac`, `:hostkey_algorithms`, `:pubkey_algorithms` |
+| Machine credentials | `GET <controller>/credentials/?credential_type__namespace=ssh` | per credential id, which inputs are set (private key, signed certificate, password). A count in `collector_info.aap_machine_credentials`, and a `not_read` note for each credential that holds a key |
+
+Each TLS endpoint is read by the endpoint collector, not by a copy of it, and is filed on the
+asset `<inventory host>:tls:<role>:<host>:<port>` (for example
+`aap-control-plane:tls:mesh-hop:hop1.example.com:27199`), so one result carries the whole control
+plane and a migration plan can name a single path.
+
+- **Fail closed.** Every planned endpoint becomes a row. One that gives no handshake is a row whose
+  algorithm is `unreadable`, beside a `not_read` note with the reason; the policy reports it as an
+  unrecognised algorithm on that asset. When no endpoint answers at all, the lines end in
+  `end:unreachable` and the playbook refuses to store a result. An endpoint that was refused is not
+  evidence either. An API read that fails, answers with a redirect, or returns more than one page
+  of 200 records, is a note.
+- **A path with no TLS is a row the policy evaluates.** A gateway service with
+  `is_service_https: false`, a receptor listener with `protocol: ws`, and a platform URL that is
+  plain HTTP each produce an inventory row on the path's asset with the algorithm `plaintext`,
+  beside a note that says where the fact came from. Nothing is connected to. The policy at the
+  pinned library has no class for an unencrypted path, so it reports the row as an unrecognised
+  algorithm on that asset and the result is not compliant; a dedicated finding is a library change.
+  Such a row counts as evidence: a deployment with only plaintext paths still stores a result.
+- **No secret is read.** The controller API returns the literal `$encrypted$` in place of a
+  private key, a signed certificate and a password, and the collector keeps only the credential id
+  and which of those inputs are set. Credential names and user names are not kept.
+- **The key algorithm of a machine credential is read on the managed node.** The API does not
+  expose it. The Linux collector reads each `authorized_keys` file (`ssh-keygen -l`), which is where
+  the public half of every credential key that can log in is; run it against the managed nodes for
+  that evidence. A signed certificate's algorithm is printed by `ssh-keygen -L -f <certificate>`
+  where the certificate was issued.
+- **SSH client settings are those of the execution environment the job runs in.** Launch the
+  template with the execution environment whose settings are wanted. `ssh -G` resolves the
+  system-wide configuration and crypto policy; `ansible_ssh_common_args` set in an inventory are
+  not part of it. A job that uses another connection plugin (`ansible.netcommon.network_cli` with
+  `ansible-pylibssh`, WinRM) is read with the Cisco or Windows collector on the target side.
+- **Not collected by this collector, and what reads it:** Redis and the Event-Driven Ansible event
+  stream listeners are read by naming them in `pqc_aap_extra_endpoints`; certificates and keys at
+  rest on the platform nodes (the receptor CA, the gateway and service certificates) are read by
+  the Linux collector run against those nodes with `pqc_extra_cert_dirs`; on OpenShift the routes
+  are read as the platform URL and extra endpoints.
+
+## What the execution environment needs
+
+The endpoint collector and the Ansible Automation Platform collector run in the execution
+environment, not on a target, and call two commands there: `openssl` (every TLS read) and `ssh`
+with `ssh-keyscan` and `ssh-keygen` (package `openssh-clients`; the SSH reads and `ssh -G`).
+
+| Definition | Where the packages are installed |
+|---|---|
+| `ansible/execution-environments/aac-compliance-ee` | the `microdnf install` build step in `execution-environment.yml`. Its `bindep.txt` lists them too, but that definition has no `dependencies.system` entry, so `bindep.txt` is not read by the build |
+| `install/existing-aap/extended/ee` | `bindep.txt`, which that definition reads |
+
+An `aac-compliance-ee` image built from the definition as it was before 2026-12-07 was not given
+the `openssl` package by its build; rebuild it.
+
+| In the execution environment | What the reader reports |
+|---|---|
+| no `openssl` command | The reader prints `missing_cmd\|openssl` and reads nothing. For an endpoint host the run is refused. For the platform, every TLS endpoint is an `unreadable` row whose note says "the endpoint reader did not run: the execution environment has no openssl command", `collector_info.aap_reader` says the same and that it is not a network fault, and `collector_info.aap_endpoints` counts the hosts not read for that reason |
+| OpenSSL older than 3.5 | Everything except the hybrid offer is read: negotiated group, cipher suite, TLS 1.3, served certificate. The second probe cannot offer `X25519MLKEM768` (`openssl s_client -groups` rejects the name), so the row carries `client_offered_pqc: false`: nothing is claimed about whether the endpoint would accept the hybrid, and the row is not used as evidence against it. A hybrid-capable endpoint is therefore reported with the classical group this client negotiated |
+| OpenSSL 3.5 or later | The hybrid is offered: `negotiated` (the row carries the hybrid group) or `refused` |
+
+`collector_info.probed_from` records the OpenSSL version that made the read. On a UBI 9 base,
+OpenSSL 3.5 arrives with RHEL 9.7 (Red Hat Enterprise Linux 9.7 release notes, "OpenSSL rebased to
+3.5"); an image on an earlier UBI 9 minor release has an older OpenSSL and reports as the second
+row. The version in an image on another base is whatever that base ships; read it from
+`collector_info.probed_from` after the first run.
 
 ## What the policy does with the rows
 
@@ -246,6 +390,9 @@ in the row's metadata and in the report file, and every violation entry is kept.
    `ansible_network_os: cisco.ios.ios`; the execution environment needs `cisco.ios`
    (`aac-compliance-ee/requirements.yml` carries it; rebuild an image that predates the line).
 
+For the Ansible Automation Platform control plane, the LIMIT is the one host that carries
+`pqc_platform: aap`, and the credential is "AAP Token (extra_vars)"; no machine credential is used.
+
 Prove the contract without a host: `tests/pqc_mapper/README.md`.
 
 ## Row context, the assessment date and host evidence (policy module v1.1)
@@ -272,7 +419,19 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
-## Known limits (v1.1)
+## Known limits (v1.2)
+
+- Ansible Automation Platform: the plan and the parser are tested against a fixture written from
+  the API field names (AWX serializers, the `ansible.platform` collection, the AAP 2.6
+  documentation). Run once as an AAP job on AAP 2.7 (controller 4.8.14, operator install,
+  2026-12-07): the gateway and controller API paths answered, the token went to the job's own
+  controller, the gateway-to-service paths recorded with `is_service_https: false` became
+  `plaintext` rows the policy reported, and the SSH client settings were read. That execution
+  environment had no `openssl` command, so **no TLS endpoint has been read in an AAP job yet**;
+  the TLS reads are proven only against stand-in listeners. Still to confirm on a deployment: a
+  receptor listener's answer to a handshake without a client certificate, and an AWX or
+  non-operator install. The NAT64 decoding is tested against the RFC 6052 example addresses, not
+  against a NAT64 gateway.
 
 - The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
   Cisco device; their parsers are tested against documentation-derived fixtures. Output formats
