@@ -217,6 +217,7 @@
           - { dir: "enforcement/kubernetes",                     prefix: "sentinel_",       key: sentinel_kubernetes }
           - { dir: "enforcement/git",                            prefix: "git_",            key: git_security }
           - { dir: "governance/mcp",                             prefix: "",                key: mcp_governance }
+          - { dir: "governance/estate_continuity",               prefix: "estate_continuity_", key: estate_continuity }
           - { dir: "governance/eu_ai_act",                       prefix: "eu_ai_act_",      key: eu_ai_act }
 
       - name: opa-ot

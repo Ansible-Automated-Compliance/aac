@@ -2,7 +2,7 @@
 
 > **Generated** by `scripts/framework_coverage.py --write`. Do not edit by hand.
 
-Policy library pin: `98c3291f`. Of 107 catalog keys, **107 return a report with a control count**, 0 return a report without one, and 0 resolve to nothing.
+Policy library pin: `98c3291f`. Of 108 catalog keys, **108 return a report with a control count**, 0 return a report without one, and 0 resolve to nothing.
 
 "Controls evaluated" is the module's own `total_controls` on empty input: the number of controls it evaluates. It is not a statement about how many controls the published standard contains.
 
@@ -20,6 +20,7 @@ Policy library pin: `98c3291f`. Of 107 catalog keys, **107 return a report with 
 | `digital_sovereignty` | Digital Sovereignty Framework | compliance | 140 | Digital Sovereignty Assessment |
 | `dora` | DORA (Digital Operational Resilience Act) | compliance | 399 | EU Digital Operational Resilience Act (DORA) |
 | `essential_eight` | ACSC Essential Eight | compliance | 96 | ACSC Essential Eight Maturity Model (Nov 2023) |
+| `estate_continuity` | Estate Continuity | compliance | 0 | estate_continuity |
 | `eu_ai_act` | EU AI Act | compliance | 5 | EU Artificial Intelligence Act |
 | `fedramp` | FedRAMP Authorization | compliance | 12 | FedRAMP |
 | `ferpa` | FERPA | compliance | 32 | FERPA (Family Educational Rights and Privacy Act) |

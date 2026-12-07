@@ -160,6 +160,19 @@
     {
       "container": "compliance",
       "counted": true,
+      "display_name": "Estate Continuity",
+      "enabled_by_default": true,
+      "key": "estate_continuity",
+      "loader_key": "estate_continuity",
+      "policy_dir": "governance/estate_continuity",
+      "reason": "",
+      "resolves": true,
+      "standard": "estate_continuity",
+      "total_controls": 0
+    },
+    {
+      "container": "compliance",
+      "counted": true,
       "display_name": "EU AI Act",
       "enabled_by_default": false,
       "key": "eu_ai_act",

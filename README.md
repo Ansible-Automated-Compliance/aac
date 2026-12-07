@@ -324,7 +324,7 @@ submodule at release tags. `aac-demo-datacenter` is likewise its own repository.
 | **PCI-DSS v4.0** (`pci_dss`) | 12 | PCI DSS v4.0.1 |
 | **NERC CIP (CIP-002 to CIP-015)** (`nerc_cip`) | 33 | NERC CIP — Critical Infrastructure Protection |
 
-Measured at policy library pin `98c3291f`: 107 of 107 catalog keys return a report with a control count. Each number is the module's own `total_controls`, the controls it evaluates, not the size of the published standard. Every framework, and the keys that fall short: [docs/reference/FRAMEWORK_COVERAGE.md](docs/reference/FRAMEWORK_COVERAGE.md).
+Measured at policy library pin `98c3291f`: 108 of 108 catalog keys return a report with a control count. Each number is the module's own `total_controls`, the controls it evaluates, not the size of the published standard. Every framework, and the keys that fall short: [docs/reference/FRAMEWORK_COVERAGE.md](docs/reference/FRAMEWORK_COVERAGE.md).
 
 <!-- END GENERATED: framework coverage -->
 
