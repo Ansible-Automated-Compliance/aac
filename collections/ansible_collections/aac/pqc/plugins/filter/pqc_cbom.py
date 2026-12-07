@@ -177,23 +177,33 @@ def pqc_cbom_export(opa_input, report=None, timestamp=None, tool_version=None):
     host = str(info.get("hostname") or "")
     if not host:
         raise ValueError("pqc_cbom_export: system_info.hostname is empty")
-    incomplete = []
     for i, r in enumerate(rows):
         if not isinstance(r, dict) or not isinstance(r.get("asset"), str) or not r.get("asset"):
             raise ValueError("pqc_cbom_export: crypto_inventory[%d] has no asset" % i)
-        if not isinstance(r.get("algorithm"), str) or not r.get("algorithm"):
-            # an imported row the source document left without an algorithm: a component needs a
-            # name, so the row is recorded on the document instead of being left out
-            incomplete.append(r["asset"])
 
     verdicts = _verdicts(rows, report)
     host_ref = "aac:host:" + host
     components, dependencies = [], []
     groups, group_order = {}, []
+    incomplete_refs = []
 
     for i, r in enumerate(rows):
         if not isinstance(r.get("algorithm"), str) or not r.get("algorithm"):
-            continue   # recorded as aac:pqc:incomplete_row below
+            # An imported row the source document left without an algorithm. It stays in the
+            # inventory: a cryptographic asset of unknown kind, named after its asset, which the
+            # import turns back into the same algorithm-less row (reported by the policy as
+            # malformed). Never left out, so a non-compliant row cannot vanish in a round trip.
+            asset = r["asset"]
+            place = asset[len(host) + 1:] if asset.startswith(host + ":") and len(asset) > len(host) + 1 else asset
+            incomplete_refs.append("aac:row:%d" % i)
+            components.append({
+                "type": "cryptographic-asset", "bom-ref": "aac:row:%d" % i, "name": place,
+                "cryptoProperties": {"assetType": "related-crypto-material",
+                                     "relatedCryptoMaterialProperties": {"type": "unknown"}},
+                "properties": [_prop(k, r[k]) for k in _ROW_PROPS if k in r and r[k] is not None]
+                + [_prop("incomplete_row", True)],
+            })
+            continue
         ref = "aac:alg:%d" % i
         usage = r.get("usage")
         primitive, functions, mode = _primitive(usage, r["algorithm"])
@@ -251,8 +261,8 @@ def pqc_cbom_export(opa_input, report=None, timestamp=None, tool_version=None):
         components.append({"type": "cryptographic-asset", "bom-ref": gref, "name": name,
                            "cryptoProperties": crypto, "properties": [_prop("asset", asset)]})
         dependencies.append({"ref": gref, "dependsOn": depends})
-    dependencies.insert(0, {"ref": host_ref, "dependsOn": group_refs})
-    dependencies.extend({"ref": c["bom-ref"]} for c in components if c["bom-ref"].startswith("aac:alg:"))
+    dependencies.insert(0, {"ref": host_ref, "dependsOn": group_refs + incomplete_refs})
+    dependencies.extend({"ref": c["bom-ref"]} for c in components if c["bom-ref"].startswith(("aac:alg:", "aac:row:")))
 
     meta_props = [_prop("collector_ok", True), _prop("inventory_rows", len(rows))]
     for k in ("profile", "assessment_date"):
@@ -271,8 +281,6 @@ def pqc_cbom_export(opa_input, report=None, timestamp=None, tool_version=None):
     for k in ("supported", "not_supported", "unknown"):
         for asset in measured.get(k) or []:
             meta_props.append(_prop("tls_1_3:" + k, asset))
-    for asset in incomplete:
-        meta_props.append(_prop("incomplete_row", asset))
     for note in info.get("collector_notes") or []:
         meta_props.append(_prop("collector_note", note))
     if isinstance(report, dict):
@@ -581,6 +589,18 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
         if why:
             notes.note("not_assessable", "cbom", label or place, why)
 
+    def bind(own):
+        """The asset name in an aac:pqc:asset property, without its host part, or None.
+
+        Accepted only as an asset of the importing host, or of the document's subject (which is
+        rewritten to the importing host): the document never chooses the host part.
+        """
+        for prefix in (host, subject):
+            if prefix and isinstance(own, str) and own.startswith(prefix + ":") and len(own) > len(prefix) + 1:
+                return own[len(prefix) + 1:]
+        return None
+
+    not_bound = "the aac:pqc:asset property does not name an asset of this host or of the subject of the document"
     no_usage = "no usage: primitive and cryptoFunctions do not say what the algorithm is used for"
     for where in malformed:
         add_row(where, None, None, None, why="the entry is not a component object", label=where)
@@ -591,6 +611,19 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
         kind = asset_type(c)
         ref = c.get("bom-ref")
         label = name_of(c) if not (isinstance(ref, str) and ref) else ref
+        if _props(c).get("incomplete_row") == "true":
+            # AAC's own export of a row that had no algorithm: the same algorithm-less row again
+            props = _props(c)
+            why = ["the exporting inventory had no algorithm for this row"]
+            place = bind(props["asset"]) if "asset" in props else None
+            if place is None:
+                why.append(not_bound)
+                place = name_of(c)
+            for key, known in (("usage", USAGES), ("protocol", PROTOCOLS)):
+                if key in props and props[key] not in known:
+                    why.append("the aac:pqc:%s property is not a value the policy knows" % key)
+            add_row(place, None, props.get("usage"), props.get("protocol"), None, "; ".join(why), label)
+            continue
         if kind in ("certificate", "protocol"):
             continue   # its rows are its algorithms' rows; one that names none is in empty_groups, below
         if kind == "related-crypto-material":
@@ -610,15 +643,9 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
         own = props.get("asset")
         place = None
         if own is not None:
-            # written by AAC's own export: the row's own asset, usage and protocol. The asset is
-            # accepted only as an asset of the importing host, or of the document's subject (which
-            # is rewritten to the importing host)
-            for prefix in (host, subject):
-                if prefix and own.startswith(prefix + ":") and len(own) > len(prefix) + 1:
-                    place = own[len(prefix) + 1:]
-                    break
+            place = bind(own)
             if place is None:
-                why.append("the aac:pqc:asset property does not name an asset of this host or of the subject of the document")
+                why.append(not_bound)
         if place is not None:
             extra = {}
             if props.get("client_offered_pqc") in ("true", "false"):
@@ -654,6 +681,12 @@ def pqc_cbom_import(cbom, hostname, today=None, max_age_days=DEFAULT_MAX_AGE_DAY
         add_row(name, None, None, protocol, why="the %s names no algorithm" % kind, label=name)
 
     mprops = _props(meta)
+    if "inventory_rows" in mprops and mprops["inventory_rows"] != str(len(rows)):
+        # AAC's own export states how many rows it held. A different number here means a row was
+        # lost or added on the way: the inventory is not the one that was assessed
+        notes.lines[:] = []
+        return refuse("the document states %s inventory rows and %d were read from it"
+                      % (notes.field(mprops["inventory_rows"], "cbom"), len(rows)))
     lines = ["info|platform|cbom",
              "info|cbom_components|%d cryptographic of %d" % (crypto_total, len(components)),
              "info|cbom_rows|%d" % len(rows),

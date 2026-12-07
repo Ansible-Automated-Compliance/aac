@@ -299,9 +299,12 @@ The export computes no verdict. It never sets `nistQuantumSecurityLevel` or
 `classicalSecurityLevel`; `primitive` only names the kind of mechanism the row's usage and name
 state (a hash, a MAC, a KEM) and is `unknown` when the name does not say. It refuses an input whose
 collector did not end in `end:ok`. The same input always gives the same document, serial number
-included. When the inventory was itself imported and holds rows with no algorithm, those rows are
-listed as `aac:pqc:incomplete_row` properties on the document (a component needs a name), beside the
-`not_assessable` notes.
+included. When the inventory was itself imported and holds rows with no algorithm, each of those
+rows is still a component: a `cryptographic-asset` of unknown kind (`related-crypto-material`, type
+`unknown`) named after its asset and marked `aac:pqc:incomplete_row`. An import turns it back into
+the same algorithm-less row, which the policy reports again, so a non-compliant row cannot disappear
+across an export and an import. The document also states how many rows it holds
+(`aac:pqc:inventory_rows`).
 
 ### Import: a CBOM from another tool, evaluated by the same policy
 
@@ -350,6 +353,9 @@ never counted as compliant:
   kind with no resolvable algorithm, an `assetType` this import does not read, a component with no
   `cryptoProperties` at all, and an entry that is not an object each become such an incomplete row.
   None is skipped.
+- when a document states its row count (`aac:pqc:inventory_rows`, written by AAC's export) and a
+  different number of rows is read from it, the document is refused: a row was lost or added on the
+  way.
 - a `usage` or `protocol` value AAC's own export wrote is accepted only when it is one the policy
   knows; otherwise the field is left out, with a note.
 - a name the policy's vocabulary does not know is reported by the policy as unrecognised.

@@ -250,11 +250,92 @@ def test_export_of_an_imported_inventory_keeps_its_incomplete_rows_on_record():
     validator = _validator()
     if validator is not None:
         assert [e.message[:300] for e in validator.iter_errors(doc)] == []
-    listed = [p["value"] for p in doc["metadata"]["properties"] if p["name"] == NS + "incomplete_row"]
-    assert listed == ["inv-host:alg-noname", "inv-host:orphan-secret-key", "inv-host:bare-certificate"]
+    kept = [c for c in doc["components"] if _props(c).get(NS + "incomplete_row") == "true"]
+    assert [c["name"] for c in kept] == ["alg-noname", "orphan-secret-key", "bare-certificate"]
+    assert all(c["type"] == "cryptographic-asset" and c["cryptoProperties"] == {
+        "assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "unknown"}} for c in kept)
+    assert _props(kept[0])[NS + "usage"] == "signature" and _props(kept[2])[NS + "protocol"] == "x509"
     algorithms = [c for c in doc["components"] if c["cryptoProperties"]["assetType"] == "algorithm"]
-    assert len(algorithms) == 8 and len(algorithms) + len(listed) == len(imp["rows"])
+    assert len(algorithms) == 8 and len(algorithms) + len(kept) == len(imp["rows"])
+    assert _props(doc["metadata"])[NS + "inventory_rows"] == "11"
+    assert NS + "incomplete_row" not in _props(doc["metadata"])
     assert len([p for p in doc["metadata"]["properties"] if p["name"] == NS + "collector_note"]) == 5
+
+
+def _imported_then_exported():
+    imp = _import(_other())
+    site = dict(base._attested("general"), pqc_imported_rows=imp["rows"])
+    out = base._render(imp["lines"], site, host="inv-host")
+    return out, _plain(cbom.pqc_cbom_export(out, None, TODAY + "T00:00:00Z")), base._attested("general")
+
+
+def test_an_incomplete_row_survives_export_then_import_and_the_policy_reports_it(tmp_path):
+    """A malformed (non-compliant) row must not disappear across export then import."""
+    out, doc, site = _imported_then_exported()
+    assert len([r for r in out["pqc"]["crypto_inventory"] if "algorithm" not in r]) == 3
+    again, imp = _reimport(doc, site, "inv-host")
+    assert imp["lines"][-1] == "end:ok"
+    assert again["pqc"] == out["pqc"]                      # all eleven rows, in order, the incomplete ones included
+    first, second = base._evaluate(out, tmp_path), base._evaluate(again, tmp_path)
+    assert second == first and second["compliant"] is False
+    assert len([v for v in second["violations"] if "is malformed" in v]) == 5
+    notes = [n for n in again["system_info"]["collector_notes"] if n.startswith("not_assessable|cbom|")]
+    assert len([n for n in notes if "had no algorithm for this row" in n]) == 3
+    # imported under another host name, the rows are that host's
+    other, _imp = _reimport(doc, site, "second-host")
+    assert len(other["pqc"]["crypto_inventory"]) == 11
+    assert all(r["asset"].startswith("second-host:") for r in other["pqc"]["crypto_inventory"])
+
+
+def test_incomplete_rows_survive_without_aac_properties_too(tmp_path):
+    out, doc, site = _imported_then_exported()
+    imp = _import(_strip_aac_properties(doc))
+    bare = [r for r in imp["rows"] if "algorithm" not in r]
+    assert bare == [{"asset": "inv-host:alg-noname"}, {"asset": "inv-host:orphan-secret-key"},
+                    {"asset": "inv-host:bare-certificate"}]
+    assert len(imp["rows"]) == 11 and imp["lines"][-1] == "end:ok"
+    report = base._evaluate(base._render(imp["lines"], dict(site, pqc_imported_rows=imp["rows"]), host="inv-host"), tmp_path)
+    assert report["compliant"] is False and [v for v in report["violations"] if "is malformed" in v]
+
+
+def test_an_incomplete_row_marker_cannot_name_another_host_or_an_unknown_usage():
+    _out, doc, _site = _imported_then_exported()
+    for c in doc["components"]:
+        for p in c.get("properties", []):
+            if _props(c).get(NS + "incomplete_row") == "true" and p["name"] == NS + "asset":
+                p["value"] = "victim-host:sshd"
+            if _props(c).get(NS + "incomplete_row") == "true" and p["name"] == NS + "usage":
+                p["value"] = "compliant"
+    imp = _import(doc)
+    bare = [r for r in imp["rows"] if "algorithm" not in r]
+    assert bare == [{"asset": "inv-host:alg-noname"}, {"asset": "inv-host:orphan-secret-key"},
+                    {"asset": "inv-host:bare-certificate", "protocol": "x509"}]
+    assert "victim-host" not in json.dumps(imp["rows"])
+
+
+@pytest.mark.parametrize("damage", ("algorithm removed", "incomplete row removed", "row added", "count changed",
+                                    "count not a number"))
+def test_a_row_count_that_disagrees_with_the_document_is_refused(damage):
+    _out, doc, site = _imported_then_exported()
+    assert _import(doc)["lines"][-1] == "end:ok"
+    if damage == "algorithm removed":
+        victim = next(c for c in doc["components"] if c["name"] == "RSA-2048")
+        doc["components"].remove(victim)
+    elif damage == "incomplete row removed":
+        doc["components"] = [c for c in doc["components"] if _props(c).get(NS + "incomplete_row") != "true"]
+    elif damage == "row added":
+        doc["components"].append({"type": "cryptographic-asset", "bom-ref": "extra", "name": "ML-KEM-768",
+                                  "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "kem"}}})
+    else:
+        for p in doc["metadata"]["properties"]:
+            if p["name"] == NS + "inventory_rows":
+                p["value"] = "8" if damage == "count changed" else "eleven"
+    imp = _import(doc)
+    assert imp["rows"] == [] and "end:ok" not in imp["lines"]
+    assert [l for l in imp["lines"] if l.startswith("not_read|cbom|document|the document states ")]
+    assert not [l for l in imp["lines"] if l.startswith("not_assessable")]
+    again = base._render(imp["lines"], dict(site, pqc_imported_rows=imp["rows"]), host="inv-host")
+    assert again["system_info"]["collector_ok"] is False and again["pqc"]["crypto_inventory"] == []
 
 
 def test_export_of_a_collector_that_did_not_finish_is_refused():
