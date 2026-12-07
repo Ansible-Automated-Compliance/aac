@@ -31,6 +31,17 @@ the added fields are ignored.
 For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
 classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
 
+## Ansible Automation Platform control plane
+
+`fixtures/aap_api_results.json` is the registered result of the API reads in
+`ansible/tasks/collect_pqc_aap_facts.yml`, written from the documented field names (its `_comment`
+names each source); it was not captured from a deployment. `captured/ssh_client_openssh_10.txt` is
+real `ssh -G` output. The tests plan the endpoints, feed each one endpoint-reader lines in the
+shape of `captured/endpoint_rhel9.txt`, and take the result through the mapper and the policy:
+10 planned endpoints on 9 hosts, two of them not read, 106 inventory rows of which 64 are SSH
+client settings, 56 quantum-vulnerable and 6 unrecognised under the federal profile (the two
+`unreadable` rows and four `webauthn-sk-*` names the OpenSSH 10 client lists).
+
 ## Endpoint: TLS, STARTTLS and SSH read over the network
 
 `captured/endpoint_rhel9.txt` is the endpoint collector's own shell block, run in one RHEL 9.8

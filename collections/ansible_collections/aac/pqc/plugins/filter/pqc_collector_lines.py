@@ -3,6 +3,8 @@
 
     {{ raw | aac.pqc.pqc_collector_lines('ios') }}      raw = {command: output or None}
     {{ raw | aac.pqc.pqc_collector_lines('windows') }}  raw = list of collector lines
+    {{ raw | aac.pqc.pqc_collector_lines('aap') }}      raw = {plan, reads, ssh_client}
+    {{ api_results | aac.pqc.pqc_aap_plan(settings) }}  the endpoints of an AAP deployment
 
 Each parser returns lines in the protocol ansible/tasks/pqc_build_opa_input.yml
 already maps (the Linux collector, collect_pqc_crypto_facts.yml, speaks it
@@ -728,7 +730,314 @@ def _parse_linux(raw):
     return out.lines
 
 
+# ── Ansible Automation Platform control plane (and AWX) ──────────────────────
+#
+# Field names, and where each was read (2026-12-07):
+#   controller instances: hostname, ip_address, node_type, listener_port, protocol
+#       AWX awx/api/serializers.py InstanceSerializer; Red Hat AAP 2.6 documentation, "Set up
+#       VMs for use in mesh": "Listener port ... is equivalent to listener_port in the API.
+#       The default value is 27199"
+#   controller ping: version, ha, instances[], instance_groups[]   AWX awx/api/views/root.py
+#   controller instance_groups: is_container_group                 AWX InstanceGroupSerializer
+#   controller credentials (Machine type, namespace ssh): inputs ssh_key_data,
+#       ssh_public_key_data, ssh_key_unlock, password are all `secret`, so the API returns the
+#       literal $encrypted$ for each one that is set   awx-plugins credentials/plugins.py
+#   gateway services: service_cluster, service_port, is_service_https; service_nodes: address,
+#       service_cluster; service_clusters: service_type (controller | hub | eda | gateway)
+#       the option documentation of the ansible.platform collection (service, service_node,
+#       service_cluster modules)
+# The gateway RESPONSE shape (results[], a cluster referenced by id) is taken from those
+# options and the platform's list convention, not from a captured response: a reference is
+# matched by id and by name, and a record without the expected field becomes a note.
+
+_AAP_HOST_OK = re.compile(r"^(\[[0-9A-Fa-f:]{2,39}\]|[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)$")
+_AAP_ROLE_OK = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_AAP_STARTTLS = ("", "smtp", "lmtp", "pop3", "imap", "ftp", "xmpp", "xmpp-server", "irc", "nntp",
+                 "sieve", "ldap", "postgres", "mysql")
+_AAP_API_READS = ("gateway_services", "gateway_service_nodes", "gateway_service_clusters",
+                  "controller_ping", "controller_instances", "controller_instance_groups",
+                  "controller_credentials")
+_AAP_SECRET_INPUTS = (("ssh_key_data", "private key"), ("ssh_public_key_data", "signed certificate"),
+                      ("password", "password"))
+# ssh -G keyword -> (asset, usage). pubkeyacceptedkeytypes is the name before OpenSSH 8.5.
+_SSH_CLIENT = {
+    "kexalgorithms": ("ssh_client:kex", "key_establishment"),
+    "ciphers": ("ssh_client:encryption", "symmetric"),
+    "macs": ("ssh_client:mac", "hashing"),
+    "hostkeyalgorithms": ("ssh_client:hostkey_algorithms", "signature"),
+    "pubkeyacceptedalgorithms": ("ssh_client:pubkey_algorithms", "signature"),
+    "pubkeyacceptedkeytypes": ("ssh_client:pubkey_algorithms", "signature"),
+}
+
+
+def _aap_role(value, fallback):
+    value = str(value or "").strip().lower().replace(" ", "_")
+    return value if _AAP_ROLE_OK.match(value) else fallback
+
+
+def _aap_rows(api, key, out):
+    """The records of one API read, or None (with a note) when it was not read."""
+    r = api.get(key)
+    if r is None:
+        return None
+    body = r.get("json")
+    if r.get("status") != 200 or not isinstance(body, dict):
+        out.note("not_read", "aap", "api " + key, "HTTP status %s" % out.nm(r.get("status", "none"), "aap"))
+        return None
+    rows = body.get("results")
+    if not isinstance(rows, list):
+        out.note("not_read", "aap", "api " + key, "the answer has no results list")
+        return None
+    if body.get("next"):
+        out.note("truncated", "aap", "api " + key, "more records than one page, the rest were not read")
+    return [x for x in rows if isinstance(x, dict)]
+
+
+def pqc_aap_plan(api_results, settings):
+    """What to read for one Ansible Automation Platform deployment.
+
+    api_results: the results of the uri loop in ansible/tasks/collect_pqc_aap_facts.yml (each
+    with item.key, status, json); empty when no token was given. settings: url (the platform
+    URL), have_token, read_mesh, database_host, database_port, extra_endpoints
+    ([{role, host, port, starttls}]).
+
+    Returns {"endpoints": [{"host", "ports": ["443", "5432/postgres"], "roles": {"443": "gateway"}}],
+             "lines": [...]}: the TLS endpoints, grouped by host for the endpoint reader, and
+    the lines that need no connection (what the API said, and what could not be read).
+    DISCOVERY ONLY. Nothing here says whether an endpoint or an algorithm is acceptable. A
+    record that cannot be turned into an endpoint is a note, never dropped.
+    """
+    out = _Out()
+    settings = settings if isinstance(settings, dict) else {}
+    api = {}
+    for r in api_results if isinstance(api_results, (list, tuple)) else []:
+        if isinstance(r, dict) and isinstance(r.get("item"), dict) and r["item"].get("key") in _AAP_API_READS:
+            api[r["item"]["key"]] = r
+    hosts = {}
+
+    def add(role, host, port, starttls=""):
+        role = _aap_role(role, "service")
+        host = str(host or "").strip()
+        if ":" in host and not host.startswith("["):
+            host = "[%s]" % host
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            port = 0
+        starttls = str(starttls or "")
+        if not _AAP_HOST_OK.match(host) or not 0 < port < 65536 or starttls not in _AAP_STARTTLS:
+            out.note("not_read", "aap", role + " endpoint",
+                     "the host, port or STARTTLS protocol on record is not one the reader accepts")
+            return
+        ports = hosts.setdefault(host, {})
+        spec, roles = ports.setdefault(str(port), [starttls, []])
+        if role not in roles:
+            roles.append(role)
+
+    out.add("info|platform|aap")
+
+    # the platform URL itself: the gateway (the controller, on AWX)
+    m = re.match(r"^(https?)://(\[[0-9A-Fa-f:]+\]|[^/:\s]+)(?::(\d{1,5}))?(/|$)", str(settings.get("url") or ""))
+    if not m:
+        out.note("not_read", "aap", "platform url", "not an http(s) URL with a host name")
+    elif m.group(1) == "http":
+        out.note("not_read", "aap", "gateway endpoint", "the platform URL is plain HTTP: no TLS on this path")
+    else:
+        add("gateway", m.group(2), m.group(3) or 443)
+
+    if not settings.get("have_token"):
+        out.note("not_read", "aap", "api", "no API token, aap_token is not set: endpoints come from the URL and the variables only")
+
+    # gateway: each service is a port on every node of its cluster
+    services = _aap_rows(api, "gateway_services", out)
+    nodes = _aap_rows(api, "gateway_service_nodes", out)
+    clusters = _aap_rows(api, "gateway_service_clusters", out)
+    if services is not None and nodes is not None:
+        ctype = {}
+        for c in clusters or []:
+            role = _aap_role(c.get("service_type"), "service")
+            for ref in (c.get("id"), c.get("name")):
+                if ref is not None:
+                    ctype[str(ref)] = role
+        by_cluster = {}
+        for n in nodes:
+            if n.get("address") in (None, "") or n.get("service_cluster") is None:
+                out.note("unparsed", "aap", "gateway service node", "no address or service_cluster")
+                continue
+            by_cluster.setdefault(str(n["service_cluster"]), []).append(n["address"])
+        for s in services:
+            ref = str(s.get("service_cluster"))
+            role = ctype.get(ref, "service")
+            if s.get("service_port") is None or not by_cluster.get(ref):
+                out.note("unparsed", "aap", "gateway service", "no service_port, or no node in its service_cluster")
+                continue
+            for address in by_cluster[ref]:
+                if s.get("is_service_https") is False:
+                    out.note("not_read", "aap", "%s %s:%s" % (role, address, s["service_port"]),
+                             "the gateway reaches this service over plain HTTP, is_service_https is false: no TLS on this path")
+                else:
+                    add(role, address, s["service_port"])
+
+    # automation mesh: one receptor listener per instance that has a listener_port
+    instances = _aap_rows(api, "controller_instances", out)
+    if instances is not None:
+        kinds, listeners = {}, 0
+        for i in instances:
+            kind = _aap_role(i.get("node_type"), "node")
+            kinds[kind] = kinds.get(kind, 0) + 1
+            if i.get("listener_port") in (None, "", 0):
+                continue
+            listeners += 1
+            where = i.get("hostname") or i.get("ip_address")
+            if not settings.get("read_mesh", True):
+                continue
+            if str(i.get("protocol") or "") == "ws":
+                out.note("not_read", "aap", "mesh-%s %s:%s" % (kind, where, i["listener_port"]),
+                         "the receptor listener is a plain WebSocket, protocol ws: no TLS on this path")
+            else:
+                add("mesh-" + kind, where, i["listener_port"])
+        out.add("info|aap_instances|%s, of which %d with a mesh listener%s" % (
+            ", ".join("%d %s" % (kinds[k], k) for k in sorted(kinds)) or "none", listeners,
+            "" if settings.get("read_mesh", True) else ", not read because pqc_aap_read_mesh is false"))
+    groups = _aap_rows(api, "controller_instance_groups", out)
+    if groups is not None:
+        out.add("info|aap_instance_groups|%d, %d of them container groups" % (
+            len(groups), len([g for g in groups if g.get("is_container_group") is True])))
+    ping = api.get("controller_ping")
+    if ping is not None:
+        if ping.get("status") == 200 and isinstance(ping.get("json"), dict):
+            out.add("info|aap_controller|version %s, ha %s" % (
+                out.nm(ping["json"].get("version", "not printed"), "aap"), out.nm(ping["json"].get("ha", "not printed"), "aap")))
+        else:
+            out.note("not_read", "aap", "api controller_ping", "HTTP status %s" % out.nm(ping.get("status", "none"), "aap"))
+
+    # machine credentials: what each one holds. The API returns the literal $encrypted$ for a private key and
+    # for a signed certificate, so the key algorithm is not in this answer; the note says where it
+    # is read. Only ids and the names of the input fields that are set are kept.
+    creds = _aap_rows(api, "controller_credentials", out)
+    if creds is not None:
+        held = {}
+        for c in creds:
+            inputs = c.get("inputs") if isinstance(c.get("inputs"), dict) else {}
+            has = [label for field, label in _AAP_SECRET_INPUTS if inputs.get(field) not in (None, "")]
+            for label in has or ["no key, certificate or password"]:
+                held[label] = held.get(label, 0) + 1
+            if "private key" in has or "signed certificate" in has:
+                out.note("not_read", "aap", "credential:%s" % out.nm(c.get("id", "unknown"), "aap"),
+                         "holds a %s. The API returns it encrypted, so its algorithm is read on the managed "
+                         "node from authorized_keys by the Linux collector, not here" % " and a ".join(
+                             x for x in has if x != "password"))
+        out.add("info|aap_machine_credentials|%d: %s" % (
+            len(creds), ", ".join("%d with a %s" % (held[k], k) if not k.startswith("no ") else "%d with %s" % (held[k], k)
+                                  for k in sorted(held)) or "none"))
+
+    # what the API does not list: the database, and anything else the site names
+    if settings.get("database_host"):
+        add("database", settings.get("database_host"), settings.get("database_port") or 5432, "postgres")
+    extra = settings.get("extra_endpoints")
+    for e in extra if isinstance(extra, (list, tuple)) else []:
+        if isinstance(e, dict):
+            add(e.get("role") or "service", e.get("host"), e.get("port"), e.get("starttls") or "")
+        else:
+            out.note("not_read", "aap", "extra endpoint", "an entry of pqc_aap_extra_endpoints is not a mapping")
+
+    endpoints = []
+    for host, ports in hosts.items():
+        endpoints.append({
+            "host": host,
+            "ports": [p + ("/" + v[0] if v[0] else "") for p, v in ports.items()],
+            "roles": dict((p, "+".join(v[1])) for p, v in ports.items()),
+        })
+    return _mark_unsafe({"endpoints": endpoints, "lines": out.lines})
+
+
+def _parse_aap(raw):
+    """raw: {"plan": pqc_aap_plan(...), "reads": [{"host", "lines"}], "ssh_client": [ssh -G lines] or None}.
+
+    reads: what collect_pqc_endpoint_facts.yml returned for each planned host (already in the
+    line protocol). Each line is refiled on the asset tls:<role>:<host>:<port>, so one inventory
+    host (the deployment) carries every connection path. EVERY planned port ends as a row: the
+    one the handshake gave, or a row whose algorithm is `unreadable` beside a not_read note, so an
+    endpoint that could not be read is in the inventory for the policy to report and is never
+    left out. ssh_client: the effective client settings `ssh -G` prints in the execution
+    environment, filed like the sshd lists (renames only: diffie-hellman-* -> DH-*).
+    """
+    out = _Out()
+    raw = raw if isinstance(raw, dict) else {}
+    plan = raw.get("plan") if isinstance(raw.get("plan"), dict) else {}
+    for l in plan.get("lines") or []:
+        out.add(str(l))
+    if not plan:
+        out.note("unparsed", "aap", "the collector result carries no plan")
+    reads = {}
+    for r in raw.get("reads") if isinstance(raw.get("reads"), (list, tuple)) else []:
+        if isinstance(r, dict):
+            reads[str(r.get("host"))] = [str(x) for x in r.get("lines") or []]
+    read_ok = planned = 0
+    for ep in plan.get("endpoints") or []:
+        host, roles = str(ep.get("host")), ep.get("roles") or {}
+
+        def asset(port):
+            return "tls:%s:%s:%s" % (roles.get(port, "service"), host, port)
+
+        lines = reads.get(host, [])
+        seen = set()
+        for l in lines:
+            p = l.split("|")
+            tag = p[0]
+            if tag == "tls" and len(p) >= 3 and p[1] in roles:
+                seen.add(p[1])
+                out.add("|".join(["tls", asset(p[1])[4:]] + p[2:]))
+            elif tag in ("alg", "cert", "tls13", "not_printed") and len(p) >= 3 and p[1][:4] == "tls:" and p[1][4:] in roles:
+                out.add("|".join([tag, asset(p[1][4:])] + p[2:]))
+            elif tag == "not_read" and len(p) >= 4 and p[1] == "endpoint" and p[2][:4] == "tls:" and p[2][4:] in roles:
+                out.add("|".join(["not_read", "endpoint", asset(p[2][4:])] + p[3:]))
+            elif l.startswith("info|probed_from|") or tag in ("missing_cmd", "unsafe_name", "malformed", "unparsed"):
+                out.add(l)
+            elif tag == "info" or l.startswith("end:"):
+                continue
+            else:
+                # nothing else is expected from a TLS-only read: on record, not a row
+                out.note("unparsed", "aap", "a line of kind %s from the endpoint reader" % (tag if re.fullmatch(r"[a-z0-9_]{1,32}", tag) else "unknown"))
+        if "end:ok" in lines:
+            read_ok += 1
+        for port in roles:
+            planned += 1
+            if port not in seen:
+                if not any(x.startswith("not_read|endpoint|%s|" % asset(port)) for x in out.lines):
+                    out.note("not_read", "endpoint", asset(port), "the endpoint reader returned no handshake for this port")
+                out.add("tls|%s|unreadable|unknown" % asset(port)[4:])
+
+    client = raw.get("ssh_client")
+    if isinstance(client, (list, tuple)):
+        found = set()
+        for l in client:
+            key, _sep, value = str(l).strip().partition(" ")
+            key = key.lower()
+            if key not in _SSH_CLIENT or not value.strip():
+                continue
+            found.add(_SSH_CLIENT[key][0])
+            for a in value.strip().split(","):
+                a = a.strip()
+                if not a or re.match(r"^(kex-strict-|ext-info-)", a):
+                    continue
+                if key == "kexalgorithms" and a.lower().startswith("diffie-hellman-"):
+                    a = "DH-" + a[15:]
+                out.alg(_SSH_CLIENT[key][0], _SSH_CLIENT[key][1], a, "sshcfg")
+        for asset_name in sorted(set(v[0] for v in _SSH_CLIENT.values()) - found):
+            out.note("not_printed", "ssh -G", asset_name)
+    else:
+        out.note("not_read", "aap", "ssh_client", "ssh -G did not run in the execution environment, package openssh-clients")
+
+    out.add("info|aap_endpoints|%d planned on %d hosts, %d hosts answered on at least one port" % (
+        planned, len(plan.get("endpoints") or []), read_ok))
+    out.add("end:ok" if read_ok else "end:unreachable")
+    return out.lines
+
+
 PARSERS = {
+    # raw = {"plan", "reads", "ssh_client"}: see _parse_aap
+    "aap": _parse_aap,
     # an endpoint read over the network emits the same kinds of line as the Linux collector
     "endpoint": _parse_linux,
     "ios": _parse_ios,
@@ -814,5 +1123,6 @@ def pqc_keystore_merge(first, second):
 class FilterModule(object):
     def filters(self):
         return {"pqc_collector_lines": pqc_collector_lines,
+                "pqc_aap_plan": pqc_aap_plan,
                 "pqc_keystore_send": pqc_keystore_send,
                 "pqc_keystore_merge": pqc_keystore_merge}

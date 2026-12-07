@@ -934,3 +934,237 @@ def test_controller_side_tasks_never_escalate():
     local = [t for t in play["tasks"] if t.get("delegate_to") == "localhost"]
     assert len(local) >= 4
     assert [t["name"] for t in local if t.get("become") is not False] == []
+
+
+# ── Ansible Automation Platform control plane: endpoints from the API, read over the network ──
+
+AAP_URL = "https://aap.example.com"
+
+
+def _aap_api():
+    doc = json.loads((FIX / "aap_api_results.json").read_text())
+    assert "WRITTEN FROM" in doc["_comment"] and "NOT CAPTURED FROM" in doc["_comment"]
+    return doc["results"]
+
+
+def _aap_plan(api=None, **settings):
+    s = {"url": AAP_URL, "have_token": True, "read_mesh": True, "database_host": "db.example.com",
+         "database_port": 5432, "extra_endpoints": []}
+    s.update(settings)
+    return plugin.pqc_aap_plan(_aap_api() if api is None else api, s)
+
+
+def _aap_read(host, ports, group="X25519", pq="refused", down=()):
+    """What collect_pqc_endpoint_facts.yml returns for one host, in the shape of captured/endpoint_rhel9.txt."""
+    raw = ["info|platform|endpoint", "info|probed_from|the execution environment, OpenSSL 3.5.8"]
+    up = 0
+    for spec in ports:
+        p = spec.split("/")[0]
+        if p in down:
+            raw.append("not_read|endpoint|tls:%s|no TCP connection from the execution environment" % p)
+            continue
+        up += 1
+        raw += ["tls|%s|%s|TLSv1.3|%s" % (p, group, pq), "tlssuite|%s|TLSv1.3|TLS_AES_256_GCM_SHA384" % p,
+                "tls13|tls:%s|yes" % p, "cert|tls:%s|rsaEncryption|4096||sha256WithRSAEncryption" % p]
+    raw += ["info|endpoint|%s, %d listed ports accepted a connection" % (host, up), "end:ok" if up else "end:unreachable"]
+    return {"host": host, "lines": lines_for(raw, "endpoint")}
+
+
+def _aap_lines(plan=None, skip=("hub1.example.com",), ssh=True):
+    """The whole collector result: every planned host read except `skip`; exec2 refuses the connection
+    and the gateway negotiates the ML-KEM hybrid."""
+    plan = plan or _aap_plan()
+    reads = []
+    for ep in plan["endpoints"]:
+        if ep["host"] in skip:
+            continue
+        hybrid = ep["host"] == "aap.example.com"
+        reads.append(_aap_read(ep["host"], ep["ports"], group="X25519MLKEM768" if hybrid else "X25519",
+                               pq="negotiated" if hybrid else "refused",
+                               down=("27200",) if ep["host"] == "exec2.example.com" else ()))
+    client = (CAPTURED / "ssh_client_openssh_10.txt").read_text().splitlines() if ssh else None
+    return lines_for({"plan": plan, "reads": reads, "ssh_client": client}, "aap")
+
+
+def test_aap_endpoints_come_from_the_api_records_and_the_variables():
+    plan = _aap_plan()
+    got = {(e["host"], p): e["roles"][p.split("/")[0]] for e in plan["endpoints"] for p in e["ports"]}
+    assert got == {
+        ("aap.example.com", "443"): "gateway",                       # the platform URL
+        ("controller1.example.com", "8443"): "controller",           # service_port on each node of the cluster
+        ("controller2.example.com", "8443"): "controller",
+        ("hub1.example.com", "8444"): "hub",
+        ("[2001:db8::45]", "8445"): "eda",                           # two services, one port: read once
+        ("controller1.example.com", "27199"): "mesh-control",        # listener_port of the instance record
+        ("hop1.example.com", "27199"): "mesh-hop",
+        ("exec1.example.com", "27199"): "mesh-execution",
+        ("exec2.example.com", "27200"): "mesh-execution",
+        ("db.example.com", "5432/postgres"): "database",             # the variable; the API does not list it
+    }
+    notes = [l for l in plan["lines"] if not l.startswith("info|")]
+    assert notes == [
+        "unparsed|aap|gateway service node|no address or service_cluster",
+        "not_read|aap|gateway gw1.example.com:8446|the gateway reaches this service over plain HTTP, "
+        "is_service_https is false: no TLS on this path",
+        "not_read|aap|mesh-execution exec3.example.com:27199|the receptor listener is a plain WebSocket, "
+        "protocol ws: no TLS on this path",
+        "not_read|aap|credential:3|holds a private key. The API returns it encrypted, so its algorithm is read "
+        "on the managed node from authorized_keys by the Linux collector, not here",
+        "not_read|aap|credential:4|holds a private key and a signed certificate. The API returns it encrypted, so "
+        "its algorithm is read on the managed node from authorized_keys by the Linux collector, not here",
+    ]
+    info = dict(l.split("|")[1:3] for l in plan["lines"] if l.startswith("info|"))
+    assert info["aap_instances"] == "2 control, 3 execution, 1 hop, of which 5 with a mesh listener"
+    assert info["aap_instance_groups"] == "3, 1 of them container groups"
+    assert info["aap_controller"] == "version 4.7.2, ha True"
+    assert info["aap_machine_credentials"] == ("4: 1 with no key, certificate or password, 1 with a password, "
+                                               "2 with a private key, 1 with a signed certificate")
+
+
+def test_aap_plan_never_carries_a_credential_name_or_a_secret_field():
+    api = _aap_api()
+    for r in api:
+        if r["item"]["key"] == "controller_credentials":
+            r["json"]["results"][0]["inputs"]["ssh_key_data"] = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n"
+    text = json.dumps(_aap_plan(api))
+    assert "BEGIN" not in text and "AAAA" not in text and "encrypted$" not in text
+    assert "linux key" not in text and "netops" not in text and "ansible" not in text
+
+
+def test_aap_without_a_token_reads_the_url_and_the_variables_and_says_so():
+    plan = _aap_plan(api=[], have_token=False, extra_endpoints=[
+        {"role": "controller", "host": "192.0.2.50", "port": 8443},
+        {"role": "mesh-hop", "host": "hop9.example.com", "port": "27199"},
+        {"role": "hub", "host": "bad host; id", "port": 443}, "not a mapping"])
+    assert [(e["host"], e["ports"]) for e in plan["endpoints"]] == [
+        ("aap.example.com", ["443"]), ("db.example.com", ["5432/postgres"]), ("192.0.2.50", ["8443"]),
+        ("hop9.example.com", ["27199"])]
+    assert "not_read|aap|api|no API token, aap_token is not set: endpoints come from the URL and the variables only" in plan["lines"]
+    assert "not_read|aap|hub endpoint|the host, port or STARTTLS protocol on record is not one the reader accepts" in plan["lines"]
+    assert "not_read|aap|extra endpoint|an entry of pqc_aap_extra_endpoints is not a mapping" in plan["lines"]
+
+
+@pytest.mark.parametrize("status, body, note", [
+    (401, {"detail": "x"}, "not_read|aap|api controller_instances|HTTP status 401"),
+    (-1, None, "not_read|aap|api controller_instances|HTTP status -1"),
+    (200, {"detail": "x"}, "not_read|aap|api controller_instances|the answer has no results list"),
+    (200, {"next": "/api/controller/v2/instances/?page=2", "results": []},
+     "truncated|aap|api controller_instances|more records than one page, the rest were not read"),
+])
+def test_aap_api_read_that_failed_or_was_cut_is_a_note(status, body, note):
+    api = [dict(r, status=status, json=body) if r["item"]["key"] == "controller_instances" else r for r in _aap_api()]
+    plan = _aap_plan(api)
+    assert note in plan["lines"]
+    if status != 200 or "results" not in (body or {}):
+        assert not any("mesh" in r for e in plan["endpoints"] for r in e["roles"].values())
+
+
+def test_aap_hostile_api_strings_never_reach_an_endpoint_or_a_line():
+    api = _aap_api()
+    for r in api:
+        if r["item"]["key"] == "gateway_service_nodes":
+            r["json"]["results"][1]["address"] = "x; " + HOSTILE
+        if r["item"]["key"] == "controller_instances":
+            r["json"]["results"][2]["hostname"] = HOSTILE
+            r["json"]["results"][3]["node_type"] = HOSTILE
+        if r["item"]["key"] == "controller_ping":
+            r["json"]["version"] = HOSTILE
+    plan = _aap_plan(api)
+    text = json.dumps(plan)
+    assert "lookup" not in text and "{{" not in text
+    assert ("exec1.example.com", "mesh-node") in {(e["host"], r) for e in plan["endpoints"] for r in e["roles"].values()}
+    assert "lookup" not in "\n".join(_aap_lines(plan))
+
+
+def test_aap_every_planned_endpoint_is_a_row_read_or_unreadable():
+    lines = _aap_lines()
+    tls = {l.split("|")[1]: l.split("|")[2] for l in lines if l.startswith("tls|")}
+    assert tls == {
+        "gateway:aap.example.com:443": "X25519MLKEM768",
+        "controller:controller1.example.com:8443": "X25519", "controller:controller2.example.com:8443": "X25519",
+        "mesh-control:controller1.example.com:27199": "X25519",
+        "hub:hub1.example.com:8444": "unreadable",                  # the reader returned nothing for this host
+        "eda:[2001:db8::45]:8445": "X25519",
+        "mesh-hop:hop1.example.com:27199": "X25519", "mesh-execution:exec1.example.com:27199": "X25519",
+        "mesh-execution:exec2.example.com:27200": "unreadable",     # no TCP connection
+        "database:db.example.com:5432": "X25519",
+    }
+    assert "not_read|endpoint|tls:hub:hub1.example.com:8444|the endpoint reader returned no handshake for this port" in lines
+    assert "not_read|endpoint|tls:mesh-execution:exec2.example.com:27200|no TCP connection from the execution environment" in lines
+    assert "cert|tls:gateway:aap.example.com:443|rsaEncryption|4096||sha256WithRSAEncryption" in lines
+    assert "tls13|tls:database:db.example.com:5432|yes" in lines
+    assert ("tls:eda:[2001:db8::45]:8445", "symmetric", "AES-256-GCM") in _algs(lines)
+    assert lines[-2:] == ["info|aap_endpoints|10 planned on 9 hosts, 7 hosts answered on at least one port", "end:ok"]
+    assert lines.count("info|platform|aap") == 1 and "info|platform|endpoint" not in lines
+
+
+def test_aap_with_no_endpoint_answering_gives_no_inventory():
+    plan = _aap_plan()
+    reads = [_aap_read(e["host"], e["ports"], down=tuple(p.split("/")[0] for p in e["ports"])) for e in plan["endpoints"]]
+    lines = lines_for({"plan": plan, "reads": reads, "ssh_client": None}, "aap")
+    assert lines[-1] == "end:unreachable"
+    assert "not_read|aap|ssh_client|ssh -G did not run in the execution environment, package openssh-clients" in lines
+    out = _render(lines, _attested("general"), host="aap-control-plane")
+    assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+
+
+def test_aap_ssh_client_settings_are_filed_by_usage_with_the_kex_rename():
+    algs = _algs(_aap_lines())
+    assert ("ssh_client:kex", "key_establishment", "mlkem768x25519-sha256") in algs
+    assert ("ssh_client:kex", "key_establishment", "DH-group14-sha256") in algs
+    assert not any(a[2].startswith("diffie-hellman") for a in algs)
+    assert ("ssh_client:encryption", "symmetric", "aes256-gcm@openssh.com") in algs
+    assert ("ssh_client:mac", "hashing", "hmac-sha2-256") in algs
+    assert ("ssh_client:hostkey_algorithms", "signature", "ssh-ed25519") in algs
+    assert ("ssh_client:pubkey_algorithms", "signature", "rsa-sha2-512") in algs
+    # an older client prints pubkeyacceptedkeytypes; a keyword it does not print is a note
+    old = lines_for({"plan": _aap_plan(), "reads": [], "ssh_client": [
+        "kexalgorithms curve25519-sha256,diffie-hellman-group14-sha1", "pubkeyacceptedkeytypes ssh-rsa"]}, "aap")
+    assert ("ssh_client:pubkey_algorithms", "signature", "ssh-rsa") in _algs(old)
+    assert "not_printed|ssh -G|ssh_client:mac" in old and old[-1] == "end:unreachable"
+
+
+def test_aap_rows_reach_the_mapper_and_the_policy_decides(tmp_path):
+    out = _render(_aap_lines(), _attested("federal"), host="aap-control-plane")
+    rows = out["pqc"]["crypto_inventory"]
+    by = {(r["asset"], r["usage"], r["algorithm"]): r for r in rows}
+    gw = by[("aap-control-plane:tls:gateway:aap.example.com:443", "key_establishment", "X25519MLKEM768")]
+    assert gw["protocol"] == "tls" and gw["client_offered_pqc"] is True
+    bad = by[("aap-control-plane:tls:mesh-execution:exec2.example.com:27200", "key_establishment", "unreadable")]
+    assert "client_offered_pqc" not in bad                           # nothing was measured, so nothing is claimed
+    assert ("aap-control-plane:tls:database:db.example.com:5432", "signature", "RSA-4096") in by
+    assert by[("aap-control-plane:ssh_client:kex", "key_establishment", "curve25519-sha256")]["protocol"] == "ssh"
+    assert out["system_info"]["platform"] == "aap" and "host" not in out["pqc"]
+    assert out["system_info"]["collector_info"]["aap_controller"] == "version 4.7.2, ha True"
+    assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("not_read|")]) == 6
+    report = _evaluate(out, tmp_path)
+    assert report["inventory_assets_total"] == len(rows)
+    # the two endpoints that were not read are the policy's to report, and it does
+    text = json.dumps(report)
+    assert "'aap-control-plane:tls:hub:hub1.example.com:8444' uses 'unreadable'" in text
+    assert "'aap-control-plane:tls:mesh-execution:exec2.example.com:27200' uses 'unreadable'" in text
+    # 2 unreadable endpoints + the four webauthn-sk-* names the OpenSSH 10 client lists
+    assert len(rows) == 106 and report["inventory_assets_unrecognised"] == 6
+    assert report["inventory_assets_quantum_vulnerable"] == 56 and report["inventory_assets_pqc"] == 2
+    assert report["compliant"] is False
+
+
+def test_aap_task_files_run_on_the_controller_without_escalation_and_hide_the_token():
+    yaml = pytest.importorskip("yaml")
+    tasks = yaml.safe_load((REPO / "ansible" / "tasks" / "collect_pqc_aap_facts.yml").read_text())
+    local = [t for t in tasks if t.get("delegate_to") == "localhost"]
+    assert len(local) == 2 and [t["name"] for t in local if t.get("become") is not False] == []
+    api = [t for t in tasks if "ansible.builtin.uri" in t]
+    assert len(api) == 1 and "aap_token" in api[0]["ansible.builtin.uri"]["headers"]["Authorization"]
+    assert "no_log" in api[0] and api[0]["ansible.builtin.uri"]["method"] == "GET"
+    text = (REPO / "ansible" / "tasks" / "collect_pqc_aap_facts.yml").read_text()
+    # the token is sent by that one task and by no other
+    assert [t["name"] for t in tasks if "Bearer" in json.dumps(t)] == [api[0]["name"]]
+    # the TLS reading is the endpoint collector's, not a copy
+    assert "openssl" not in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    one = yaml.safe_load((REPO / "ansible" / "tasks" / "collect_pqc_aap_endpoint.yml").read_text())
+    assert one[0]["ansible.builtin.include_tasks"] == "collect_pqc_endpoint_facts.yml"
+    assert one[0]["vars"]["pqc_endpoint_ssh_port"] == 0
+    play = yaml.safe_load((REPO / "ansible" / "playbooks" / "pqc_readiness_assessment.yml").read_text())[0]
+    inc = [t for t in play["tasks"] if t.get("ansible.builtin.include_tasks") == "../tasks/collect_pqc_aap_facts.yml"]
+    assert len(inc) == 1 and inc[0]["when"] == "pqc_platform_resolved == 'aap'"

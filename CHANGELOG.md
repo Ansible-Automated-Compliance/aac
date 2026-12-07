@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added — PQC Readiness for the Ansible Automation Platform control plane
+
+- **`pqc_platform: aap`.** A fifth collector, `ansible/tasks/collect_pqc_aap_facts.yml`, inventories the cryptography of every connection path of an Ansible Automation Platform (or AWX) deployment: the platform gateway, the controller, Event-Driven Ansible and automation hub service nodes behind it, the automation mesh listeners, the database, and the SSH client settings the execution environment offers managed nodes. Set it on one inventory host that stands for the deployment; nothing logs in to it.
+- **Endpoints come from the platform.** The gateway's `services`, `service_nodes` and `service_clusters` records and the controller's `instances` (`hostname`, `listener_port`) are read with the "AAP Token (extra_vars)" credential (`GET` only, `no_log`). The database and anything else the API does not list are named with `pqc_aap_database_host` and `pqc_aap_extra_endpoints`. Without a token the URL and the variables are read and a note says the API was not.
+- **Read with the endpoint collector.** Each endpoint goes through `collect_pqc_endpoint_facts.yml` unchanged (group, ML-KEM hybrid, suite, TLS 1.3, served certificate) and is filed on `<host>:tls:<role>:<address>:<port>`. The mapper and the policy are not changed.
+- **Fail closed.** A planned endpoint that gives no handshake is an inventory row with the algorithm `unreadable` and a `not_read` note, which the policy reports; a path with no TLS (`is_service_https: false`, receptor `protocol: ws`) is a note. No endpoint answering at all refuses the result.
+- **Machine credentials.** Which inputs each one holds is recorded by credential id. The API returns `$encrypted$` for keys and certificates, so the key algorithm is read on the managed node by the Linux collector (`authorized_keys`); no secret, credential name or user name is read into the evidence.
+- Tested against a fixture in the shape of the documented API responses and run end to end against loopback stand-ins. **Not yet run against a deployment or as an AAP job.** Doc: `docs/frameworks/PQC_READINESS.md` v1.2.
+
 ### Added — PQC Readiness: Windows and Cisco IOS / IOS-XE collectors
 
 - PQC Readiness: the tasks that run on the controller (report directory, input file, the OPA query, the report) now set `become: false`. The seeded job template enables privilege escalation for the Linux collector, and the execution environment has no `sudo`, so the job failed at "Ensure report directory exists". Found on the first AAP run of these collectors.

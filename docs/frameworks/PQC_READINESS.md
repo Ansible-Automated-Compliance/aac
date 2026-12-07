@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-12-04
+**Version:** v1.2
+**Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -9,9 +9,10 @@ post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Exec
 with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
 the policy.
 
-AAC scans each target with Ansible fact gathering. Four collectors ship: one per platform that is
-logged in to, and one that reads any endpoint over the network. All four emit the same line
-protocol into the same mapper:
+AAC scans each target with Ansible fact gathering. Five collectors ship: one per platform that is
+logged in to, one that reads any endpoint over the network, and one that reads every connection
+path of an Ansible Automation Platform deployment. All five emit the same line protocol into the
+same mapper:
 
 | Platform | Collector | Reads with |
 |---|---|---|
@@ -19,6 +20,7 @@ protocol into the same mapper:
 | Windows | `ansible/tasks/collect_pqc_windows_facts.yml` | `ansible.windows.win_powershell`: `Get-TlsCipherSuite`, `Get-TlsEccCurve`, the Schannel registry, the machine certificate store |
 | Cisco IOS / IOS-XE | `ansible/tasks/collect_pqc_ios_facts.yml` | `cisco.ios.ios_command`, show commands only |
 | Any endpoint that answers TLS or SSH | `ansible/tasks/collect_pqc_endpoint_facts.yml` | TLS, STARTTLS and SSH handshakes from the execution environment; no login, no credential |
+| Ansible Automation Platform or AWX control plane | `ansible/tasks/collect_pqc_aap_facts.yml` | the platform API (`ansible.builtin.uri`, read-only) to find the endpoints, the endpoint collector to read each one, `ssh -G` for the client settings |
 
 **No collector per technology.** The policy, the mapper and the line protocol are shared. A platform
 collector reads what is stored and configured on a target it can log in to. The endpoint collector
@@ -216,6 +218,70 @@ pqc_endpoint_ssh_port: 22                                         # 0 (the defau
   platform collector is read more fully by it; both can be run against the same host under two
   inventory names.
 
+## What the collector reads from an Ansible Automation Platform deployment
+
+`pqc_platform: aap` answers one question with evidence: which cryptography protects each connection
+of the automation control plane, and does each one have a post-quantum path. It is set on one
+inventory host that stands for the deployment. Nothing logs in to that host: every task runs in
+the execution environment. The same collector reads an AWX deployment.
+
+```yaml
+# inventory: host_vars/aap-control-plane.yml
+pqc_platform: aap
+pqc_aap_url: "https://aap.example.com"          # optional in an AAP job: CONTROLLER_HOST is used
+pqc_aap_database_host: "db.example.com"         # the API does not publish the database address
+# pqc_aap_database_port: 5432
+# pqc_aap_extra_endpoints:                      # anything the API does not list
+#   - {role: loadbalancer, host: "192.0.2.10", port: 443}
+# pqc_aap_read_mesh: true
+# AWX: pqc_aap_gateway_api_path: ""  and  pqc_aap_controller_api_path: "/api/v2"
+```
+
+The API token is `aap_token`, from the "AAP Token (extra_vars)" credential, as in "AAC - Platform
+Readiness Check". The task that sends it is `no_log`. An auditor-level token is enough: every call
+is a `GET`.
+
+| Connection path | How the endpoint is found | What is read |
+|---|---|---|
+| Client to platform gateway | the platform URL | TLS version, key-exchange group, whether `X25519MLKEM768` is negotiated when offered, cipher suite, TLS 1.3, the served certificate's key and signature algorithm |
+| Gateway to automation controller, Event-Driven Ansible and automation hub | `GET <gateway>/services/`, `/service_nodes/`, `/service_clusters/`: each service's `service_port` on every node `address` of its cluster, named by the cluster's `service_type` | the same |
+| Automation mesh (receptor) | `GET <controller>/instances/`: `hostname` and `listener_port` of every control, hybrid, hop and execution node that has a listener | the same, from the network side |
+| Platform to its database | `pqc_aap_database_host` (PostgreSQL STARTTLS) | the same |
+| Platform to managed nodes over SSH, client side | `ssh -G` in the execution environment: the effective `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms` and `PubkeyAcceptedAlgorithms`, with no connection made | one row per algorithm on `<host>:ssh_client:kex`, `:encryption`, `:mac`, `:hostkey_algorithms`, `:pubkey_algorithms` |
+| Machine credentials | `GET <controller>/credentials/?credential_type__namespace=ssh` | per credential id, which inputs are set (private key, signed certificate, password). A count in `collector_info.aap_machine_credentials`, and a `not_read` note for each credential that holds a key |
+
+Each TLS endpoint is read by the endpoint collector, not by a copy of it, and is filed on the
+asset `<inventory host>:tls:<role>:<host>:<port>` (for example
+`aap-control-plane:tls:mesh-hop:hop1.example.com:27199`), so one result carries the whole control
+plane and a migration plan can name a single path.
+
+- **Fail closed.** Every planned endpoint becomes a row. One that gives no handshake is a row whose
+  algorithm is `unreadable`, beside a `not_read` note with the reason; the policy reports it as an
+  unrecognised algorithm on that asset. When no endpoint answers at all, the lines end in
+  `end:unreachable` and the playbook refuses to store a result. An API read that fails, or returns
+  more than one page of 200 records, is a note.
+- **A path with no TLS is on record.** A gateway service with `is_service_https: false`, a receptor
+  listener with `protocol: ws`, and a platform URL that is plain HTTP each produce a note that
+  names the path. Whether that is acceptable is not decided here.
+- **No secret is read.** The controller API returns the literal `$encrypted$` in place of a
+  private key, a signed certificate and a password, and the collector keeps only the credential id
+  and which of those inputs are set. Credential names and user names are not kept.
+- **The key algorithm of a machine credential is read on the managed node.** The API does not
+  expose it. The Linux collector reads each `authorized_keys` file (`ssh-keygen -l`), which is where
+  the public half of every credential key that can log in is; run it against the managed nodes for
+  that evidence. A signed certificate's algorithm is printed by `ssh-keygen -L -f <certificate>`
+  where the certificate was issued.
+- **SSH client settings are those of the execution environment the job runs in.** Launch the
+  template with the execution environment whose settings are wanted. `ssh -G` resolves the
+  system-wide configuration and crypto policy; `ansible_ssh_common_args` set in an inventory are
+  not part of it. A job that uses another connection plugin (`ansible.netcommon.network_cli` with
+  `ansible-pylibssh`, WinRM) is read with the Cisco or Windows collector on the target side.
+- **Not collected by this collector, and what reads it:** Redis and the Event-Driven Ansible event
+  stream listeners are read by naming them in `pqc_aap_extra_endpoints`; certificates and keys at
+  rest on the platform nodes (the receptor CA, the gateway and service certificates) are read by
+  the Linux collector run against those nodes with `pqc_extra_cert_dirs`; on OpenShift the routes
+  are read as the platform URL and extra endpoints.
+
 ## What the policy does with the rows
 
 The policy classifies each row itself: a quantum-vulnerable public-key algorithm with no migration
@@ -246,6 +312,9 @@ in the row's metadata and in the report file, and every violation entry is kept.
    `ansible_network_os: cisco.ios.ios`; the execution environment needs `cisco.ios`
    (`aac-compliance-ee/requirements.yml` carries it; rebuild an image that predates the line).
 
+For the Ansible Automation Platform control plane, the LIMIT is the one host that carries
+`pqc_platform: aap`, and the credential is "AAP Token (extra_vars)"; no machine credential is used.
+
 Prove the contract without a host: `tests/pqc_mapper/README.md`.
 
 ## Row context, the assessment date and host evidence (policy module v1.1)
@@ -272,7 +341,15 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
-## Known limits (v1.1)
+## Known limits (v1.2)
+
+- Ansible Automation Platform: the plan and the parser are tested against a fixture written from
+  the API field names (AWX serializers, the `ansible.platform` collection, the AAP 2.6
+  documentation) and the task file was run end to end against stand-in listeners on the loopback
+  address. It has not been run against a deployment or as an AAP job. The gateway response shape
+  (a cluster referenced by id) and a receptor listener's answer to a handshake without a client
+  certificate are the two things a first run must confirm; either one failing shows as notes and
+  `unreadable` rows, not as a clean result.
 
 - The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
   Cisco device; their parsers are tested against documentation-derived fixtures. Output formats
