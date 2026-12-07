@@ -74,6 +74,20 @@ def _algs(lines):
     return {tuple(l.split("|")[1:4]) for l in lines if l.startswith("alg|")}
 
 
+def never_a_template(text):
+    """True when Ansible will not evaluate this string as a template.
+
+    Up to ansible-core 2.18 that is the AnsibleUnsafe mark. From 2.19 a string is a template only
+    when it is marked as trusted, and wrap_var returns it without that mark.
+    """
+    try:
+        from ansible.template import is_trusted_as_template
+    except ImportError:
+        from ansible.utils.unsafe_proxy import AnsibleUnsafe
+        return isinstance(text, AnsibleUnsafe)
+    return not is_trusted_as_template(text)
+
+
 # ── fixtures are labelled ────────────────────────────────────────────────────
 
 def test_every_fixture_says_it_was_written_from_documentation():
@@ -267,12 +281,10 @@ def test_template_text_from_a_device_never_leaves_the_parser():
 def test_filter_output_is_marked_unsafe_for_ansible():
     """Rebuilding strings in a filter drops Ansible's unsafe mark; the filter must put it back."""
     pytest.importorskip("ansible", reason="ansible-core is not installed here")
-    from ansible.utils.unsafe_proxy import AnsibleUnsafe
-
     out = plugin.pqc_collector_lines(_ios_raw("ios_legacy"), "ios")
-    assert len(out) > 0 and all(isinstance(l, AnsibleUnsafe) for l in out)
+    assert len(out) > 0 and all(never_a_template(l) for l in out)
     out = plugin.pqc_collector_lines(_windows_raw("windows_legacy"), "windows")
-    assert len(out) > 0 and all(isinstance(l, AnsibleUnsafe) for l in out)
+    assert len(out) > 0 and all(never_a_template(l) for l in out)
 
 
 def test_unknown_platform_is_refused():

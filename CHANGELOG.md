@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed — the PQC mapper tests run on ansible-core 2.19 and later
+
+- The test harness templated the mapper's task file without marking it trusted, so on ansible-core 2.19 (what CI installs) 55 tests failed. The harness marks the repository's own task text as a trusted template, and the "marked unsafe" checks accept both the 2.18 and the 2.19 mechanism.
+
 ### Added — PQC Readiness: Windows and Cisco IOS / IOS-XE collectors
 
 - PQC Readiness: the tasks that run on the controller (report directory, input file, the OPA query, the report) now set `become: false`. The seeded job template enables privilege escalation for the Linux collector, and the execution environment has no `sudo`, so the job failed at "Ensure report directory exists". Found on the first AAP run of these collectors.
