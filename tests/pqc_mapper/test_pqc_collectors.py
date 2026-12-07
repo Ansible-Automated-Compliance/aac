@@ -923,3 +923,14 @@ def test_endpoint_that_accepted_no_connection_gives_no_inventory():
     out = _render(lines_for(raw, "endpoint"), _attested("general"), host="saas-01")
     assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
     assert "assessment_date" not in out["pqc"]
+
+
+def test_controller_side_tasks_never_escalate():
+    """The seeded template enables privilege escalation for the Linux collector. A task
+    delegated to the controller runs in the execution environment, which has no sudo:
+    each one must say become: false (found on the lab, 2026-12-07)."""
+    import yaml
+    play = yaml.safe_load((REPO / "ansible" / "playbooks" / "pqc_readiness_assessment.yml").read_text())[0]
+    local = [t for t in play["tasks"] if t.get("delegate_to") == "localhost"]
+    assert len(local) >= 4
+    assert [t["name"] for t in local if t.get("become") is not False] == []
