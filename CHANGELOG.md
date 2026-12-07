@@ -7,7 +7,8 @@
 - **`estate_continuity_check.yml` failed at "Update the registry" for every host.** The retirement age reaches PostgreSQL as text, and multiplied by an integer literal it was typed integer, so `0.0` was rejected (`invalid input syntax for type integer`). The parameter is now cast.
 - **`generic_framework_assessment.yml` failed with `'dict object' has no attribute 'status'`** when OPA returned an empty report and the lazy load could not run. The skipped retry overwrote the first response. The retry now registers into its own variable, so the job reports the empty report, which is the real finding.
 - **No loader loaded the Estate Continuity policy.** The check told the operator to run "AAC - Load OPA Policies", which had no entry for `governance/estate_continuity`. The loader and the framework catalog now carry it (`estate_continuity`, on by default), so a reconciling load no longer prunes it either.
-- `tests/test_playbook_regressions.py` holds both.
+- **"AAC - Load OPA Policies" stopped with `'dict object' has no attribute 'failed'`** when a policy file failed to load and the retry after the prune did not run (nothing to prune, or `reconcile: false`). The files that still fail are now taken from the retry status, and a skipped retry keeps them on the list, so the loader reports the real failure.
+- `tests/test_playbook_regressions.py` holds all three.
 
 ### Added — waivers carry a mitigation and can be held to site rules
 

@@ -39,3 +39,22 @@ def test_conditional_tasks_never_register_into_opa_response():
     assert writers, "the first OPA query must register opa_response"
     conditional = [t["name"] for t, cond in writers if cond]
     assert not conditional, f"conditional tasks register into opa_response: {conditional}"
+
+
+def test_loader_keeps_failures_whose_retry_was_skipped():
+    """Skipped loop items carry no `failed` key; the list must be built from the status."""
+    import jinja2
+
+    task = next(t for t, _ in _load("load_opa_policies.yml")
+                if t["name"] == "Keep only the policy files that still fail after the retry")
+    expr = task["ansible.builtin.set_fact"]["failed_policies"]
+    assert "selectattr('failed'" not in expr
+    env = jinja2.Environment(extensions=["jinja2.ext.do"])
+    env.filters["basename"] = lambda p: p.rsplit("/", 1)[-1]
+    results = [
+        {"skipped": True, "item": {"path": "/x/skipped.rego"}},
+        {"status": 400, "failed": True, "item": {"path": "/x/refused.rego"}},
+        {"status": 200, "failed": False, "item": {"path": "/x/loaded.rego"}},
+    ]
+    out = env.from_string(expr).render(load_retry_results={"results": results})
+    assert "skipped.rego" in out and "refused.rego" in out and "loaded.rego" not in out
