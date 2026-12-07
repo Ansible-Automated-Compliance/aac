@@ -73,7 +73,12 @@
           VALUES (%s, %s, %s, %s::jsonb)
           RETURNING id
         positional_args:
-          - "{{ hostvars[item].ansible_hostname }}"
+          # The key is the INVENTORY name, never what the machine calls itself
+          # (ansible_hostname is host-reported: a host can change it, two hosts
+          # can share it, a cloud instance gets a new one on restart). The
+          # reported name stays in the snapshot as facts.ansible_facts.hostname.
+          # Same rule as host_facts in aac_gather_facts.yml.
+          - "{{ item }}"
           - "cis"
           - "{{ facts_schema_version }}"
           - "{{ hostvars[item].combined_facts | to_json }}"

@@ -146,7 +146,7 @@
               {%- if (target_policy | default('all', true)) == 'all' or (target_policy | default('all', true)) == policy_name -%}
                 {%- set dist_match = host_row.os_distribution in policy_cfg.os_distributions -%}
                 {%- set ver_match  = policy_cfg.os_version_prefix == '' or ((host_row.os_version | default('')) | string is match('^' + policy_cfg.os_version_prefix)) -%}
-                {%- if (dist_match and ver_match) or (target_policy | default('all', true)) != 'all' -%}
+                {%- if dist_match and ver_match -%}
                   {{- matrix.append({
                     'hostname':        host_row.hostname,
                     'os_distribution': host_row.os_distribution,
@@ -165,6 +165,20 @@
     - name: Report evaluation matrix
       debug:
         msg: "Evaluation matrix: {{ eval_matrix | length }} host+policy combination(s)"
+
+    # target_policy selects a policy; it never widens it to hosts of another
+    # operating system (a Windows or Ubuntu snapshot evaluated against CIS RHEL 9
+    # is a stored result about the wrong benchmark). A run that matches nothing
+    # has assessed nothing and says so by failing.
+    - name: Fail when no stored host matches the selected policy
+      ansible.builtin.fail:
+        msg: >-
+          No host with stored facts matches policy '{{ target_policy | default('all', true) }}'
+          (hostname='{{ target_hostname | default('all', true) }}'): each policy is evaluated
+          only for the distributions and versions its registry entry names. Stored hosts:
+          {{ hosts_query.query_result | map(attribute='hostname') | zip(hosts_query.query_result | map(attribute='os_distribution'), hosts_query.query_result | map(attribute='os_version')) | map('join', ' ') | join('; ') }}.
+          Nothing was evaluated and nothing was stored.
+      when: eval_matrix | length == 0
 
     # ── Step 3: Build OPA input from stored facts_data ────────────────────────
     # The mapper is shared with cis_rhel9_assessment.yml
@@ -266,10 +280,19 @@
     # ── Step 5: Upsert remediation_status ─────────────────────────────────────
     # Status transition rules (enforced in SQL CASE):
     #   accepted_risk → unchanged (human decision, sticky)
-    #   violations = 0 → resolved  (auto)
+    #   violations = 0 AND the assessment was complete → resolved  (auto)
+    #   violations = 0 but the assessment was NOT complete → needs_reassessment
+    #       (in_progress stays in_progress). "No violation" from a partial
+    #       assessment resolves nothing: the unassessed part may hold the finding.
     #   was resolved, now violations > 0 → open  (regression detected)
     #   policy_version changed → needs_reassessment  (auto)
     #   otherwise → preserve current status (e.g. in_progress stays in_progress)
+    #
+    # Complete = the policy's own statement, all of: its verdict `compliant` is
+    # true, failed_controls is 0, assessment_coverage_percentage (when the report
+    # carries it) is 100, sections_not_assessed (when carried) is empty. A report
+    # that states no verdict is not complete. Combinations OPA did not evaluate
+    # have no result row and never reach this task.
 
     - name: Upsert remediation_status for each result
       community.postgresql.postgresql_query:
@@ -284,7 +307,9 @@
              status, violation_count, first_detected, last_assessed)
           VALUES (
             %s, %s, %s, %s,
-            CASE WHEN %s::integer = 0 THEN 'resolved' ELSE 'open' END,
+            CASE WHEN %s::integer > 0 THEN 'open'
+                 WHEN %s::boolean THEN 'resolved'
+                 ELSE 'needs_reassessment' END,
             %s::integer,
             now(), now()
           )
@@ -296,8 +321,11 @@
             status = CASE
               WHEN remediation_status.status = 'accepted_risk'
                 THEN 'accepted_risk'
-              WHEN EXCLUDED.violation_count = 0
+              WHEN EXCLUDED.status = 'resolved'
                 THEN 'resolved'
+              WHEN EXCLUDED.status = 'needs_reassessment'
+                AND remediation_status.status <> 'in_progress'
+                THEN 'needs_reassessment'
               WHEN remediation_status.status = 'resolved'
                 AND EXCLUDED.violation_count > 0
                 THEN 'open'
@@ -307,9 +335,9 @@
               ELSE remediation_status.status
             END,
             resolved_at = CASE
-              WHEN EXCLUDED.violation_count = 0 AND remediation_status.resolved_at IS NULL
+              WHEN EXCLUDED.status = 'resolved' AND remediation_status.resolved_at IS NULL
                 THEN now()
-              WHEN EXCLUDED.violation_count > 0
+              WHEN EXCLUDED.status <> 'resolved'
                 THEN NULL
               ELSE remediation_status.resolved_at
             END,
@@ -320,6 +348,13 @@
           - "{{ item.item.item.m.policy_cfg.policy_version }}"
           - "{{ (item.query_result[0].id | default(None)) }}"
           - "{{ item.item.json.result.violations | default([]) | length }}"
+          # complete (see the rules above); every part is the report's own value
+          - >-
+            {{ (item.item.json.result.compliant | default(false) | bool)
+               and ((item.item.json.result.failed_controls | default(none)) is number
+                    and (item.item.json.result.failed_controls | int) == 0)
+               and ((item.item.json.result.assessment_coverage_percentage | default(100) | float) >= 100)
+               and ((item.item.json.result.sections_not_assessed | default([], true) | length) == 0) }}
           - "{{ item.item.json.result.violations | default([]) | length }}"
       loop: "{{ result_inserts.results }}"
       loop_control:
@@ -363,3 +398,24 @@
           {% endfor %}
 
           Run 'AAC - Remediation Report' for full detail with owner/due-date tracking.
+
+    # ── Fail closed ───────────────────────────────────────────────────────────
+    # Every host+policy combination of the matrix must have produced a stored
+    # result. One that did not (the mapper built no input, OPA was unreachable or
+    # answered an error, the report came back empty or without its counts) is NO
+    # ASSESSMENT. The combinations that were evaluated are stored above; the job
+    # still ends failed, so a schedule, a workflow or an operator cannot read the
+    # run as a clean one.
+    - name: Fail when any host+policy combination was not evaluated and stored
+      vars:
+        _stored: "{{ result_inserts.results | default([]) | selectattr('query_result', 'defined') | selectattr('query_result') | list }}"
+        _stored_keys: "{{ _stored | map(attribute='item.item.m') | map(attribute='hostname') | zip(_stored | map(attribute='item.item.m') | map(attribute='policy_name')) | map('join', ' × ') | list }}"
+        _matrix_keys: "{{ eval_matrix | map(attribute='hostname') | zip(eval_matrix | map(attribute='policy_name')) | map('join', ' × ') | list }}"
+        _missing: "{{ _matrix_keys | reject('in', _stored_keys) | list }}"
+      ansible.builtin.fail:
+        msg: >-
+          NO ASSESSMENT for {{ _missing | length }} of {{ _matrix_keys | length }} host+policy
+          combination(s): {{ _missing | join('; ') }}. No result row was written for them
+          (see "Report combinations OPA did not evaluate" above for the OPA status). The
+          other combinations were evaluated and stored.
+      when: (_missing | length) > 0 or (_stored | length) != (eval_matrix | length)
