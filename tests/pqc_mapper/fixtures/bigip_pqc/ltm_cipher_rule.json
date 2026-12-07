@@ -1,0 +1,14 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:ltm:cipher:rule:rulecollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/ltm/cipher/rule?ver=17.5.1",
+  "items": [
+    {
+      "name": "cr-pqc",
+      "partition": "Common",
+      "fullPath": "/Common/cr-pqc",
+      "cipher": "TLS13-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384",
+      "dhGroups": "X25519MLKEM768:P384"
+    }
+  ]
+}

@@ -2,8 +2,8 @@
 # attestations into the input contract of frameworks/federal/pqc (input.pqc.*).
 # One mapper for every platform: the Linux collector
 # (collect_pqc_crypto_facts.yml) speaks the line protocol itself, except its
-# sshd list and TLS suite lines; those, and everything the Windows and Cisco
-# IOS collectors read, reach it through aac.pqc.pqc_collector_lines.
+# sshd list and TLS suite lines; those, and everything the Windows, Cisco IOS,
+# F5 BIG-IP and PAN-OS collectors read, reach it through aac.pqc.pqc_collector_lines.
 #
 # Never fabricates. Every crypto_inventory row comes from a line the target
 # emitted; every boolean comes from pqc_attestations (the site's declaration,

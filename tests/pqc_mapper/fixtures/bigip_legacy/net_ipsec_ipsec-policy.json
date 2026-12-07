@@ -1,0 +1,17 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:net:ipsec:ipsec-policy:ipsecpolicycollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/net/ipsec/ipsec-policy?ver=16.1.4",
+  "items": [
+    {
+      "name": "pol-branch",
+      "partition": "Common",
+      "fullPath": "/Common/pol-branch",
+      "protocol": "esp",
+      "mode": "tunnel",
+      "ikePhase2EncryptAlgorithm": "aes256",
+      "ikePhase2AuthAlgorithm": "sha1",
+      "ikePhase2PerfectForwardSecrecy": "modp1024"
+    }
+  ]
+}

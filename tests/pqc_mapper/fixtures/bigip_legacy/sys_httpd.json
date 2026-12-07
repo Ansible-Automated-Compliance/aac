@@ -1,0 +1,10 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:sys:httpd:httpdstate",
+  "selfLink": "https://localhost/mgmt/tm/sys/httpd?ver=16.1.4",
+  "sslCiphersuite": "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:AES128-SHA",
+  "sslProtocol": "all -SSLv2 -SSLv3 -TLSv1",
+  "sslCertfile": "/etc/httpd/conf/ssl.crt/server.crt",
+  "sslCertkeyfile": "/etc/httpd/conf/ssl.key/server.key",
+  "sslPort": 443
+}

@@ -1,0 +1,95 @@
+# collect_pqc_panos_facts.yml — the cryptographic inventory a Palo Alto PAN-OS
+# firewall states in its own configuration, for the PQC Readiness policy
+# (frameworks/federal/pqc). A sibling of collect_pqc_ios_facts.yml: same line
+# protocol, same mapper (pqc_build_opa_input.yml).
+#
+# XML API, operational show commands only (type=op). The two commands are fixed
+# in this file (they are not variables); nothing is set, loaded or committed:
+#   show config running   SSL/TLS service profiles, decryption profiles, IKE and IPsec
+#                         crypto profiles, IKE gateways (including the IKEv2 post-quantum
+#                         settings: RFC 8784 pre-shared key, RFC 9370 additional key
+#                         exchange rounds), certificates, the management SSH service profile
+#   show system info      PAN-OS version and model, stored with the evidence
+#
+# The connection is the one the CIS PAN-OS collector uses: ansible.builtin.uri
+# from the execution environment (delegate_to: localhost) to panos_host, with the
+# API key in the X-PAN-KEY header. No Palo Alto collection and no extra Python
+# library is needed in the execution environment.
+#
+# The running configuration holds password hashes, pre-shared keys and private
+# keys. The parser, aac.pqc.pqc_collector_lines('panos')
+# (collections/ansible_collections/aac/pqc), copies algorithm names, object names
+# and certificate public parts only. Both API tasks run with no_log and the raw
+# replies are discarded as soon as the lines are built. When the configuration is
+# not returned the lines do not end in end:ok, the mapper emits NO
+# crypto_inventory and the playbook refuses to store.
+#
+# Needs: panos_api_key from an AAP credential (a custom credential type that
+# injects it as an extra var; the key of a read-only admin role that allows XML
+# API operational requests). Never in a playbook, inventory or survey default.
+#
+# NOT RUN AGAINST A FIREWALL: the parser is tested against fixtures built from
+# Palo Alto Networks documentation (tests/pqc_mapper/).
+#
+# Sets pqc_raw.
+
+- name: Stop when no PAN-OS API key was supplied
+  ansible.builtin.assert:
+    that:
+      - panos_api_key is defined
+      - (panos_api_key | string | trim | length) > 0
+    fail_msg: >-
+      panos_api_key is not set. Attach the PAN-OS API key credential to the job
+      template (it injects panos_api_key); do not pass the key on the command line.
+    quiet: true
+  no_log: true
+
+- name: Read the firewall (XML API, operational show commands only)
+  ansible.builtin.uri:
+    url: "{{ panos_scheme | default('https') }}://{{ panos_host | default(ansible_host | default(inventory_hostname)) }}:{{ panos_port | default(443) }}/api/"
+    method: POST
+    headers:
+      X-PAN-KEY: "{{ panos_api_key }}"
+    body_format: form-urlencoded
+    body:
+      type: op
+      cmd: "{{ item.cmd }}"
+    return_content: true
+    status_code: [200, 400, 401, 403, 500, 502, 503]
+    timeout: "{{ panos_api_timeout | default(120) | int }}"
+    validate_certs: "{{ panos_validate_certs | default(aac_validate_certs | default(true)) | bool }}"
+    use_proxy: false
+  loop:
+    - {name: "show config running", cmd: "<show><config><running></running></config></show>"}
+    - {name: "show system info", cmd: "<show><system><info></info></system></show>"}
+  loop_control:
+    label: "{{ item.name }}"
+  register: pqc_panos_raw
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Report which commands the firewall answered (HTTP status only)
+  ansible.builtin.debug:
+    msg: "{{ pqc_panos_raw.results | default([]) | map(attribute='status', default='no reply') | list }}"
+  delegate_to: localhost
+  become: false
+
+- name: Turn the replies into inventory lines (renames only)
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: 0
+      stdout_lines: "{{ pqc_panos_raw.results | default([]) | aac.pqc.pqc_api_replies('content') | aac.pqc.pqc_collector_lines('panos') }}"
+  delegate_to: localhost
+  become: false
+
+# The raw replies hold the full configuration, hashes included. Drop them so no
+# later task can print or save them.
+- name: Discard the raw API replies
+  ansible.builtin.set_fact:
+    pqc_panos_raw: {}
+  delegate_to: localhost
+  become: false
+  no_log: true

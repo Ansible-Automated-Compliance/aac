@@ -1,0 +1,32 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:ltm:virtual:virtualcollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/ltm/virtual?ver=17.5.1",
+  "items": [
+    {
+      "name": "vs_app",
+      "partition": "Common",
+      "fullPath": "/Common/vs_app",
+      "destination": "/Common/192.0.2.30:443",
+      "ipProtocol": "tcp",
+      "profilesReference": {
+        "link": "https://localhost/mgmt/tm/ltm/virtual/~Common~vs_app/profiles",
+        "isSubcollection": true,
+        "items": [
+          {
+            "name": "tcp",
+            "partition": "Common",
+            "fullPath": "/Common/tcp",
+            "context": "all"
+          },
+          {
+            "name": "clientssl-pqc",
+            "partition": "Common",
+            "fullPath": "/Common/clientssl-pqc",
+            "context": "clientside"
+          }
+        ]
+      }
+    }
+  ]
+}

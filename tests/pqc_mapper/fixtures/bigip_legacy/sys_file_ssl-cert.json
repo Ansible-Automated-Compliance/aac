@@ -1,0 +1,31 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:sys:file:ssl-cert:sslcertcollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/sys/file/ssl-cert?ver=16.1.4",
+  "items": [
+    {
+      "name": "default.crt",
+      "partition": "Common",
+      "fullPath": "/Common/default.crt",
+      "keyType": "rsa-public",
+      "certificateKeySize": 2048,
+      "certificateKeyCurveName": "none",
+      "expirationString": "Jan 10 12:00:00 2035 GMT",
+      "isBundle": "false",
+      "subject": "CN=localhost.localdomain",
+      "issuer": "CN=localhost.localdomain"
+    },
+    {
+      "name": "www.crt",
+      "partition": "Common",
+      "fullPath": "/Common/www.crt",
+      "keyType": "rsa-public",
+      "certificateKeySize": 2048,
+      "certificateKeyCurveName": "none",
+      "expirationString": "Mar 01 12:00:00 2027 GMT",
+      "isBundle": "false",
+      "subject": "CN=www.example.net",
+      "issuer": "CN=Example Issuing CA"
+    }
+  ]
+}

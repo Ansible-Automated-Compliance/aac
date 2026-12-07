@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added — PQC Readiness: F5 BIG-IP and Palo Alto PAN-OS collectors
+
+- "AAC - PQC Readiness Assessment" now reads F5 BIG-IP load balancers and Palo Alto PAN-OS firewalls from their own configuration, chosen from the inventory like the IOS collector (`ansible_network_os: f5networks.f5_bigip.bigip` / `paloaltonetworks.panos.panos`, or `pqc_platform: bigip` / `panos`). BIG-IP (`ansible/tasks/collect_pqc_bigip_facts.yml`, iControl REST, `GET` only): the client-SSL and server-SSL profiles on virtual servers, cipher groups and rules including the key exchange groups (a post-quantum hybrid group such as `X25519MLKEM768` is copied as printed), certificates and keys, management HTTPS and SSH, IKE peers and IPsec policies. PAN-OS (`ansible/tasks/collect_pqc_panos_facts.yml`, XML API `show config running` and `show system info` only): SSL/TLS service profiles, decryption profiles, IKE and IPsec crypto profiles, the IKEv2 post-quantum settings (RFC 8784 pre-shared key, RFC 9370 additional key exchange rounds), certificates, the management SSH service profile. Both use `ansible.builtin.uri` from the execution environment, so no vendor collection is added to an execution environment. Credentials: `bigip_user` / `bigip_password`, or `panos_api_key`, from an AAP credential. A request the device does not answer is a `missing_cmd` note; with no configuration read the job refuses to store. **Tested against fixtures built from the vendors' documented API output; not yet run against a device** (`tests/pqc_mapper/test_pqc_collectors.py`, through the mapper and the policy). Doc: `docs/frameworks/PQC_READINESS.md` v1.2.
+
 ### Added — PQC Readiness: Windows and Cisco IOS / IOS-XE collectors
 
 - PQC Readiness: the tasks that run on the controller (report directory, input file, the OPA query, the report) now set `become: false`. The seeded job template enables privilege escalation for the Linux collector, and the execution environment has no `sudo`, so the job failed at "Ensure report directory exists". Found on the first AAP run of these collectors.
