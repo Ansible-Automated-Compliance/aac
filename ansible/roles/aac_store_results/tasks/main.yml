@@ -13,9 +13,21 @@
       aac_store_results: aac_result_policy_name, aac_result_policy_version,
       and aac_result_total_controls (>= 0) are required.
 
+- name: Refuse to store a result without the policy fingerprint
+  assert:
+    that:
+      - (aac_policy_sha | default('', true)) | string | trim | length > 0
+    fail_msg: >
+      aac_store_results: aac_result_require_policy_sha is set and aac_policy_sha is
+      empty. The policy set that produced this verdict could not be fingerprinted
+      (OPA's /v1/policies did not answer from the controller and the checkout holds
+      no .rego files, or tasks/resolve_evidence_provenance.yml was not included).
+      Nothing has been stored.
+  when: aac_result_require_policy_sha | bool
+
 # ── Resolve derived values once so Jinja renders consistently ─────────────────
-# Split into two tasks: _aac_failed/_aac_passed/_aac_pct must be set before
-# _aac_compliant can reference _aac_failed in its else branch.
+# The counts and the percentage are the caller's (the policy report's own) and
+# are stored as given. Nothing below changes them.
 - name: Resolve derived scoring vars (pass/fail counts)
   set_fact:
     _aac_failed:    "{{ aac_result_failed_controls | int }}"
@@ -44,12 +56,29 @@
              if not ((lookup('env', 'HOSTNAME') | default('', true) | trim) is match('^automation-job-'))
              else '') }}
 
-- name: Resolve derived scoring vars (compliant flag)
+# ── The verdict ───────────────────────────────────────────────────────────────
+# Compliance is decided by the policy, never here. The caller passes the
+# report's own verdict as aac_result_compliant (older callers: metadata.compliant
+# or metadata.is_compliant, still read). This role can only lower it: the stored
+# flag is true when the verdict is true AND no control failed AND no violation is
+# left active (see "Decide the stored compliant flag" below, after the waivers).
+# A caller that states no verdict at all gets the counts alone (no failed
+# control, no active violation); it is never a way to store true past a false
+# verdict.
+- name: Resolve the verdict the caller passed
   set_fact:
-    _aac_compliant: >-
-      {{ (aac_result_metadata.compliant | bool)
-         if (aac_result_metadata is mapping and 'compliant' in aac_result_metadata)
-         else (_aac_failed | int == 0) }}
+    _aac_verdict_stated: >-
+      {{ (aac_result_compliant is not none)
+         or (aac_result_metadata is mapping
+             and ('compliant' in aac_result_metadata or 'is_compliant' in aac_result_metadata)) }}
+    _aac_verdict: >-
+      {{ (aac_result_compliant | bool)
+         if (aac_result_compliant is not none)
+         else ((aac_result_metadata.compliant | bool)
+               if (aac_result_metadata is mapping and 'compliant' in aac_result_metadata)
+               else ((aac_result_metadata.is_compliant | bool)
+                     if (aac_result_metadata is mapping and 'is_compliant' in aac_result_metadata)
+                     else true)) }}
 
 # ── Security exception waivers ────────────────────────────────────────────────
 # One choke point for every framework: ask OPA's exceptions module (data from
@@ -58,6 +87,13 @@
 # the violations column into metadata.waivers_applied — stored and reportable,
 # never deleted. Any failure here (OPA down, module not loaded) waives nothing:
 # the failure direction is always "report more".
+#
+# A waiver changes which findings are listed as active. It does not change the
+# counts, the percentage or the verdict: those are the policy report's own.
+# waived_count counts waived FINDINGS, failed_controls counts CONTROLS, and one
+# control can have several findings (some waived, some not), so the one is never
+# subtracted from the other. metadata.waived_count says how many findings are
+# covered by a waiver; a report shows it beside failed_controls.
 # The three facts below are set only when a waiver applies. Without this reset a
 # second call for the same host in one play (two frameworks, or a loop over
 # stored facts) would store the FIRST call's violations and metadata whenever
@@ -89,24 +125,26 @@
     - aac_waivers_enabled | bool
     - aac_result_violations | length > 0
 
-- name: Apply waiver decision (counts)
+# Applied only when the decision is whole: a waived count AND the list of
+# findings that stay active. Anything else waives nothing.
+- name: Apply waiver decision (active findings)
   vars:
     _wd: "{{ (_aac_waiver_resp.json | default({})).get('result', {}) }}"
   set_fact:
     _aac_violations_final: "{{ _wd.active_violations }}"
     _aac_waived_count: "{{ _wd.waived_count | int }}"
-    _aac_failed: "{{ [(_aac_failed | int) - (_wd.waived_count | int), 0] | max }}"
-    _aac_passed: "{{ [(_aac_passed | int) + (_wd.waived_count | int), aac_result_total_controls | int] | min }}"
   when:
     - _aac_waiver_resp is not skipped
     - (_aac_waiver_resp.json | default({})).get('result', {}).get('waived_count', 0) | int > 0
+    - (_aac_waiver_resp.json | default({})).get('result', {}).get('active_violations') is not none
+    - (_aac_waiver_resp.json | default({})).get('result', {}).get('active_violations') is not string
+    - (_aac_waiver_resp.json | default({})).get('result', {}).get('active_violations') is not mapping
+    - (_aac_waiver_resp.json | default({})).get('result', {}).get('active_violations') is iterable
 
-- name: Apply waiver decision (score + provenance)
+- name: Apply waiver decision (provenance)
   vars:
     _wd: "{{ (_aac_waiver_resp.json | default({})).get('result', {}) }}"
   set_fact:
-    _aac_pct: "{{ ((_aac_passed | int / ([aac_result_total_controls | int, 1] | max)) * 100) | round(2) }}"
-    _aac_compliant: "{{ _aac_failed | int == 0 }}"
     _aac_metadata_final: >-
       {{ aac_result_metadata | combine({
            'waivers_applied': _wd.waived,
@@ -146,6 +184,18 @@
   when:
     - _aac_waiver_resp is not skipped
     - (_aac_waiver_resp.json | default({})).get('result', {}).get('rejected', []) | length > 0
+
+# ── The stored compliant flag ─────────────────────────────────────────────────
+# true only when the policy's verdict is true AND no control failed AND no
+# violation is left active. A waiver never turns a false verdict into true: the
+# policy decided with the finding present, and why a verdict is false (a failed
+# control, an unassessed section, missing evidence) is not known here.
+- name: Decide the stored compliant flag
+  set_fact:
+    _aac_compliant: >-
+      {{ (_aac_verdict | bool)
+         and ((_aac_failed | int) == 0)
+         and ((_aac_violations_final | length) == 0) }}
 
 # ── INSERT — with facts_id FK ─────────────────────────────────────────────────
 - name: Store result (with facts_id)
@@ -252,8 +302,22 @@
     aac_caa_scope:             "{{ aac_result_caa_scope | default('host') }}"
     aac_caa_scope_value:       "{{ aac_result_caa_scope_value | default(_aac_hostname) }}"
     aac_caa_compliance_status: "{{ 'compliant' if _aac_compliant | bool else 'non_compliant' }}"
+    # The artifact states what the policy decided: every finding it reported, and
+    # the same status as the stored row. Waivers are part of the signed result
+    # (result.waivers): which findings carry one, which were refused, which had
+    # expired. Absent when no waiver matched.
     aac_caa_violations:        "{{ aac_result_violations }}"
-    aac_caa_result:            "{{ aac_result_caa_result | default({}) }}"
+    aac_caa_result: >-
+      {{ (aac_result_caa_result | default({}))
+         | combine({'waivers': {
+               'applied':         (_aac_metadata_final.waivers_applied | default([])),
+               'applied_count':   (_aac_waived_count | int),
+               'active_violations': _aac_violations_final,
+               'refused':         (_aac_metadata_final.waivers_refused | default([])),
+               'expired_matches': (_aac_metadata_final.waiver_expired_matches | default([]))}}
+             if (_aac_metadata_final is mapping
+                 and ('waivers_applied' in _aac_metadata_final or 'waivers_refused' in _aac_metadata_final))
+             else {}) }}
     aac_caa_input:             "{{ aac_result_caa_input | default({}) }}"
     aac_caa_framework_version: "{{ aac_result_caa_framework_version | default(aac_result_policy_version | default('')) }}"
   when: aac_caa_enabled | bool
