@@ -464,6 +464,9 @@
         login_db: "{{ _pg_db }}"
         login_user: "{{ _pg_user }}"
         login_password: "{{ _pg_password }}"
+        # named_args reach PostgreSQL as text. An uncast parameter multiplied by an
+        # integer literal is typed integer, so '0.0' was rejected and no host could
+        # be registered. The cast states the type.
         query: |
           INSERT INTO host_registry AS r (
             hostname, last_seen_in_inventory_at, inventory_name, provider, provider_ref,
@@ -473,7 +476,7 @@
             CASE WHEN %(in_inventory)s THEN now() END,
             NULLIF(%(inventory)s, ''), %(provider)s, NULLIF(%(provider_ref)s, ''),
             %(state)s,
-            CASE WHEN %(state)s = 'retired' THEN now() - make_interval(secs => %(retired_hours)s * 3600) END,
+            CASE WHEN %(state)s = 'retired' THEN now() - make_interval(secs => %(retired_hours)s::double precision * 3600) END,
             NULLIF(%(retired_ref)s, ''), NULLIF(%(retired_by)s, ''))
           ON CONFLICT (hostname) DO UPDATE SET
             last_seen_in_inventory_at = COALESCE(EXCLUDED.last_seen_in_inventory_at, r.last_seen_in_inventory_at),

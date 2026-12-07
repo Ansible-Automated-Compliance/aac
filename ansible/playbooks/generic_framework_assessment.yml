@@ -206,8 +206,19 @@
             return_content: true
             status_code: [200]
             timeout: 30
-          register: opa_response
+          # Not opa_response: a skipped task still overwrites its register
+          # target, which replaced the real first response with
+          # {"skipped": true} and failed the structure check on a missing
+          # status instead of reporting the empty report.
+          register: _opa_retry
           when: _lload is not skipped
+
+        - name: Use the post-load response when the retry ran
+          ansible.builtin.set_fact:
+            opa_response: "{{ _opa_retry }}"
+          when:
+            - _opa_retry is defined
+            - _opa_retry is not skipped
 
     - name: Validate OPA response structure
       fail:
@@ -216,7 +227,7 @@
           Status: {{ opa_response.status | default('unknown') }}.
           Content: {{ opa_response.content | default('<no content>') }}
       when: >-
-        opa_response.status != 200 or
+        (opa_response.status | default(0) | int) != 200 or
         opa_response.json is not defined or
         opa_response.json.result is not defined
 

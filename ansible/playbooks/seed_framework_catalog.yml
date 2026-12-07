@@ -960,6 +960,16 @@
         enabled_by_default: true
         opa_keys: []
 
+      - loader_key: estate_continuity
+        display_name: "Estate Continuity"
+        domain: governance
+        description: "Lifecycle state of every host in the estate — new, assessed, silent, retired — from the inventory, the provider and the evidence (estate_continuity_check.yml)."
+        opa_container: compliance
+        policy_dir: governance/estate_continuity
+        tags: [governance, inventory, lifecycle]
+        enabled_by_default: true
+        opa_keys: [estate_continuity]
+
       - loader_key: eu_ai_act
         display_name: "EU AI Act"
         domain: governance

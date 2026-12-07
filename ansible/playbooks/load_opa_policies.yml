@@ -217,6 +217,7 @@
           - { dir: "enforcement/kubernetes",                     prefix: "sentinel_",       key: sentinel_kubernetes }
           - { dir: "enforcement/git",                            prefix: "git_",            key: git_security }
           - { dir: "governance/mcp",                             prefix: "",                key: mcp_governance }
+          - { dir: "governance/estate_continuity",               prefix: "estate_continuity_", key: estate_continuity }
           - { dir: "governance/eu_ai_act",                       prefix: "eu_ai_act_",      key: eu_ai_act }
 
       - name: opa-ot
@@ -866,12 +867,18 @@
 
     - name: Keep only the policy files that still fail after the retry
       ansible.builtin.set_fact:
+        # A file is loaded only when its retry answered 200. A retry that was
+        # skipped (nothing to prune, or reconcile off) has no `failed` key and
+        # no status: it stays on the list. Reading `failed` here stopped the
+        # play with "'dict object' has no attribute 'failed'".
         failed_policies: >-
-          {{ load_retry_results.results
-             | selectattr('failed', 'equalto', true)
-             | map(attribute='item.path')
-             | map('basename')
-             | list }}
+          {%- set still = [] -%}
+          {%- for r in load_retry_results.results -%}
+            {%- if (r.status | default(0) | int) != 200 -%}
+              {%- set _ = still.append(r.item.path | basename) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ still }}
       when: load_retry_results.results is defined
 
     # FAIL LOUD — placed AFTER the prune so a sediment-collision run still gets
