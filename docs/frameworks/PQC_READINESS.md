@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-12-04
+**Version:** v1.2
+**Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -272,7 +272,123 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
-## Known limits (v1.1)
+## CycloneDX CBOM: export and import
+
+AAC discovers the cryptographic inventory itself, with the four collectors above. The inventory can
+also leave AAC, and an inventory from another tool can enter it, as a CycloneDX 1.6 Cryptography
+Bill of Materials (CBOM). Both directions are plain Python in the `aac.pqc` collection
+(`plugins/filter/pqc_cbom.py`); neither makes a compliance decision.
+
+### Export: the collected inventory as a CBOM
+
+Set `pqc_export_cbom: true` (extra var, or host or group variable). After the policy has answered,
+the job writes `<report_dir>/<host>_pqc_cbom_<timestamp>.json` beside the facts and report files
+(`ansible/tasks/pqc_export_cbom.yml`).
+
+| In the CBOM | Is |
+|---|---|
+| `metadata.component` (type `device`) | the assessed target |
+| one `cryptographic-asset` per asset and protocol | `assetType: certificate` for `x509` rows (`certificateProperties.subjectPublicKeyRef` → a `related-crypto-material` public key → its algorithm; `signatureAlgorithmRef` → the hash of the certificate's signature); `assetType: protocol` for every other row (`protocolProperties.type` `tls`, `ssh`, `ike`, `other` or `unknown`, with `cryptoRefArray`) |
+| one `cryptographic-asset` per inventory row | `assetType: algorithm`, named as the row is named, with `algorithmProperties.primitive`, `cryptoFunctions` and `mode` |
+| `dependencies` | target → assets → algorithms |
+| `aac:pqc:*` properties on each algorithm | the row as it was sent to the policy (`asset`, `usage`, `protocol`, `client_offered_pqc`, and the site's `pqc_migration_planned`, `criticality`, `system`, `data_lifetime_years`) |
+| `aac:pqc:policy:*` properties | **the policy's verdict, copied**: per row `class`, `migration_state`, `migration_priority`, `not_nist_approved`, `public_key_bits`; on the document `version`, `profile`, `compliant`, `readiness_state`, `controls_evaluated`, `violation_count` |
+| `aac:pqc:*` properties on `metadata` | profile, assessment date, platform, the host evidence, the TLS 1.3 measurements and the collector notes |
+
+The export computes no verdict. It never sets `nistQuantumSecurityLevel` or
+`classicalSecurityLevel`; `primitive` only names the kind of mechanism the row's usage and name
+state (a hash, a MAC, a KEM) and is `unknown` when the name does not say. It refuses an input whose
+collector did not end in `end:ok`. The same input always gives the same document, serial number
+included.
+
+### Import: a CBOM from another tool, evaluated by the same policy
+
+An additional source beside the collectors: where another discovery tool already produced a CBOM
+(an application build, a vendor, a code analysis), the PQC policy can evaluate it. One inventory
+host stands for the document's subject:
+
+```yaml
+# inventory: host_vars/<name>.yml
+pqc_platform: cbom
+pqc_import_path: /path/on/the/controller/<name>.cdx.json
+```
+
+`ansible/tasks/collect_pqc_import_facts.yml` reads the file in the execution environment and
+`aac.pqc.pqc_cbom_import` turns it into the rows the collectors produce. Nothing is read from a
+target.
+
+| Row field | Read from |
+|---|---|
+| `algorithm` | the algorithm component's `name`, with `parameterSetIdentifier`, `curve` and `mode` appended when the name lacks them (`RSA` + `2048` → `RSA-2048`) |
+| `usage` | `primitive`: `signature` → `signature`; `hash`, `mac`, `kdf`, `xof` → `hashing`; `block-cipher`, `stream-cipher`, `ae` → `symmetric`; `kem`, `key-agree`, `pke` → `key_establishment`. For `combiner`, `other`, `unknown` or no primitive, `cryptoFunctions` when they point to one usage |
+| `asset`, `protocol` | the certificate (`x509`) or protocol component that references the algorithm (`cryptoRefArray`, `cipherSuites`, `ikev2TransformTypes`, `signatureAlgorithmRef`, `subjectPublicKeyRef` through its key material, `dependencies`); `ipsec` is filed as `ike`. Otherwise the key material, the component that depends on it, `evidence.occurrences[].location`, or the component's own `bom-ref`. The asset is `<inventory host>:<that name>` |
+| `assessment_date` | `metadata.timestamp`: deadlines are evaluated against the day the inventory was taken, not the day it was imported |
+
+**Fail closed.** A cryptographic asset the document describes incompletely is never dropped and
+never counted as compliant:
+
+- an algorithm with no name, or with no primitive or function that says what it is used for; key
+  material and certificates that name no algorithm; a protocol with no algorithm: each becomes a row
+  with that field missing. The policy reports the row as malformed, the result is not compliant, and
+  a `not_assessable|cbom|<bom-ref>|<why>` note is stored with the evidence.
+- a name the policy's vocabulary does not know is reported by the policy as unrecognised.
+- a row with no protocol is reported under the federal and NSS profiles, as for any row.
+- a file that is missing, is not JSON, or is not a CycloneDX `1.6` BOM stops the job before
+  anything is stored. An empty CBOM is an empty inventory, which the policy reports.
+- text in a document that could be read as a template is replaced by `unsafe:<hash>` with a note.
+
+**Declarations are not read from a document.** Profile, attestations, migration plan, criticality,
+system and data lifetime are the importing site's statements, made as for any collected row
+(`pqc_attestations`, `pqc_migration_planned_assets`, `pqc_system_criticality`, …). A CBOM that says
+an asset is planned for migration, or that carries a security level, changes nothing. From AAC's own
+export only measured evidence is read back: `client_offered_pqc`, the host block and the TLS 1.3
+measurements.
+
+### Round trip, and what a CBOM cannot carry
+
+Collector fixture → export → import → mapper gives the same `input.pqc` block, row for row, and the
+same policy result (`tests/pqc_mapper/test_pqc_cbom.py`, on the Linux, Windows and Cisco fixtures),
+when the importing site makes the same declarations. Three things do not come back into
+`system_info`: the collector's notes and info (they stay in the CBOM as `aac:pqc:collector_note`
+properties) and the platform name, which becomes `cbom`.
+
+CycloneDX 1.6 has no field for the following. AAC's export writes them as `aac:pqc:*` properties; a
+CBOM from another tool does not have them:
+
+| Not in the CycloneDX fields | Effect on a CBOM from another tool |
+|---|---|
+| `client_offered_pqc` (the second TLS probe) | absent; the measured-TLS control has no evidence from that row |
+| the host's cryptographic policy, `pqc_capable`, OpenSSL version, FIPS mode | no `host` block; the host control stays out of scope |
+| the TLS 1.3 measurement per endpoint | no measured override of `federal.tls_1_3_supported` |
+| `pqc_migration_planned`, `criticality`, `system`, `data_lifetime_years` | never read from a document; the importing site declares them |
+| profile and attestations | never read from a document |
+| the policy's classification | never read back; the policy is asked again |
+| the exact `usage` and `protocol` words | recovered from `primitive` and the referencing component; `code_signing` and `s_mime` come back as `other` |
+| collector notes (an unreadable certificate, a closed key store) | not rows in any CBOM; evidence that was missing is not visible to an importer |
+| key size as a separate fact | AAC carries it in the algorithm name (`RSA-2048`) |
+
+### Import: the pqc.ansible `crypto_posture_snapshot` report
+
+The `pqc.ansible` collection (`github.com/ansible-tmm/pqc.ansible`, published as an unsupported
+demo collection) has a discovery role, `crypto_posture_snapshot`, that sets a `pqc_crypto_report`
+fact. Saved as JSON, AAC evaluates it the same way:
+
+```yaml
+pqc_platform: pqc_ansible_snapshot
+pqc_import_path: /path/on/the/controller/<name>-crypto-report.json
+```
+
+`aac.pqc.pqc_snapshot_import` turns the report into the Linux collector's own lines (certificates
+from the system, NSS, Java and nginx lists; SSH host keys; sshd's effective lists; TLS listeners with
+group and suite; the TLS 1.3 probes; OpenSSL version, ML-KEM availability, crypto policy, FIPS), so
+the Linux parser, the mapper and the policy treat them as collected lines. The format was read from
+the role's task files at commit `c3f4051c` (2026-12-07). The role's own `risk` and `posture` fields
+are not read. What the report does not hold: an EC certificate's curve (the row is `ECDSA` with an
+`unsized` note), `client_offered_pqc`, authorised keys and key stores other than the Java trust
+store. An sshd list written as a change to the default (`+`, `-`, `^`) is a note, not rows. The
+importer was tested on a fixture written from those task files; the role itself was not run.
+
+## Known limits (v1.2)
 
 - The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
   Cisco device; their parsers are tested against documentation-derived fixtures. Output formats
@@ -302,6 +418,11 @@ These fields are additive. A library pinned before module v1.1 ignores them.
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.
 - A certificate or host key the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.
+- CBOM: the export was validated against the CycloneDX 1.6 JSON schema. The import was tested on
+  AAC's own export and on a CBOM written from the schema; it has not been run on the output of
+  another discovery tool, and tools differ in how they name algorithms, so expect unrecognised names
+  (reported, never passed). CycloneDX 1.7 documents are refused. Neither direction has been run as
+  an AAP job.
 - The federal and NSS booleans are declarations. The collector gives the programme owner the
   evidence to decide them; it does not decide them.
 

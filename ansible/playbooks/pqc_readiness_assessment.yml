@@ -69,6 +69,14 @@
 #                           the name or address to connect to (default ansible_host), the
 #                           TLS ports (default [443]; "25/smtp" = STARTTLS) and one SSH
 #                           port (default 0 = none). Host or group variables
+#   pqc_export_cbom       — true: also write the collected inventory as a CycloneDX 1.6
+#                           CBOM beside the report file (../tasks/pqc_export_cbom.yml),
+#                           with the policy's classification of every row
+#   pqc_platform: cbom | pqc_ansible_snapshot, pqc_import_path — evaluate an inventory
+#                           another tool produced (a CycloneDX 1.6 CBOM, or the
+#                           pqc_crypto_report of pqc.ansible's crypto_posture_snapshot
+#                           role) instead of reading the target: an additional source
+#                           beside the collectors above (../tasks/collect_pqc_import_facts.yml)
 #   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
 #                           system context for the hosts assessed (per host or
 #                           group); see ansible/vars/pqc_attestations.yml.example
@@ -226,7 +234,7 @@
     - name: Refuse a platform this playbook has no collector task for
       ansible.builtin.assert:
         that:
-          - pqc_platform_resolved in ['linux', 'windows', 'ios', 'endpoint']
+          - pqc_platform_resolved in ['linux', 'windows', 'ios', 'endpoint', 'cbom', 'pqc_ansible_snapshot']
         fail_msg: >-
           {{ inventory_hostname }}: platform '{{ pqc_platform_resolved }}'
           (ansible_network_os='{{ ansible_network_os | default('') }}'). This playbook ships
@@ -255,6 +263,10 @@
       ansible.builtin.include_tasks: ../tasks/collect_pqc_endpoint_facts.yml
       when: pqc_platform_resolved == 'endpoint'
 
+    - name: Read the cryptographic inventory from a document another tool produced (CBOM, pqc.ansible snapshot)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_import_facts.yml
+      when: pqc_platform_resolved in ['cbom', 'pqc_ansible_snapshot']
+
     - name: Build PQC OPA input from collected facts and attestations
       include_tasks: ../tasks/pqc_build_opa_input.yml
       vars:
@@ -271,6 +283,7 @@
           evidence. Linux: is openssl installed? Windows: did Get-TlsCipherSuite and the
           certificate store read run? IOS: did the credential run any of the show commands?
           Endpoint: did any listed port accept a connection from the execution environment?
+          Import: is the file a CycloneDX 1.6 CBOM (or a pqc_crypto_report)?
 
     - name: Save OPA input to local file
       copy:
@@ -373,6 +386,10 @@
         dest: "{{ report_dir }}/{{ inventory_hostname }}_{{ framework }}_report_{{ timestamp }}.json"
       delegate_to: localhost
       become: false
+
+    - name: Write the collected inventory as a CycloneDX 1.6 CBOM (optional)
+      ansible.builtin.include_tasks: ../tasks/pqc_export_cbom.yml
+      when: pqc_export_cbom | default(false) | bool
 
     - name: Display compliance summary
       debug:

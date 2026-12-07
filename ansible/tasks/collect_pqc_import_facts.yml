@@ -1,0 +1,67 @@
+# collect_pqc_import_facts.yml — read a cryptographic inventory another tool
+# produced, so the PQC policy can evaluate it. An ADDITIONAL source: AAC's own
+# collectors (collect_pqc_crypto_facts.yml, _windows_, _ios_, _endpoint_) are the
+# primary discovery, and a target they can read is read by them.
+#
+#   pqc_platform: cbom                   a CycloneDX 1.6 CBOM (JSON) from any tool
+#   pqc_platform: pqc_ansible_snapshot   the pqc_crypto_report fact of the pqc.ansible
+#                                        collection's crypto_posture_snapshot role,
+#                                        saved as JSON (or still set on the host when
+#                                        that role ran earlier in the same job)
+#   pqc_import_path                      the file, on the controller / in the execution
+#                                        environment. Host or group variable: one
+#                                        inventory host stands for the document's subject
+#
+# Nothing is read from a target and nothing in the document is trusted as a
+# decision. The filters (aac.pqc.pqc_cbom_import, aac.pqc.pqc_snapshot_import)
+# copy names; the policy classifies. Fail closed:
+#   - a file that is missing or is not JSON fails the task
+#   - a document that is not a CycloneDX 1.6 BOM / not a pqc_crypto_report gives
+#     no end:ok, so the playbook refuses to store a result
+#   - a cryptographic asset the document describes incompletely (no name, no
+#     usable primitive, no algorithm reference) still becomes a row, with the
+#     field missing, and the policy reports it as malformed; a not_assessable
+#     note says why. It is never dropped and never counted as compliant.
+# The site's declarations (profile, attestations, migration plan, criticality)
+# come from the importing site as for any collected row, never from the file.
+# The assessment date is the document's own collection date, so a deadline is
+# evaluated against when the inventory was taken, not when it was imported.
+#
+# Sets pqc_raw (rc, stdout_lines in the line protocol), pqc_imported_rows and,
+# when the document states when it was collected, pqc_assessment_date.
+
+- name: Require the document to import
+  ansible.builtin.assert:
+    that:
+      - (pqc_import_path | default('', true)) | length > 0
+        or (pqc_platform_resolved == 'pqc_ansible_snapshot' and pqc_crypto_report is defined)
+    fail_msg: >-
+      {{ inventory_hostname }}: pqc_platform '{{ pqc_platform_resolved }}' needs pqc_import_path,
+      the path of the document on the controller (host or group variable).
+
+- name: Read the document (controller side)
+  ansible.builtin.slurp:
+    src: "{{ pqc_import_path }}"
+  register: pqc_import_file
+  delegate_to: localhost
+  become: false
+  when: (pqc_import_path | default('', true)) | length > 0
+
+- name: Turn the document into inventory rows and lines (names are copied; the policy classifies)
+  vars:
+    _doc: "{{ (pqc_import_file.content | b64decode | from_json) if pqc_import_file.content is defined else pqc_crypto_report }}"
+    _imp: "{{ (_doc | aac.pqc.pqc_cbom_import(inventory_hostname)) if pqc_platform_resolved == 'cbom' else (_doc | aac.pqc.pqc_snapshot_import) }}"
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: 0
+      # the snapshot's lines are the Linux collector's kinds, so the same parser renames them
+      stdout_lines: "{{ _imp.lines if pqc_platform_resolved == 'cbom' else (_imp.lines | aac.pqc.pqc_collector_lines('linux')) }}"
+    pqc_imported_rows: "{{ _imp.rows }}"
+    pqc_import_collected_on: "{{ _imp.assessment_date }}"
+
+- name: Evaluate deadlines against the date the document says it was collected
+  ansible.builtin.set_fact:
+    pqc_assessment_date: "{{ pqc_import_collected_on }}"
+  when:
+    - pqc_assessment_date is not defined
+    - pqc_import_collected_on | length > 0

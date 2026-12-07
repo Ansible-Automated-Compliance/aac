@@ -109,3 +109,31 @@ The parser and mapper tests run in the repository's Python test workflow. The
 policy tests need `opa` and a library checkout whose PQC policy carries the
 required-profile / `tls_1_3_supported` contract; without them they are skipped
 with that reason.
+
+## CycloneDX 1.6 CBOM export and import
+
+`test_pqc_cbom.py`: every collector fixture above is exported as a CBOM, validated, imported again
+and rendered through the mapper; the policy input and the policy result must be the same.
+
+```
+collector fixture -> mapper -> aac.pqc.pqc_cbom_export -> CBOM
+  -> aac.pqc.pqc_cbom_import -> mapper (pqc_imported_rows) -> OPA
+```
+
+- `schema/` holds `bom-1.6.schema.json`, `spdx.schema.json` and `jsf-0.82.schema.json`, copied
+  unchanged from the CycloneDX specification repository (`github.com/CycloneDX/specification`,
+  `schema/`, fetched 2026-12-07; Apache License 2.0, as the schema's own `$comment` states). With
+  `jsonschema` installed the export is validated against them; without it the same tests assert
+  the required structure by hand, so nothing is skipped.
+- `fixtures/cbom_other_tool.json` stands for a CBOM from another tool. It was **written from the
+  schema**, not produced by a tool. It holds complete assets and five the importer cannot assess.
+- `fixtures/pqc_ansible_snapshot.json` is a `pqc_crypto_report` in the shape the pqc.ansible
+  `crypto_posture_snapshot` role sets. It was **written from that role's task files** (commit
+  `c3f4051c`), not captured from a host.
+
+What is asserted: schema validity; that the export copies the policy's verdict and computes none;
+that it refuses a collector that did not finish; the round trip (same `input.pqc`, same report);
+what the CycloneDX fields alone carry; that declarations in a document are not read; that an
+incomplete asset reaches the policy as a malformed row and the result is not compliant; that a
+document that is not a CycloneDX 1.6 BOM gives no inventory; and that hostile text is never
+evaluated.

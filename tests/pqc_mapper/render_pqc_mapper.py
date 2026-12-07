@@ -44,7 +44,7 @@ def main():
     data = json.load(open(fixture))
     ctx = {"opa_hostname": data.get("opa_hostname", "fixture-host")}
     for k, v in data.items():
-        ctx[k] = wrap_var(v) if k == "pqc_raw" else v
+        ctx[k] = wrap_var(v) if k in ("pqc_raw", "pqc_imported_rows") else v
     result = render(build, ctx)
     json.dump(result, open(out, "w"), indent=2)
     rows = result["pqc"]["crypto_inventory"]

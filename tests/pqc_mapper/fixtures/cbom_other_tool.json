@@ -1,0 +1,50 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:0b1f6d0e-52a4-4d0f-9c55-2f6a4c1f7a10",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-20T08:00:00Z",
+    "tools": {"components": [{"type": "application", "name": "fixture-discovery-tool", "version": "0.0.0"}]},
+    "component": {"type": "application", "bom-ref": "app", "name": "fixture-app"},
+    "properties": [{"name": "fixture:note", "value": "WRITTEN FROM the CycloneDX 1.6 JSON schema (bom-1.6.schema.json). NOT CAPTURED FROM a tool: no discovery tool produced this file."}]
+  },
+  "components": [
+    {"type": "library", "bom-ref": "lib-tls", "name": "fixture-tls-library", "version": "1.0"},
+    {"type": "cryptographic-asset", "bom-ref": "alg-rsa", "name": "RSA",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "pke", "parameterSetIdentifier": "2048", "cryptoFunctions": ["encrypt", "decrypt"]}}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-sig", "name": "SHA256withRSA",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "signature", "cryptoFunctions": ["sign", "verify"]}, "oid": "1.2.840.113549.1.1.11"}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-aes", "name": "AES",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "ae", "parameterSetIdentifier": "256", "mode": "gcm", "cryptoFunctions": ["encrypt", "decrypt"]}}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-sha", "name": "SHA-384",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "hash", "cryptoFunctions": ["digest"]}}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-mlkem", "name": "ML-KEM-768",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "kem", "nistQuantumSecurityLevel": 3}}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-ecdh", "name": "ECDH",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "key-agree", "curve": "secp256r1"}}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-mystery", "name": "VendorCipher9",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "unknown"}},
+     "evidence": {"occurrences": [{"location": "src/legacy/crypto.c"}]}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-noprops", "name": "ML-DSA-65",
+     "cryptoProperties": {"assetType": "algorithm"}},
+    {"type": "cryptographic-asset", "bom-ref": "alg-noname", "name": " ",
+     "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "signature"}}},
+    {"type": "cryptographic-asset", "bom-ref": "key-server", "name": "server-public-key",
+     "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "public-key", "algorithmRef": "alg-rsa", "size": 2048}}},
+    {"type": "cryptographic-asset", "bom-ref": "key-orphan", "name": "orphan-secret-key",
+     "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "secret-key"}}},
+    {"type": "cryptographic-asset", "bom-ref": "cert-server", "name": "server-certificate",
+     "cryptoProperties": {"assetType": "certificate", "certificateProperties": {"subjectName": "CN=fixture-app.example.net", "issuerName": "CN=Fixture CA", "signatureAlgorithmRef": "alg-sig", "subjectPublicKeyRef": "key-server", "certificateFormat": "X.509"}}},
+    {"type": "cryptographic-asset", "bom-ref": "cert-bare", "name": "bare-certificate",
+     "cryptoProperties": {"assetType": "certificate", "certificateProperties": {"subjectName": "CN=bare.example.net"}}},
+    {"type": "cryptographic-asset", "bom-ref": "proto-tls", "name": "tls-listener",
+     "cryptoProperties": {"assetType": "protocol", "protocolProperties": {"type": "tls", "version": "1.3",
+       "cipherSuites": [{"name": "TLS_AES_256_GCM_SHA384", "algorithms": ["alg-aes", "alg-sha"]}],
+       "cryptoRefArray": ["alg-mlkem", "alg-ecdh"]}}}
+  ],
+  "dependencies": [
+    {"ref": "app", "dependsOn": ["lib-tls", "cert-server", "proto-tls"]},
+    {"ref": "lib-tls", "dependsOn": ["alg-noprops"]}
+  ]
+}

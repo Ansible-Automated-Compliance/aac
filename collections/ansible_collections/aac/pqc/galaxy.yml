@@ -13,7 +13,8 @@ description: >
   commands, the Windows Schannel collector) into the line protocol that
   ansible/tasks/pqc_build_opa_input.yml maps to the policy input of
   policies/frameworks/federal/pqc. Parsers rename to the policy's
-  spellings; they never classify.
+  spellings; they never classify. Also exports the inventory as a
+  CycloneDX 1.6 CBOM and imports one.
 
 license:
   - Apache-2.0

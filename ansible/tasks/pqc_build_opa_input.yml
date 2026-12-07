@@ -58,7 +58,14 @@
 # A measured "yes" proves this target only, so it never sets the fact true;
 # what was measured is recorded in system_info.tls_1_3_measured.
 #
+# Imported inventories (ansible/tasks/collect_pqc_import_facts.yml): a CycloneDX 1.6
+# CBOM arrives as rows already in the row shape (pqc_imported_rows) beside its
+# lines; they are appended after the line rows and given the same site context.
+# Nothing in a row is filled in: a row with no usage or no algorithm reaches the
+# policy as it is and is reported as malformed. The same end:ok rule applies.
+#
 # Expects: pqc_raw (stdout_lines in the line protocol), opa_hostname,
+# optional pqc_imported_rows,
 # optional pqc_profile, pqc_attestations / pqc_migration_planned_assets /
 # pqc_migration_planned_default (ansible/vars/pqc_attestations.yml).
 # Sets: opa_input
@@ -121,6 +128,11 @@
           {%- set _ = rows.append(r) -%}
         {%- endif -%}
       {%- endfor -%}
+      {#- rows read from a CBOM (aac.pqc.pqc_cbom_import): already in the row shape, copied as they are.
+          A row the document left incomplete stays incomplete, so the policy reports it as malformed -#}
+      {%- for r in (pqc_imported_rows | default([])) if r is mapping -%}
+        {%- set _ = rows.append(r) -%}
+      {%- endfor -%}
       {%- endif -%}
       {{ rows }}
     # the site's migration plan, per asset (true only when declared)
@@ -168,7 +180,7 @@
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
-        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed', 'malformed', 'not_read'] -%}{%- set _ = n.append(l) -%}
+        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed', 'malformed', 'not_read', 'not_assessable'] -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'alg' and not ((p | length) >= 4 and p[1] and p[3] and p[2] in ['key_establishment', 'signature', 'symmetric', 'hashing']) -%}{%- set _ = n.append('malformed|' ~ l) -%}
         {%- elif p[0] in ['cert', 'sshkey'] and (p | length) >= 3 and p[2] == 'unparsable' -%}{%- set _ = n.append('unparsable|' ~ p[0] ~ '|' ~ p[1]) -%}
         {%- endif -%}

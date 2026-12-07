@@ -27,6 +27,21 @@ Rules the parsers keep:
   keys and signature algorithms → `signature`; ciphers → `symmetric`; MACs,
   hashes and PRFs → `hashing`.
 
+## CycloneDX 1.6 CBOM
+
+`plugins/filter/pqc_cbom.py` (see `docs/frameworks/PQC_READINESS.md`):
+
+```yaml
+content: "{{ opa_input | aac.pqc.pqc_cbom_export(compliance_result, assessment_timestamp) | to_nice_json }}"
+imported: "{{ cbom_document | aac.pqc.pqc_cbom_import(inventory_hostname) }}"     # rows, lines, assessment_date
+imported: "{{ pqc_crypto_report | aac.pqc.pqc_snapshot_import }}"                 # pqc.ansible crypto_posture_snapshot
+```
+
+The export writes the inventory AAC's collectors read, with the policy's
+classification copied beside each row. The import returns the rows another
+tool's CBOM describes, for the same mapper and policy; an asset it cannot read
+in full stays an incomplete row, which the policy reports. Neither classifies.
+
 ## Adding a platform
 
 NX-OS, ASA and Junos are read the same way: run the platform's command module
