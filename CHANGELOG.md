@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed — Estate Continuity could not register a host; a skipped retry hid an empty report
+
+- **`estate_continuity_check.yml` failed at "Update the registry" for every host.** The retirement age reaches PostgreSQL as text, and multiplied by an integer literal it was typed integer, so `0.0` was rejected (`invalid input syntax for type integer`). The parameter is now cast.
+- **`generic_framework_assessment.yml` failed with `'dict object' has no attribute 'status'`** when OPA returned an empty report and the lazy load could not run. The skipped retry overwrote the first response. The retry now registers into its own variable, so the job reports the empty report, which is the real finding.
+- `tests/test_playbook_regressions.py` holds both.
+
 ### Added — waivers carry a mitigation and can be held to site rules
 
 - Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.
