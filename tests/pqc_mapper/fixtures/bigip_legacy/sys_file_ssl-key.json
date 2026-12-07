@@ -1,0 +1,25 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:sys:file:ssl-key:sslkeycollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/sys/file/ssl-key?ver=16.1.4",
+  "items": [
+    {
+      "name": "default.key",
+      "partition": "Common",
+      "fullPath": "/Common/default.key",
+      "keyType": "rsa-private",
+      "keySize": 2048,
+      "curveName": "none",
+      "securityType": "normal"
+    },
+    {
+      "name": "www.key",
+      "partition": "Common",
+      "fullPath": "/Common/www.key",
+      "keyType": "rsa-private",
+      "keySize": 2048,
+      "curveName": "none",
+      "securityType": "normal"
+    }
+  ]
+}

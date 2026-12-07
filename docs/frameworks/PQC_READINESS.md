@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-12-04
+**Version:** v1.2
+**Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -9,15 +9,17 @@ post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Exec
 with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
 the policy.
 
-AAC scans each target with Ansible fact gathering. Four collectors ship: one per platform that is
-logged in to, and one that reads any endpoint over the network. All four emit the same line
-protocol into the same mapper:
+AAC scans each target with Ansible fact gathering. Six collectors ship: one per platform that is
+logged in to or read over its management API, and one that reads any endpoint over the network.
+All six emit the same line protocol into the same mapper:
 
 | Platform | Collector | Reads with |
 |---|---|---|
 | Linux | `ansible/tasks/collect_pqc_crypto_facts.yml` | a read-only shell block (`openssl`, `ssh-keygen`, `sshd -T`, `ss`) |
 | Windows | `ansible/tasks/collect_pqc_windows_facts.yml` | `ansible.windows.win_powershell`: `Get-TlsCipherSuite`, `Get-TlsEccCurve`, the Schannel registry, the machine certificate store |
 | Cisco IOS / IOS-XE | `ansible/tasks/collect_pqc_ios_facts.yml` | `cisco.ios.ios_command`, show commands only |
+| F5 BIG-IP | `ansible/tasks/collect_pqc_bigip_facts.yml` | `ansible.builtin.uri` against iControl REST, `GET` only |
+| Palo Alto PAN-OS | `ansible/tasks/collect_pqc_panos_facts.yml` | `ansible.builtin.uri` against the XML API, operational show commands only |
 | Any endpoint that answers TLS or SSH | `ansible/tasks/collect_pqc_endpoint_facts.yml` | TLS, STARTTLS and SSH handshakes from the execution environment; no login, no credential |
 
 **No collector per technology.** The policy, the mapper and the line protocol are shared. A platform
@@ -26,15 +28,19 @@ reads what any target shows on the network, whatever it is: an appliance, a main
 balancer, a SaaS service. Set `pqc_platform: endpoint` on the host or group to select it.
 
 The playbook picks the collector from the inventory: `ansible_network_os: cisco.ios.ios` selects
-IOS (no setup module runs on a network device); otherwise `ansible_os_family` from a minimal fact
-gather selects Windows or Linux. Other network operating systems are read the same way, with their
+IOS, `f5networks.f5_bigip.bigip` selects BIG-IP and `paloaltonetworks.panos.panos` selects PAN-OS
+(no setup module runs on a network device); otherwise `ansible_os_family` from a minimal fact
+gather selects Windows or Linux. `pqc_platform` (`linux`, `windows`, `ios`, `bigip`, `panos`,
+`endpoint`) on the host or group overrides the detection. Other network operating systems are read the same way, with their
 own command module (`cisco.nxos.nxos_command`, `cisco.asa.asa_command`,
 `junipernetworks.junos.junos_command`) and a sibling parser in the `aac.pqc` collection; the mapper
 and the policy do not change.
 
 **Tested how.** The Windows and Cisco collectors have
 not been run against a real Windows host or Cisco device; their parsers are tested against
-documentation-derived fixtures (`tests/pqc_mapper/`), through the mapper and the policy.
+documentation-derived fixtures (`tests/pqc_mapper/`), through the mapper and the policy. The same
+holds for the F5 BIG-IP and Palo Alto PAN-OS collectors: they were tested against fixtures built
+from the vendors' documented API output and have not yet run against a device.
 
 ## The division of labour
 
@@ -66,6 +72,8 @@ not later than 2030-01-02) is a programme attestation with a measured override:
 | Linux | each probed listening port: does `openssl s_client -tls1_3` complete a handshake | `tls13\|tls:<port>\|yes/no/unknown` |
 | Windows | Schannel: TLS 1.3 not disabled in the registry, a TLS 1.3 suite enabled, and a build that has TLS 1.3 (Windows Server 2022 / Windows 11 or later) | `tls13\|schannel\|yes/no/unknown` |
 | IOS | the HTTPS server's `TLS version` line lists `TLSv1.3` | `tls13\|https\|yes/no/unknown` |
+| BIG-IP | each client-SSL profile on a virtual server: `no` when its options carry `no-tlsv1.3`; `yes` only when that option is absent and the profile names a TLS 1.3 suite; otherwise `unknown`. Management HTTPS: `no` when `ssl-protocol` carries `-TLSv1.3` | `tls13\|clientssl:<profile>\|…`, `tls13\|mgmt:httpd\|…` |
+| PAN-OS | each SSL/TLS service profile and decryption profile: `max-version` `tls1-3` is `yes`, `tls1-0` to `tls1-2` is `no`, `max` or not stated is `unknown` | `tls13\|ssl-tls-service-profile:<scope>:<name>\|…`, `tls13\|decryption-profile:<scope>:<name>\|…` |
 
 A measured **no** on any endpoint sets the fact false for that target whatever was attested. A
 measured **yes** proves that target only, so it never sets the fact true and never stands in for a
@@ -178,6 +186,99 @@ unrecognised, with a collector note. A size the device did not print is never fi
 `sha2` produces a note and no row. A command the device refuses is recorded as `missing_cmd`; the
 collector ends in `end:ok` when at least one command answered.
 
+## What the collector reads on an F5 BIG-IP
+
+iControl REST, `GET` only, with `ansible.builtin.uri` from the execution environment
+(`delegate_to: localhost`). The endpoint list is fixed in the task file; nothing is created,
+modified or saved on the device. The replies are parsed on the controller by
+`aac.pqc.pqc_collector_lines('bigip')`. **Tested against fixtures built from F5's documented API
+output; not yet run against a BIG-IP.**
+
+| `GET /mgmt/tm/…` | Becomes |
+|---|---|
+| `ltm/virtual` (with its profiles) | which client-SSL and server-SSL profiles serve traffic. Rows are produced for the profiles on a virtual server; `collector_info` lists the virtual servers per profile and counts the profiles on none. When this request is not returned, every profile is reported |
+| `ltm/profile/client-ssl`, `ltm/profile/server-ssl` | on asset `<host>:clientssl:<profile>` / `<host>:serverssl:<profile>`: per suite named in `ciphers`, the key exchange (`ECDHE`, `DHE`, or `RSA` key transport for a suite with no key-exchange part), the cipher (`AES-256-GCM`, `3DES-CBC`) and the hash; the profile options and its certificate names in `collector_info` |
+| `ltm/cipher/group`, `ltm/cipher/rule` | for a profile that uses a cipher group: the suites of each allowed rule's `cipher` string, and one `key_establishment` row per name in the rule's `dhGroups`, as printed (`P384`, `X25519`, `X25519MLKEM768`, `X25519KYBER768`), and one `signature` row per name in `signatureAlgorithms`. With `dhGroups` stated, a suite's bare `ECDHE` is not repeated |
+| `sys/file/ssl-cert` | per certificate, on `<host>:cert:<path>`: the key row (`RSA-2048`, `ECDSA-secp384r1`); the expiry in `collector_info`. This object has no signature algorithm property, so no signature-hash row is produced and a note says so |
+| `sys/file/ssl-key` | per key, on `<host>:key:<path>`: type and size, or curve |
+| `sys/httpd` | management HTTPS: the suites named in `ssl-ciphersuite` on `<host>:mgmt:httpd`, `ssl-protocol` in `collector_info` |
+| `sys/sshd` | the `KexAlgorithms`, `Ciphers`, `MACs` and `HostKeyAlgorithms` directives in `include`, as on Linux. A directive that is not there means the daemon's defaults apply; the configuration does not print them, and a `not_printed` note records it |
+| `net/ipsec/ike-peer` | on `<host>:ike:peer:<path>`: phase 1 encryption (`aes256` → `AES-256`), hash, PRF (IKEv2), group (`modp2048` → `MODP-2048`, `ecp384` → `ECP-384`) and authentication method. The request selects these properties only, so a pre-shared key never leaves the device |
+| `net/ipsec/ipsec-policy` | on `<host>:ipsec:policy:<path>`: phase 2 encryption (`aes-gcm256` → `AES-256-GCM`), authentication (`sha256` → `HMAC-SHA-256`) and the perfect-forward-secrecy group |
+
+- **Post-quantum hybrid groups.** A hybrid key exchange group is configured in a cipher rule's
+  DH groups (F5, *Integrating PQC on the client-side*, BIG-IP 17.5.1: `X25519KYBER768` from 17.5.0,
+  `X25519MLKEM768` from 17.5.1, TLS 1.3 only). The collector copies the group names as the device
+  prints them and the policy classifies them.
+- **Keywords.** A cipher string may hold keywords (`DEFAULT`, `HIGH`, `ECDHE+AES-GCM`) whose members
+  depend on the TMOS release. The collector does not expand a keyword from a table of its own: it
+  emits the keyword as printed, the policy reports it as an unrecognised algorithm on that profile,
+  and a collector note names it. The expansion is on the device (`tmsh show ltm cipher rule`);
+  reading it is the next collector step. Until then, pair the device with `pqc_platform: endpoint`
+  under a second inventory name to record what a virtual server negotiates.
+- **Fail closed.** An endpoint the device does not return is `missing_cmd|GET /mgmt/tm/<endpoint>`;
+  a cipher group or rule that is referenced and not in the reply is `not_read`. When no endpoint
+  answers, the playbook refuses to store a result.
+- **Credential.** `bigip_user` and `bigip_password`, injected by an AAP credential (a custom
+  credential type with those two extra vars) or set in vault-encrypted inventory variables; an
+  account that may read these objects (the Auditor role is the read-only one). The request task
+  runs with `no_log` and the raw replies are discarded once the lines are built.
+
+```yaml
+# inventory: group_vars/bigip.yml
+ansible_network_os: f5networks.f5_bigip.bigip     # or pqc_platform: bigip
+# ansible_host: the management address, e.g. 192.0.2.10; bigip_port: 443
+# bigip_user / bigip_password: from the credential, or "{{ vault_bigip_password }}"
+```
+
+## What the collector reads on a Palo Alto PAN-OS firewall
+
+XML API, operational show commands only (`type=op`), with `ansible.builtin.uri` from the execution
+environment and the API key in the `X-PAN-KEY` header: the connection the CIS PAN-OS collector
+uses. Two commands, fixed in the task file: `show config running` and `show system info`. Nothing
+is set, loaded or committed. The reply is parsed on the controller by
+`aac.pqc.pqc_collector_lines('panos')`. **Tested against fixtures built from Palo Alto Networks
+documentation; not yet run against a firewall.**
+
+| Configuration | Becomes |
+|---|---|
+| `ssl-tls-service-profile` (shared and per virtual system) | on `<host>:ssl-tls-service-profile:<scope>:<name>`: one row per algorithm set to `yes` in `protocol-settings` (`keyxchg-algo-rsa/dhe/ecdhe`, `enc-algo-*`, `auth-algo-*`); `min-version`, `max-version` and the certificate name in `collector_info` |
+| `profiles/decryption` | the same rows from `ssl-protocol-settings`, on `<host>:decryption-profile:<scope>:<name>` |
+| `network/ike/crypto-profiles/ike-crypto-profiles` | encryption (`aes-256-gcm` → `AES-256-GCM`), hash (`sha384` → `HMAC-SHA-384`) and DH groups by IANA number (`group20` → `ECP-384`) |
+| `network/ike/crypto-profiles/ipsec-crypto-profiles` | ESP or AH encryption and authentication, and the DH group |
+| additional key exchange rounds (`ake`) on both kinds of crypto profile | RFC 9370: one `key_establishment` row per KEM in a round, as printed, on `<profile>:ake-<n>` |
+| `network/ike/gateway` | per gateway in `collector_info`: IKE version, crypto profile, authentication method, the RFC 8784 post-quantum pre-shared key setting (enabled, negotiation mode, number of keys; never a key) and the post-quantum key exchange setting |
+| `certificate` (shared and per virtual system) | per certificate: key row and signature-hash row, read from the certificate's public part; the expiry in `collector_info` |
+| `deviceconfig/system/ssh` | the management SSH service profile in use: key exchange, cipher and MAC lists and the default host key type and size |
+
+- **What is set, not what is default.** The running configuration prints a setting only when it
+  was set. An algorithm element that is absent is at the release's default, which the
+  configuration does not state: it is recorded as a `not_printed` note and never assumed, and a
+  profile with no protocol settings gives no row. The same holds for a management SSH service
+  with no profile selected. Pair the firewall with `pqc_platform: endpoint` under a second
+  inventory name to record what those services negotiate.
+- **Element names.** The profile, certificate and SSH element names are from Palo Alto Networks'
+  object specifications (`pan-os-codegen`) and the PAN-OS 11.1 CLI Quick Start. The IKEv2
+  post-quantum features are documented in the Quantum Security administration guide (RFC 8784 from
+  PAN-OS 11.1, RFC 9370 from 11.2), which shows the web interface only; the element names used for
+  them (`pq-ppk`, `pq-kem`, `ake`) are from an open-source configuration parser and are not
+  confirmed by vendor documentation. For that reason any element under a gateway's `ikev2` block or
+  under a crypto profile that the parser has no reader for is reported by name as an `unparsed`
+  note.
+- **Secrets.** The running configuration holds password hashes, pre-shared keys and private keys.
+  The parser copies algorithm names, object names and certificate public parts only; the request
+  task runs with `no_log` and the raw reply is discarded once the lines are built.
+- **Fail closed.** When the running configuration is not returned, is not well-formed, or declares a
+  DTD, the playbook refuses to store a result.
+- **Credential.** `panos_api_key`, injected by an AAP credential (the credential type the CIS PAN-OS
+  assessment uses): the key of a read-only admin role that allows XML API operational requests.
+
+```yaml
+# inventory: group_vars/panos_firewalls.yml
+ansible_network_os: paloaltonetworks.panos.panos   # or pqc_platform: panos
+# ansible_host: the management address, e.g. 192.0.2.20; panos_port: 443
+```
+
 ## What the collector reads from an endpoint (no login)
 
 `pqc_platform: endpoint` reads a target from the outside. The handshakes run in the execution
@@ -245,6 +346,9 @@ in the row's metadata and in the report file, and every violation entry is kept.
    inventory. IOS devices carry `ansible_connection: ansible.netcommon.network_cli` and
    `ansible_network_os: cisco.ios.ios`; the execution environment needs `cisco.ios`
    (`aac-compliance-ee/requirements.yml` carries it; rebuild an image that predates the line).
+   BIG-IP and PAN-OS devices are read with `ansible.builtin.uri`, so the execution environment
+   needs no vendor collection for them; attach the credential that injects `bigip_user` /
+   `bigip_password` or `panos_api_key`.
 
 Prove the contract without a host: `tests/pqc_mapper/README.md`.
 
@@ -257,7 +361,7 @@ only what was collected or declared:
 | Sent | Source | What the policy does with it |
 |---|---|---|
 | `assessment_date` | the UTC date of the collection | deadlines are evaluated against it; required under the federal and NSS profiles |
-| `protocol` on every row | the kind of collector line: certificates `x509`, SSH host keys and sshd key exchange `ssh`, TLS listeners `tls`; rows from the Windows and Cisco parsers carry `tls`, `ssh`, `ike` or `other` as the parser set it | required on public-key rows under federal and NSS |
+| `protocol` on every row | the kind of collector line: certificates `x509`, SSH host keys and sshd key exchange `ssh`, TLS listeners `tls`; rows from the Windows, Cisco, BIG-IP and PAN-OS parsers carry `tls`, `ssh`, `ike`, `x509` or `other` as the parser set it | required on public-key rows under federal and NSS |
 | `criticality`, `system`, `data_lifetime_years` on every row | the site, per host or group: `pqc_system_criticality` (`hva`, `high`, `moderate`, `low`), `pqc_system_id`, `pqc_data_lifetime_years` | `criticality` is required on public-key rows under federal and NSS; all three set the migration priority |
 | `client_offered_pqc` on a TLS row | a second probe that offers only `X25519MLKEM768` | a classical result from a probe that offered a post-quantum group fails the federal TLS control, whatever is attested |
 | `host.crypto_policy`, `host.pqc_capable`, `host.openssl_version` | `update-crypto-policies --show`, `openssl list -kem-algorithms`, `openssl version` | a `NO-PQ` subpolicy (RHEL 10.1 and later) is a finding |
@@ -272,7 +376,18 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
-## Known limits (v1.1)
+## Known limits (v1.2)
+
+- The F5 BIG-IP and Palo Alto PAN-OS collectors were tested against fixtures built from documented
+  API output and have not yet run against a device. Property and element names vary by release; a
+  reply the parser does not recognise becomes a collector note, not a row.
+- BIG-IP: cipher-string keywords are reported as printed (see above); a cipher group's `exclude` and
+  `require` rules are recorded in `collector_info` and not applied to the allowed rules' rows;
+  certificates carry no signature-hash row; the account is authenticated with HTTP basic
+  authentication, which BIG-IP accepts for local accounts.
+- PAN-OS: `show config running` is the firewall's own running configuration; settings pushed from
+  Panorama are read with `show config pushed-template`, a sibling request that is the next collector
+  step. The IKEv2 post-quantum element names are not confirmed by vendor documentation.
 
 - The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
   Cisco device; their parsers are tested against documentation-derived fixtures. Output formats

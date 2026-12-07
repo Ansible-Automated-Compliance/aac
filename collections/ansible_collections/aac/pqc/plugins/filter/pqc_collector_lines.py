@@ -3,6 +3,8 @@
 
     {{ raw | aac.pqc.pqc_collector_lines('ios') }}      raw = {command: output or None}
     {{ raw | aac.pqc.pqc_collector_lines('windows') }}  raw = list of collector lines
+    {{ raw | aac.pqc.pqc_collector_lines('bigip') }}    raw = {iControl REST endpoint: JSON reply or None}
+    {{ raw | aac.pqc.pqc_collector_lines('panos') }}    raw = {XML API show command: reply text or None}
 
 Each parser returns lines in the protocol ansible/tasks/pqc_build_opa_input.yml
 already maps (the Linux collector, collect_pqc_crypto_facts.yml, speaks it
@@ -28,7 +30,7 @@ returns such lines and register it in PARSERS. The mapper does not change.
 
 Every output format below was written from the vendor documentation named
 beside it. None was captured from a device: these parsers have not been run
-against a real Windows host or Cisco device.
+against a real Windows host, Cisco device, F5 BIG-IP or Palo Alto firewall.
 """
 from __future__ import absolute_import, division, print_function
 
@@ -79,7 +81,8 @@ _TAG_PROTOCOL = {
     "ssh": "ssh", "sshcfg": "ssh",
     "ikev2": "ike", "ikev1": "ike", "ipsec": "ike",
     "https": "tls", "suite": "tls", "curve": "tls", "tlssuite": "tls",
-    "mypubkey": "other",
+    "mypubkey": "other", "key": "other",
+    "tls": "tls", "ike": "ike", "x509": "x509",
 }
 
 # No algorithm name, key type, store path or command name this collector reports needs these characters.
@@ -585,6 +588,829 @@ def _parse_ios(raw):
     return out.lines
 
 
+# ── F5 BIG-IP (iControl REST, GET only) ──────────────────────────────────────
+#
+# Property names are the ones in F5's iControl REST API reference
+# (https://clouddocs.f5.com/api/icontrol-rest/, pages APIRef_tm_ltm_virtual,
+# APIRef_tm_ltm_profile_client-ssl, APIRef_tm_ltm_profile_server-ssl,
+# APIRef_tm_ltm_cipher_group, APIRef_tm_ltm_cipher_rule, APIRef_tm_sys_file_ssl-cert,
+# APIRef_tm_sys_file_ssl-key, APIRef_tm_sys_httpd, APIRef_tm_sys_sshd,
+# APIRef_tm_net_ipsec_ike-peer, APIRef_tm_net_ipsec_ipsec-policy; read 2026-12-07).
+# dhGroups and signatureAlgorithms of a cipher rule are the REST spelling of the tmsh
+# properties dh-groups and signature-algorithms shown in F5's "Integrating PQC on the
+# client-side" manual chapter (BIG-IP 17.5.1), which is also the source of the hybrid group
+# names X25519KYBER768 (17.5.0 and later) and X25519MLKEM768 (17.5.1 and later). Group names
+# are copied as the device prints them; none is renamed here.
+#
+# NOT RUN AGAINST A BIG-IP: tested against fixtures built from that documentation.
+
+BIGIP_ENDPOINTS = (
+    "ltm/virtual",
+    "ltm/profile/client-ssl",
+    "ltm/profile/server-ssl",
+    "ltm/cipher/group",
+    "ltm/cipher/rule",
+    "sys/file/ssl-cert",
+    "sys/file/ssl-key",
+    "sys/httpd",
+    "sys/sshd",
+    "net/ipsec/ike-peer",
+    "net/ipsec/ipsec-policy",
+)
+
+# A token of a cipher string that names ONE suite (F5 / OpenSSL spelling), as opposed to a
+# keyword (DEFAULT, HIGH, ECDHE, ECDHE+AES-GCM) whose members depend on the software release.
+_SUITE_CIPHER = re.compile(r"^(AES(128|256)(-(GCM|CBC|CCM|CCM8))?|DES-CBC3|3DES(-CBC)?|DES(-CBC)?|RC4|"
+                           r"CAMELLIA(128|256)(-CBC)?|CHACHA20-POLY1305|NULL)$")
+
+
+def _items(doc):
+    """The objects of an iControl REST collection reply; a single-object reply is one item."""
+    if not isinstance(doc, dict):
+        return []
+    items = doc.get("items")
+    if isinstance(items, list):
+        return [i for i in items if isinstance(i, dict)]
+    return [] if "items" in doc else [doc]
+
+
+def _path(obj):
+    """fullPath of an object or of a reference ({name, partition}); '' when neither is stated."""
+    if isinstance(obj, str):
+        return obj
+    if not isinstance(obj, dict):
+        return ""
+    if obj.get("fullPath"):
+        return str(obj["fullPath"])
+    if obj.get("name"):
+        name = str(obj["name"])
+        if name.startswith("/"):
+            return name
+        return "/%s/%s" % (obj.get("partition") or "Common", name)
+    return ""
+
+
+def _words(value):
+    """A tmsh list as REST returns it: a JSON array, or the text '{ a b }' / 'a b'."""
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value if str(v).strip()]
+    if isinstance(value, str):
+        return [w for w in re.split(r"[\s{}]+", value) if w]
+    return []
+
+
+def _stated(value):
+    return isinstance(value, str) and value.strip() and value.strip().lower() != "none"
+
+
+def _cipher_string_rows(out, asset, text, where, tag="tls", skip_ecdhe=False):
+    """Rows for an OpenSSL-style cipher string (F5 `ciphers`, cipher rule `cipher`, httpd
+    `ssl-ciphersuite`). Returns True when a TLS 1.3 suite is named.
+
+    A token that names one suite gives the rows its name states. A token that excludes
+    (! or -) is recorded, not a row. Any other token is a keyword: the configuration does not
+    name its members, so it is emitted as printed (the policy reports it as unrecognised) with a
+    note. The collector never expands a keyword from a table of its own.
+    """
+    tls13 = False
+    excluded = []
+    for tok in [t for t in re.split(r"[:,\s]+", text.strip()) if t]:
+        if tok.startswith("@"):
+            continue
+        if tok[0] in "!-":
+            excluded.append(tok)
+            continue
+        name = tok.lstrip("+")
+        p = split_tls_suite(name)
+        is13 = bool(re.match(r"^TLS(13|_?1_?3)?[-_]", name.upper())) and not p["kex"]
+        if not (_SUITE_CIPHER.match(p["cipher"]) and (p["hash"] or is13)) or "+" in name:
+            out.alg(asset, "symmetric", name, tag)
+            out.note("unparsed", where, name, "keyword, members not named in the configuration")
+            continue
+        if is13:
+            tls13 = True
+        elif p["kex"] in ("ECDHE", "ECDH") and skip_ecdhe:
+            pass        # the cipher rule's dhGroups rows carry the groups ECDHE runs on
+        elif p["kex"] and p["kex"] not in ("PSK", "SRP"):
+            out.alg(asset, "key_establishment", p["kex"], tag)
+        elif not p["kex"]:
+            # a suite name with no key-exchange part below TLS 1.3 is RSA key transport
+            out.alg(asset, "key_establishment", "RSA", tag)
+        cipher = {"DES-CBC3": "3DES-CBC"}.get(p["cipher"], p["cipher"])
+        cipher = re.sub(r"^(AES|CAMELLIA)(128|256)", r"\1-\2", cipher)
+        out.alg(asset, "symmetric", cipher, tag)
+        if p["hash"]:
+            out.alg(asset, "hashing", p["hash"], tag)
+    if excluded:
+        out.add("info|%s|%s" % (out.nm(asset + ":excluded", tag), out.nm(" ".join(excluded), tag)))
+    return tls13
+
+
+def _list_rows(out, asset, text, usage, where, tag="tls"):
+    """Rows for a colon-separated list of names (cipher rule dhGroups, signatureAlgorithms):
+    each name as printed; DEFAULT is a keyword and is noted as one."""
+    for tok in [t for t in re.split(r"[:,\s]+", text.strip()) if t]:
+        if tok[0] in "!-":
+            continue
+        out.alg(asset, usage, tok, tag)
+        if tok.upper() == "DEFAULT":
+            out.note("unparsed", where, tok, "keyword, members not named in the configuration")
+
+
+def _bigip_version(raw):
+    for doc in raw.values():
+        if isinstance(doc, dict):
+            m = re.search(r"[?&]ver=([0-9][0-9.]*)", str(doc.get("selfLink", "")))
+            if m:
+                return m.group(1)
+    return ""
+
+
+def _bigip_ssl_profile(out, kind, prof, groups, rules, raw):
+    asset = "%s:%s" % (kind, _path(prof))
+    where = "ltm profile %s" % ("client-ssl" if kind == "clientssl" else "server-ssl")
+    named13 = False
+    if _stated(prof.get("ciphers")):
+        named13 = _cipher_string_rows(out, asset, prof["ciphers"], where + " ciphers") or named13
+    group = prof.get("cipherGroup")
+    if _stated(group):
+        out.add("info|%s|%s" % (out.nm(asset + ":cipher_group", "tls"), out.nm(group, "tls")))
+        g = groups.get(group if group.startswith("/") else "/Common/" + group)
+        if g is None:
+            out.note("not_read", "cipher group", group, "referenced by %s and not in the ltm cipher group reply" % asset)
+        else:
+            for ref in g.get("allow") or []:
+                rname = _path(ref)
+                r = rules.get(rname)
+                if r is None:
+                    out.note("not_read", "cipher rule", rname, "referenced by %s and not in the ltm cipher rule reply" % group)
+                    continue
+                if _stated(r.get("cipher")):
+                    named13 = _cipher_string_rows(out, asset, r["cipher"], "ltm cipher rule cipher",
+                                                  skip_ecdhe=_stated(r.get("dhGroups"))) or named13
+                if _stated(r.get("dhGroups")):
+                    _list_rows(out, asset, r["dhGroups"], "key_establishment", "ltm cipher rule dh-groups")
+                else:
+                    out.note("not_printed", "ltm cipher rule", rname, "dhGroups")
+                if _stated(r.get("signatureAlgorithms")):
+                    _list_rows(out, asset, r["signatureAlgorithms"], "signature", "ltm cipher rule signature-algorithms")
+            other = ["%s=%s" % (k, " ".join(_path(x) for x in g.get(k) or [])) for k in ("exclude", "require") if g.get(k)]
+            if other:
+                out.add("info|%s|%s" % (out.nm(asset + ":cipher_group_rules", "tls"), out.nm("; ".join(other), "tls")))
+    if not _stated(prof.get("ciphers")) and not _stated(group):
+        out.note("not_printed", where, _path(prof), "ciphers and cipherGroup")
+    opts = prof.get("tmOptions", prof.get("options"))
+    if opts is None:
+        out.note("not_printed", where, _path(prof), "tmOptions")
+    else:
+        out.add("info|%s|%s" % (out.nm(asset + ":options", "tls"), out.nm(" ".join(_words(opts)) or "none", "tls")))
+    if kind == "clientssl":
+        if opts is None:
+            state = "unknown"
+        elif "no-tlsv1.3" in [o.lower() for o in _words(opts)]:
+            state = "no"
+        else:
+            # not disabled; "yes" only when the profile also names a TLS 1.3 suite
+            state = "yes" if named13 else "unknown"
+        out.add("tls13|%s|%s" % (out.nm(asset, "tls"), state))
+    certs = []
+    for ckc in prof.get("certKeyChain") or []:
+        if isinstance(ckc, dict) and _stated(ckc.get("cert")):
+            certs.append(ckc["cert"])
+    if not certs and _stated(prof.get("cert")):
+        certs.append(prof["cert"])
+    if certs:
+        out.add("info|%s|%s" % (out.nm(asset + ":certificates", "tls"), out.nm(" ".join(certs), "tls")))
+
+
+def _bigip_tls(raw, out):
+    groups = {_path(g): g for g in _items(raw.get("ltm/cipher/group"))}
+    rules = {_path(r): r for r in _items(raw.get("ltm/cipher/rule"))}
+    used = {"clientssl": {}, "serverssl": {}}
+    have_virtuals = isinstance(raw.get("ltm/virtual"), dict)
+    profiles = {"clientssl": {_path(p): p for p in _items(raw.get("ltm/profile/client-ssl"))},
+                "serverssl": {_path(p): p for p in _items(raw.get("ltm/profile/server-ssl"))}}
+    for vs in _items(raw.get("ltm/virtual")):
+        ref = vs.get("profilesReference")
+        if not isinstance(ref, dict) or not isinstance(ref.get("items"), list):
+            out.note("not_read", "virtual server", _path(vs), "its profile list is not in the reply")
+            continue
+        for pr in ref["items"]:
+            for kind in used:
+                if _path(pr) in profiles[kind]:
+                    used[kind].setdefault(_path(pr), []).append(_path(vs))
+    for kind, endpoint in (("clientssl", "ltm/profile/client-ssl"), ("serverssl", "ltm/profile/server-ssl")):
+        if not isinstance(raw.get(endpoint), dict):
+            continue
+        unattached = 0
+        for name in sorted(profiles[kind]):
+            vss = used[kind].get(name)
+            # with the virtual server list unread, which profiles serve traffic is not known: all are reported
+            if have_virtuals and not vss:
+                unattached += 1
+                continue
+            _bigip_ssl_profile(out, kind, profiles[kind][name], groups, rules, raw)
+            if vss:
+                shown = " ".join(vss[:20]) + (" +%d more" % (len(vss) - 20) if len(vss) > 20 else "")
+                out.add("info|%s|%s" % (out.nm("%s:%s:virtual_servers" % (kind, name), "tls"), out.nm(shown, "tls")))
+        out.add("info|%s_profiles_not_on_a_virtual_server|%d" % (kind, unattached))
+
+
+_F5_KEY_FAMILY = (("rsa", "RSA", "rsaEncryption"), ("ec", "ECDSA", "id-ecPublicKey"), ("dsa", "DSA", "dsaEncryption"))
+
+
+def _bigip_certs(raw, out):
+    certs = _items(raw.get("sys/file/ssl-cert"))
+    for c in certs:
+        asset = out.nm("cert:" + _path(c), "x509")
+        kt = str(c.get("keyType") or "").lower()
+        fam = next((f for f in _F5_KEY_FAMILY if kt.startswith(f[0])), None)
+        bits = str(c.get("certificateKeySize") or "")
+        curve = c.get("certificateKeyCurveName")
+        curve = curve if _stated(curve) else ""
+        if c.get("isBundle") in ("true", True):
+            out.note("not_read", "certificate bundle", _path(c), "a bundle holds several certificates and the reply describes one")
+        if not fam:
+            out.add("cert|%s|unparsable|||" % asset)
+            continue
+        if fam[1] == "ECDSA" and not curve:
+            curve = "P-" + bits if bits in ("256", "384", "521") else ""
+        # sys file ssl-cert has no signature algorithm property: the last field stays empty
+        out.add("cert|%s|%s|%s|%s|" % (asset, fam[2], bits if fam[1] != "ECDSA" else "", out.nm(curve, "x509")))
+        if c.get("expirationString"):
+            out.add("info|%s|%s" % (out.nm("expiry:" + asset, "x509"), out.nm(c["expirationString"], "x509")))
+    if certs:
+        out.note("not_printed", "sys file ssl-cert", "signature algorithm")
+
+
+def _bigip_keys(raw, out):
+    for k in _items(raw.get("sys/file/ssl-key")):
+        asset = "key:" + _path(k)
+        kt = str(k.get("keyType") or "").lower()
+        fam = next((f for f in _F5_KEY_FAMILY if kt.startswith(f[0])), None)
+        bits = str(k.get("keySize") or "")
+        curve = k.get("curveName") if _stated(k.get("curveName")) else ""
+        if not fam:
+            out.note("unparsed", "sys file ssl-key", _path(k), "keyType")
+            continue
+        if fam[1] == "ECDSA":
+            tok = "ECDSA-" + (curve or ("P" + bits if bits in ("256", "384", "521") else ""))
+        else:
+            tok = "%s-%s" % (fam[1], bits)
+        if tok.endswith("-"):
+            tok = fam[1]
+            out.note("unsized", "sys file ssl-key", _path(k), "key size not printed")
+        out.alg(asset, "signature", tok, "key")
+        if _stated(k.get("securityType")):
+            out.add("info|%s|%s" % (out.nm(asset + ":security_type", "key"), out.nm(k["securityType"], "key")))
+
+
+def _bigip_httpd(raw, out):
+    doc = raw.get("sys/httpd")
+    if not isinstance(doc, dict):
+        return
+    if _stated(doc.get("sslCiphersuite")):
+        _cipher_string_rows(out, "mgmt:httpd", doc["sslCiphersuite"], "sys httpd ssl-ciphersuite")
+    else:
+        out.note("not_printed", "sys httpd", "sslCiphersuite")
+    proto = doc.get("sslProtocol")
+    if _stated(proto):
+        out.add("info|httpd_ssl_protocol|%s" % out.nm(proto, "tls"))
+        toks = proto.split()
+        if "-TLSv1.3" in toks:
+            state = "no"
+        elif "TLSv1.3" in toks or "+TLSv1.3" in toks:
+            state = "yes"
+        else:
+            state = "unknown"       # "all": what it includes depends on the release
+        out.add("tls13|mgmt:httpd|%s" % state)
+    else:
+        out.add("tls13|mgmt:httpd|unknown")
+        out.note("not_printed", "sys httpd", "sslProtocol")
+    if _stated(doc.get("sslCertfile")):
+        out.add("info|httpd_certificate|%s" % out.nm(doc["sslCertfile"], "tls"))
+
+
+_SSHD_LISTS = {"ciphers": ("ssh:encryption", "symmetric"), "macs": ("ssh:mac", "hashing"),
+               "hostkeyalgorithms": ("ssh:hostkey_algorithms", "signature")}
+
+
+def _bigip_sshd(raw, out):
+    doc = raw.get("sys/sshd")
+    if not isinstance(doc, dict):
+        return
+    # `include` is sshd_config text; with no directive there the daemon's own defaults apply,
+    # and the configuration does not print them
+    found = set()
+    inc = doc.get("include") if _stated(doc.get("include")) else ""
+    for line in re.split(r"[\r\n]+|\\n", inc):
+        m = re.match(r"\s*(KexAlgorithms|Ciphers|MACs|HostKeyAlgorithms)\s+(\S.*)$", line, re.I)
+        if not m:
+            continue
+        key = m.group(1).lower()
+        found.add(key)
+        for a in [x for x in re.split(r"[,\s]+", m.group(2).strip()) if x]:
+            if key == "kexalgorithms":
+                out.add("kex|%s" % out.nm(a, "ssh"))
+            else:
+                out.alg(_SSHD_LISTS[key][0], _SSHD_LISTS[key][1], a, "ssh")
+    for key, label in (("kexalgorithms", "KexAlgorithms"), ("ciphers", "Ciphers"), ("macs", "MACs")):
+        if key not in found:
+            out.note("not_printed", "sys sshd include", label)
+    if doc.get("fipsCipherVersion") not in (None, ""):
+        out.add("info|sshd_fips_cipher_version|%s" % out.nm(doc["fipsCipherVersion"], "ssh"))
+
+
+_IKE_HASH = {"md5": "MD5", "sha1": "SHA1", "sha256": "SHA-256", "sha384": "SHA-384", "sha512": "SHA-512"}
+_IKE_HMAC = {"md5": "HMAC-MD5", "sha1": "HMAC-SHA1", "sha256": "HMAC-SHA-256", "sha384": "HMAC-SHA-384",
+             "sha512": "HMAC-SHA-512"}
+
+
+def _f5_cipher(out, asset, value, where):
+    """aes256 -> AES-256, aes-gcm256 -> AES-256-GCM, 3des -> 3DES; anything else as printed."""
+    v = str(value).lower()
+    m = re.match(r"^aes(?:-(gcm|gmac))?(128|192|256)?$", v)
+    if m:
+        if not m.group(2):
+            out.note("unsized", where, asset, "%s printed with no key size" % v)
+        return "-".join([x for x in ("AES", m.group(2), (m.group(1) or "").upper()) if x])
+    return {"3des": "3DES", "des": "DES"}.get(v, str(value))
+
+
+def _f5_group(out, asset, value):
+    m = re.match(r"^(modp|ecp)(\d+)$", str(value).lower())
+    return "%s-%s" % (m.group(1).upper(), m.group(2)) if m else str(value)
+
+
+def _bigip_ipsec(raw, out):
+    for peer in _items(raw.get("net/ipsec/ike-peer")):
+        asset = "ike:peer:" + _path(peer)
+        where = "net ipsec ike-peer"
+        versions = [v.lower() for v in _words(peer.get("version"))]
+        out.add("info|%s|%s" % (out.nm(asset + ":version", "ike"), out.nm(" ".join(versions) or "not printed", "ike")))
+        if peer.get("phase1EncryptAlgorithm"):
+            out.alg(asset, "symmetric", _f5_cipher(out, asset, peer["phase1EncryptAlgorithm"], where), "ike")
+        if peer.get("phase1HashAlgorithm"):
+            h = str(peer["phase1HashAlgorithm"])
+            out.alg(asset, "hashing", (_IKE_HMAC if "v2" in versions else _IKE_HASH).get(h.lower(), h), "ike")
+        if peer.get("prf") and "v2" in versions:
+            h = str(peer["prf"])
+            out.alg(asset, "hashing", "PRF-" + _IKE_HMAC.get(h.lower(), h), "ike")
+        if peer.get("phase1PerfectForwardSecrecy"):
+            out.alg(asset, "key_establishment", _f5_group(out, asset, peer["phase1PerfectForwardSecrecy"]), "ike")
+        auth = str(peer.get("phase1AuthMethod") or "").lower()
+        m = re.match(r"^ecdsa-(256|384|521)$", auth)
+        if auth == "pre-shared-key":
+            out.add("info|%s|pre-shared key" % out.nm(asset + ":authentication", "ike"))   # the key is never read
+        elif auth == "rsa-signature":
+            out.alg(asset, "signature", "RSA", "ike")          # the size is on the certificate row
+        elif auth == "dss":
+            out.alg(asset, "signature", "DSA", "ike")
+        elif m:
+            out.alg(asset, "signature", "ECDSA-P" + m.group(1), "ike")
+        elif auth:
+            out.alg(asset, "signature", peer["phase1AuthMethod"], "ike")
+            out.note("unparsed", where, peer["phase1AuthMethod"])
+        for field in ("phase1EncryptAlgorithm", "phase1HashAlgorithm", "phase1PerfectForwardSecrecy", "phase1AuthMethod"):
+            if not peer.get(field):
+                out.note("not_printed", where, _path(peer), field)
+    for pol in _items(raw.get("net/ipsec/ipsec-policy")):
+        asset = "ipsec:policy:" + _path(pol)
+        where = "net ipsec ipsec-policy"
+        enc = str(pol.get("ikePhase2EncryptAlgorithm") or "")
+        auth = str(pol.get("ikePhase2AuthAlgorithm") or "")
+        if str(pol.get("protocol") or "esp").lower() != "ah":
+            if enc:
+                out.alg(asset, "symmetric", _f5_cipher(out, asset, enc, where), "ike")
+            else:
+                out.note("not_printed", where, _path(pol), "ikePhase2EncryptAlgorithm")
+        if not auth:
+            out.note("not_printed", where, _path(pol), "ikePhase2AuthAlgorithm")
+        elif re.match(r"^aes-gmac", auth.lower()):
+            out.alg(asset, "hashing", _f5_cipher(out, asset, auth, where), "ike")
+        elif re.match(r"^aes-gcm", auth.lower()):
+            if auth.lower() != enc.lower():       # with AES-GCM the cipher authenticates; same name, one row
+                out.alg(asset, "symmetric", _f5_cipher(out, asset, auth, where), "ike")
+        else:
+            out.alg(asset, "hashing", _IKE_HMAC.get(auth.lower(), auth), "ike")
+        pfs = str(pol.get("ikePhase2PerfectForwardSecrecy") or "")
+        if pfs.lower() in ("", "none"):
+            out.add("info|%s|%s" % (out.nm(asset + ":pfs", "ike"), "none" if pfs else "not printed"))
+        else:
+            out.alg(asset, "key_establishment", _f5_group(out, asset, pfs), "ike")
+
+
+_BIGIP_SECTIONS = (_bigip_tls, _bigip_certs, _bigip_keys, _bigip_httpd, _bigip_sshd, _bigip_ipsec)
+
+
+def _parse_bigip(raw):
+    """raw: {endpoint (BIGIP_ENDPOINTS): the JSON reply of GET /mgmt/tm/<endpoint>, or None
+    when the device did not return it}."""
+    out = _Out()
+    out.add("info|platform|bigip")
+    if not isinstance(raw, dict):
+        out.note("unparsed", "bigip", "collector result is not a mapping of endpoint to reply")
+        out.add("end:skipped")
+        return out.lines
+    answered = 0
+    for endpoint in BIGIP_ENDPOINTS:
+        if isinstance(raw.get(endpoint), dict):
+            answered += 1
+        else:
+            out.note("missing_cmd", "GET /mgmt/tm/" + endpoint)
+    version = _bigip_version(raw)
+    if version:
+        out.add("info|tmos_version|%s" % out.nm(version, "bigip"))
+    for section in _BIGIP_SECTIONS:
+        try:
+            section(raw, out)
+        except Exception as exc:  # noqa: BLE001 - a reply in an unexpected shape is evidence missing, never a crash
+            out.note("section_error", section.__name__.lstrip("_"), type(exc).__name__)
+    # a device that returned nothing was not read: no end:ok, so no inventory
+    out.add("end:ok" if answered else "end:skipped")
+    return out.lines
+
+
+# ── Palo Alto PAN-OS (XML API, operational show commands only) ──────────────
+#
+# Element names, with their source (read 2026-12-07):
+#   ssl-tls-service-profile, profiles/decryption (ssl-protocol-settings), network/ike/
+#   crypto-profiles/ike-crypto-profiles and ipsec-crypto-profiles, network/ike/gateway,
+#   certificate: Palo Alto Networks' own object specifications,
+#   github.com/PaloAltoNetworks/pan-os-codegen, specs/ (the source of its Terraform provider).
+#   deviceconfig/system/ssh/profiles/mgmt-profiles/server-profiles (ciphers, kex, mac,
+#   default-hostkey key-type) and deviceconfig/system/ssh/mgmt/server-profile: PAN-OS 11.1 CLI
+#   Quick Start, "Refresh SSH Keys and Configure Key Options for Management Interface
+#   Connection" (the set commands are the configuration path).
+#   IKEv2 post-quantum settings: the FEATURES are in Palo Alto's Quantum Security
+#   administration guide (RFC 8784 PPK on the IKE gateway, PAN-OS 11.1; RFC 9370 additional
+#   key exchange rounds 1-7 on the IKE and IPsec crypto profiles and "Enable Post-Quantum Key
+#   Exchange" on the gateway, PAN-OS 11.2). That guide shows the web interface only. The
+#   ELEMENT names used here (protocol/ikev2/pq-ppk with enabled, negotiation-mode, keys;
+#   protocol/ikev2/pq-kem with enable, block-vulnerable-cipher; ake/ake-1..ake-7) were NOT
+#   found in vendor documentation: they are taken from an open-source PAN-OS configuration
+#   parser (github.com/hunt41lb/atlas, lib/panw-parser). Because of that, any element under an
+#   IKE gateway's ikev2 block or under a crypto profile that this parser has no reader for is
+#   reported by name as an unparsed note, so a setting spelt differently is on record and not
+#   silently missed. The names of the KEMs in a round are copied as the device prints them.
+#
+# The running configuration holds password hashes, pre-shared keys and private keys. This
+# parser copies algorithm names, object names and certificate public parts only.
+#
+# NOT RUN AGAINST A FIREWALL: tested against fixtures built from that documentation.
+
+PANOS_COMMANDS = ("show config running", "show system info")
+
+_SIG_OIDS = {
+    "2a864886f70d010104": "md5WithRSAEncryption", "2a864886f70d010105": "sha1WithRSAEncryption",
+    "2a864886f70d01010b": "sha256WithRSAEncryption", "2a864886f70d01010c": "sha384WithRSAEncryption",
+    "2a864886f70d01010d": "sha512WithRSAEncryption", "2a864886f70d01010e": "sha224WithRSAEncryption",
+    "2a864886f70d01010a": "rsassaPss",
+    "2a8648ce3d0401": "ecdsa-with-SHA1", "2a8648ce3d040301": "ecdsa-with-SHA224",
+    "2a8648ce3d040302": "ecdsa-with-SHA256", "2a8648ce3d040303": "ecdsa-with-SHA384",
+    "2a8648ce3d040304": "ecdsa-with-SHA512",
+    "2b6570": "ED25519", "2b6571": "ED448",
+    "608648016503040311": "ML-DSA-44", "608648016503040312": "ML-DSA-65", "608648016503040313": "ML-DSA-87",
+}
+
+
+def _der_raw(buf, pos):
+    """(tag, whole TLV bytes, content bytes, next position)"""
+    tag, content, end = _der_tlv(buf, pos)
+    return tag, buf[pos:end], content, end
+
+
+def certificate_fields(pem):
+    """(key algorithm, bits, curve, signature algorithm) of an X.509 certificate in PEM, in the
+    spelling of the cert| line; None when it cannot be read. Public part only."""
+    import base64
+    try:
+        m = re.search(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", pem, re.S)
+        der = base64.b64decode(re.sub(r"\s+", "", m.group(1)))
+        _tag, _raw, cert, _end = _der_raw(der, 0)
+        _tag, _raw, tbs, pos = _der_raw(cert, 0)
+        _tag, _raw, sigalg, _end = _der_raw(cert, pos)
+        _tag, _raw, sigoid, _end = _der_raw(sigalg, 0)
+        pos = 0
+        tag, _raw, _c, nxt = _der_raw(tbs, pos)
+        if tag == 0xA0:                     # [0] version
+            pos = nxt
+        for _skip in range(5):              # serial, signature, issuer, validity, subject
+            _tag, _raw, _c, pos = _der_raw(tbs, pos)
+        _tag, spki, _c, _end = _der_raw(tbs, pos)
+        tok = public_key_token(spki.hex())
+        sig = _SIG_OIDS.get(sigoid.hex(), "")
+        if tok.startswith("RSA-"):
+            return ("rsaEncryption", tok[4:], "", sig)
+        if tok.startswith("ECDSA-P"):
+            return ("id-ecPublicKey", "", "P-" + tok[7:], sig)
+    except Exception:  # noqa: BLE001 - any malformed input means "not read"
+        return None
+    return None
+
+
+def _xml_root(text):
+    """The parsed reply, or None. A document that declares a DTD or an entity is refused."""
+    if not isinstance(text, str) or "<!DOCTYPE" in text or "<!ENTITY" in text:
+        return None
+    try:
+        try:
+            from defusedxml import ElementTree as ET
+        except ImportError:
+            from xml.etree import ElementTree as ET
+        root = ET.fromstring(text.encode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if root.tag == "response" and root.get("status") != "success":
+        return None
+    return root
+
+
+def _members(el, name):
+    node = el.find(name) if el is not None else None
+    if node is None:
+        return None
+    vals = [m.text.strip() for m in node.findall("member") if m.text and m.text.strip()]
+    if not vals and node.text and node.text.strip():
+        vals = [node.text.strip()]
+    return vals
+
+
+def _text(el, path):
+    node = el.find(path) if el is not None else None
+    return node.text.strip() if node is not None and node.text and node.text.strip() else ""
+
+
+_PAN_FLAGS = (
+    ("keyxchg-algo-rsa", "key_establishment", "RSA"), ("keyxchg-algo-dhe", "key_establishment", "DHE"),
+    ("keyxchg-algo-ecdhe", "key_establishment", "ECDHE"),
+    ("enc-algo-3des", "symmetric", "3DES"), ("enc-algo-rc4", "symmetric", "RC4"),
+    ("enc-algo-aes-128-cbc", "symmetric", "AES-128-CBC"), ("enc-algo-aes-256-cbc", "symmetric", "AES-256-CBC"),
+    ("enc-algo-aes-128-gcm", "symmetric", "AES-128-GCM"), ("enc-algo-aes-256-gcm", "symmetric", "AES-256-GCM"),
+    ("enc-algo-chacha20-poly1305", "symmetric", "CHACHA20-POLY1305"),
+    ("auth-algo-md5", "hashing", "MD5"), ("auth-algo-sha1", "hashing", "SHA1"),
+    ("auth-algo-sha256", "hashing", "SHA256"), ("auth-algo-sha384", "hashing", "SHA384"),
+)
+_PAN_FLAG_NAMES = {f[0] for f in _PAN_FLAGS}
+
+
+def _panos_protocol_settings(out, asset, settings, where):
+    """ssl-tls-service-profile/protocol-settings and decryption/ssl-protocol-settings: one
+    yes/no element per algorithm. The running configuration prints an element only when it was
+    set; an algorithm whose element is absent is at the release's default, which the
+    configuration does not state, so it is noted and never assumed."""
+    if settings is None:
+        out.note("not_printed", where, asset, "protocol settings, every algorithm at the release default")
+        out.add("tls13|%s|unknown" % out.nm(asset, "tls"))
+        return
+    absent = []
+    for element, usage, name in _PAN_FLAGS:
+        v = _text(settings, element).lower()
+        if v == "yes":
+            out.alg(asset, usage, name, "tls")
+        elif v != "no":
+            absent.append(element)
+    for child in list(settings):
+        if child.tag not in _PAN_FLAG_NAMES and child.tag not in ("min-version", "max-version"):
+            out.note("unparsed", where, asset, child.tag)
+    if absent:
+        out.note("not_printed", where, asset, " ".join(absent))
+    lo, hi = _text(settings, "min-version"), _text(settings, "max-version")
+    out.add("info|%s|min=%s max=%s" % (out.nm(asset + ":tls_versions", "tls"),
+                                       out.nm(lo or "not printed", "tls"), out.nm(hi or "not printed", "tls")))
+    # "max" is the highest version the release supports, which the configuration does not name
+    state = "yes" if hi == "tls1-3" else ("no" if hi in ("tls1-0", "tls1-1", "tls1-2") else "unknown")
+    out.add("tls13|%s|%s" % (out.nm(asset, "tls"), state))
+
+
+def _pan_scopes(root):
+    """(label, element) of every place that holds shared or per-vsys objects."""
+    cfg = root if root.tag == "config" else root.find(".//config")
+    scopes = []
+    if cfg is None:
+        return None, scopes
+    shared = cfg.find("shared")
+    if shared is not None:
+        scopes.append(("shared", shared))
+    for dev in cfg.findall("devices/entry"):
+        for vsys in dev.findall("vsys/entry"):
+            scopes.append((vsys.get("name") or "vsys", vsys))
+    return cfg, scopes
+
+
+def _panos_tls(cfg, scopes, out):
+    mgmt = [_text(dev, "deviceconfig/system/ssl-tls-service-profile") for dev in cfg.findall("devices/entry")]
+    for label, scope in scopes:
+        for prof in scope.findall("ssl-tls-service-profile/entry"):
+            asset = "ssl-tls-service-profile:%s:%s" % (label, prof.get("name"))
+            _panos_protocol_settings(out, asset, prof.find("protocol-settings"), "ssl-tls-service-profile")
+            cert = _text(prof, "certificate")
+            if cert:
+                out.add("info|%s|%s" % (out.nm(asset + ":certificate", "tls"), out.nm(cert, "tls")))
+        for prof in scope.findall("profiles/decryption/entry"):
+            asset = "decryption-profile:%s:%s" % (label, prof.get("name"))
+            _panos_protocol_settings(out, asset, prof.find("ssl-protocol-settings"), "decryption profile")
+    out.add("info|mgmt_ssl_tls_service_profile|%s" % out.nm(" ".join(m for m in mgmt if m) or "none set", "tls"))
+
+
+def _panos_certs(cfg, scopes, out):
+    for label, scope in scopes:
+        for c in scope.findall("certificate/entry"):
+            asset = out.nm("certificate:%s:%s" % (label, c.get("name")), "x509")
+            fields = certificate_fields(_text(c, "public-key"))
+            alg = _text(c, "algorithm")
+            if fields:
+                out.add("cert|%s|%s|%s|%s|%s" % ((asset,) + fields))
+                if not fields[3]:
+                    out.note("unparsed", "certificate", asset, "signature algorithm")
+            elif alg:
+                # the element states the key type only: a row with no size, and a note
+                out.alg(asset, "signature", {"EC": "ECDSA"}.get(alg.upper(), alg.upper()), "x509")
+                out.note("unsized", "certificate", asset, "public-key not readable, key size and signature algorithm not read")
+            else:
+                out.add("cert|%s|unparsable|||" % asset)
+            exp = _text(c, "not-valid-after")
+            if exp:
+                out.add("info|%s|%s" % (out.nm("expiry:" + asset, "x509"), out.nm(exp, "x509")))
+
+
+def _pan_group(out, asset, value):
+    m = re.match(r"^group(\d+)$", value.lower())
+    return ike_group_name(m.group(1), out, asset) if m else value
+
+
+def _pan_cipher(value):
+    v = value.lower()
+    return {"3des": "3DES", "des": "DES"}.get(v, value.upper() if v.startswith("aes-") else value)
+
+
+def _pan_ake(out, asset, profile, where):
+    ake = profile.find("ake")
+    if ake is None:
+        return
+    for rnd in list(ake):
+        if not re.match(r"^ake-[1-7]$", rnd.tag):
+            out.note("unparsed", where, asset, "ake/" + rnd.tag)
+            continue
+        vals = [m.text.strip() for m in rnd.findall("member") if m.text and m.text.strip()]
+        if not vals and rnd.text and rnd.text.strip():
+            vals = [rnd.text.strip()]
+        for v in vals:
+            if v.lower() != "none":
+                out.alg("%s:%s" % (asset, rnd.tag), "key_establishment", _pan_group(out, asset, v), "ike")
+
+
+def _panos_ike(cfg, scopes, out):
+    for dev in cfg.findall("devices/entry"):
+        ike = dev.find("network/ike")
+        if ike is None:
+            continue
+        for prof in ike.findall("crypto-profiles/ike-crypto-profiles/entry"):
+            asset = "ike-crypto-profile:%s" % prof.get("name")
+            where = "ike crypto profile"
+            for v in _members(prof, "encryption") or []:
+                out.alg(asset, "symmetric", _pan_cipher(v), "ike")
+            for v in _members(prof, "hash") or []:
+                if v.lower() != "non-auth":            # an AEAD proposal has no separate integrity transform
+                    out.alg(asset, "hashing", _IKE_HMAC.get(v.lower(), v), "ike")
+            for v in _members(prof, "dh-group") or []:
+                out.alg(asset, "key_establishment", _pan_group(out, asset, v), "ike")
+            for field in ("encryption", "hash", "dh-group"):
+                if _members(prof, field) is None:
+                    out.note("not_printed", where, asset, field)
+            _pan_ake(out, asset, prof, where)
+            for child in list(prof):
+                if child.tag not in ("encryption", "hash", "dh-group", "ake", "lifetime", "authentication-multiple"):
+                    out.note("unparsed", where, asset, child.tag)
+        for prof in ike.findall("crypto-profiles/ipsec-crypto-profiles/entry"):
+            asset = "ipsec-crypto-profile:%s" % prof.get("name")
+            where = "ipsec crypto profile"
+            for proto in ("esp", "ah"):
+                node = prof.find(proto)
+                if node is None:
+                    continue
+                for v in _members(node, "encryption") or []:
+                    out.alg(asset, "symmetric", _pan_cipher(v), "ike")
+                for v in _members(node, "authentication") or []:
+                    if v.lower() != "none":
+                        out.alg(asset, "hashing", _IKE_HMAC.get(v.lower(), v), "ike")
+            if prof.find("esp") is None and prof.find("ah") is None:
+                out.note("not_printed", where, asset, "esp and ah")
+            g = _text(prof, "dh-group")
+            if g and g.lower() != "no-pfs":
+                out.alg(asset, "key_establishment", _pan_group(out, asset, g), "ike")
+            else:
+                out.add("info|%s|%s" % (out.nm(asset + ":pfs", "ike"), out.nm(g or "not printed", "ike")))
+            _pan_ake(out, asset, prof, where)
+            for child in list(prof):
+                if child.tag not in ("esp", "ah", "dh-group", "ake", "lifetime", "lifesize"):
+                    out.note("unparsed", where, asset, child.tag)
+        for gw in ike.findall("gateway/entry"):
+            asset = "ike-gateway:%s" % gw.get("name")
+            where = "ike gateway"
+            out.add("info|%s|%s" % (out.nm(asset + ":version", "ike"),
+                                    out.nm(_text(gw, "protocol/version") or "not printed", "ike")))
+            profs = [_text(gw, "protocol/%s/ike-crypto-profile" % v) for v in ("ikev1", "ikev2")]
+            out.add("info|%s|%s" % (out.nm(asset + ":ike_crypto_profile", "ike"),
+                                    out.nm(" ".join(p for p in profs if p) or "not printed", "ike")))
+            if gw.find("authentication/pre-shared-key") is not None:
+                out.add("info|%s|pre-shared key" % out.nm(asset + ":authentication", "ike"))   # the key is never read
+            cert = _text(gw, "authentication/certificate/local-certificate/name")
+            if cert:
+                out.add("info|%s|certificate %s" % (out.nm(asset + ":authentication", "ike"), out.nm(cert, "ike")))
+            v2 = gw.find("protocol/ikev2")
+            ppk = v2.find("pq-ppk") if v2 is not None else None
+            if ppk is None:
+                out.add("info|%s|not configured" % out.nm(asset + ":pq_ppk", "ike"))
+            else:
+                # RFC 8784: whether it is on, the negotiation mode and how many keys; never a key
+                out.add("info|%s|enabled=%s negotiation-mode=%s keys=%d" % (
+                    out.nm(asset + ":pq_ppk", "ike"), out.nm(_text(ppk, "enabled") or "not printed", "ike"),
+                    out.nm(_text(ppk, "negotiation-mode") or "not printed", "ike"), len(ppk.findall("keys/entry"))))
+            kem = v2.find("pq-kem") if v2 is not None else None
+            if kem is None:
+                out.add("info|%s|not configured" % out.nm(asset + ":pq_kem", "ike"))
+            else:
+                out.add("info|%s|enable=%s block-vulnerable-cipher=%s" % (
+                    out.nm(asset + ":pq_kem", "ike"), out.nm(_text(kem, "enable") or "not printed", "ike"),
+                    out.nm(_text(kem, "block-vulnerable-cipher") or "not printed", "ike")))
+            for child in (list(v2) if v2 is not None else []):
+                if child.tag not in ("pq-ppk", "pq-kem", "ike-crypto-profile", "dpd", "require-cookie", "ikev2-fragment"):
+                    out.note("unparsed", where, asset, "ikev2/" + child.tag)
+
+
+def _panos_ssh(cfg, scopes, out):
+    for dev in cfg.findall("devices/entry"):
+        ssh = dev.find("deviceconfig/system/ssh")
+        active = _text(ssh, "mgmt/server-profile") if ssh is not None else ""
+        if not active:
+            # with no profile selected the management SSH service runs on the release defaults
+            out.note("not_printed", "deviceconfig system ssh", "mgmt server-profile")
+            continue
+        out.add("info|mgmt_ssh_server_profile|%s" % out.nm(active, "ssh"))
+        prof = None
+        for e in ssh.findall("profiles/mgmt-profiles/server-profiles/entry"):
+            if e.get("name") == active:
+                prof = e
+        if prof is None:
+            out.note("not_read", "ssh service profile", active, "selected for management and not in the configuration")
+            continue
+        for element, label in (("kex", "kex"), ("ciphers", "ciphers"), ("mac", "mac")):
+            vals = _members(prof, element)
+            if vals is None:
+                out.note("not_printed", "ssh service profile", active, label)
+                continue
+            for v in vals:
+                if element == "kex":
+                    out.add("kex|%s" % out.nm(v, "ssh"))
+                elif element == "ciphers":
+                    out.alg("ssh:encryption", "symmetric", v, "ssh")
+                else:
+                    out.alg("ssh:mac", "hashing", v, "ssh")
+        kt = prof.find("default-hostkey/key-type")
+        kinds = list(kt) if kt is not None else []
+        if not kinds:
+            out.note("not_printed", "ssh service profile", active, "default-hostkey")
+        for k in kinds:
+            out.add("sshkey|%s|%s|%s" % (out.nm("ssh:mgmt:hostkey", "ssh"), out.nm(k.tag.upper(), "ssh"),
+                                         out.nm((k.text or "").strip(), "ssh")))
+
+
+_PANOS_SECTIONS = (_panos_tls, _panos_certs, _panos_ike, _panos_ssh)
+
+
+def _parse_panos(raw):
+    """raw: {command (PANOS_COMMANDS): the XML API reply text, or None when it was not returned}."""
+    out = _Out()
+    out.add("info|platform|panos")
+    if not isinstance(raw, dict):
+        out.note("unparsed", "panos", "collector result is not a mapping of command to reply")
+        out.add("end:skipped")
+        return out.lines
+    info = _xml_root(raw.get("show system info"))
+    if info is None:
+        out.note("missing_cmd", "show system info")
+    else:
+        for key in ("sw-version", "model"):
+            v = _text(info, ".//system/" + key)
+            if v:
+                out.add("info|%s|%s" % (key.replace("-", "_"), out.nm(v, "panos")))
+    root = _xml_root(raw.get("show config running"))
+    cfg, scopes = _pan_scopes(root) if root is not None else (None, [])
+    if cfg is None:
+        # without the configuration nothing was read: no end:ok, so no inventory
+        out.note("missing_cmd", "show config running")
+        out.add("end:skipped")
+        return out.lines
+    for section in _PANOS_SECTIONS:
+        try:
+            section(cfg, scopes, out)
+        except Exception as exc:  # noqa: BLE001 - an unexpected shape is evidence missing, never a crash
+            out.note("section_error", section.__name__.lstrip("_"), type(exc).__name__)
+    out.add("end:ok")
+    return out.lines
+
+
 # ── Windows (Schannel, certificate store, OpenSSH for Windows) ───────────────
 
 # Microsoft Learn, "Protocols in TLS/SSL (Schannel SSP)": TLS 1.3 is supported
@@ -729,10 +1555,12 @@ def _parse_linux(raw):
 
 
 PARSERS = {
+    "bigip": _parse_bigip,
     # an endpoint read over the network emits the same kinds of line as the Linux collector
     "endpoint": _parse_linux,
     "ios": _parse_ios,
     "linux": _parse_linux,
+    "panos": _parse_panos,
     "windows": _parse_windows,
 }
 
@@ -757,6 +1585,23 @@ def _mark_unsafe(lines):
     except ImportError:
         return lines
     return wrap_var(lines)
+
+
+def pqc_api_replies(results, field):
+    """{item.name: reply} from the registered results of a looped ansible.builtin.uri task.
+
+    field is 'json' (iControl REST) or 'content' (PAN-OS XML API). A request that did not
+    return HTTP 200, or whose reply is not of the expected type, maps to None, which the
+    platform parser records as missing_cmd. Nothing else of the result is kept.
+    """
+    out = {}
+    want = dict if field == "json" else str
+    for r in results if isinstance(results, (list, tuple)) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("item"), dict) or "name" not in r["item"]:
+            continue
+        value = r.get(field)
+        out[str(r["item"]["name"])] = value if (r.get("status") == 200 and isinstance(value, want)) else None
+    return out
 
 
 _CLOSED_STORE = "not_read|keystore|"
@@ -814,5 +1659,6 @@ def pqc_keystore_merge(first, second):
 class FilterModule(object):
     def filters(self):
         return {"pqc_collector_lines": pqc_collector_lines,
+                "pqc_api_replies": pqc_api_replies,
                 "pqc_keystore_send": pqc_keystore_send,
                 "pqc_keystore_merge": pqc_keystore_merge}

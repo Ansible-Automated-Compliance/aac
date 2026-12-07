@@ -1,7 +1,7 @@
 ---
 # PQC Readiness assessment (EO 14412 / OMB M-26-15, NIST IR 8547, FIPS 203/204/205,
-# CNSA 2.0) for Linux hosts, Windows hosts, Cisco IOS / IOS-XE devices and any
-# endpoint that answers TLS or SSH (read over the network, no login), using
+# CNSA 2.0) for Linux hosts, Windows hosts, Cisco IOS / IOS-XE devices, F5 BIG-IP
+# load balancers, Palo Alto PAN-OS firewalls and any endpoint that answers TLS or SSH (read over the network, no login), using
 # the Rego library's frameworks/federal/pqc.
 #
 # Collect  — one collector per platform, all read-only, all emitting the same
@@ -16,16 +16,25 @@
 #                       listener certificates, OpenSSH for Windows
 #              IOS      ../tasks/collect_pqc_ios_facts.yml      show commands: SSH, key
 #                       pairs, IKEv2, IKEv1, IPsec transforms, PKI certificates, HTTPS
+#              BIG-IP   ../tasks/collect_pqc_bigip_facts.yml    iControl REST, GET only:
+#                       client-SSL and server-SSL profiles on virtual servers, cipher groups
+#                       and rules (key exchange groups, including a post-quantum hybrid
+#                       group), certificates and keys, management HTTPS and SSH, IKE / IPsec
+#              PAN-OS   ../tasks/collect_pqc_panos_facts.yml    XML API show commands:
+#                       SSL/TLS service profiles, decryption profiles, IKE and IPsec crypto
+#                       profiles, IKEv2 post-quantum settings, certificates, management SSH
 #              Endpoint ../tasks/collect_pqc_endpoint_facts.yml TLS, STARTTLS and SSH
 #                       handshakes from the execution environment to the inventory host:
 #                       group, suite, TLS 1.3, served certificate, the SSH lists the server
 #                       offers and its host keys. For any technology with no collector of
 #                       its own. Selected only by pqc_platform: endpoint
 #            The platform is taken from the inventory: ansible_network_os
-#            cisco.ios.ios selects IOS (no setup module is run on a network
-#            device); otherwise ansible_os_family from a minimal fact gather
-#            selects Windows or Linux. pqc_platform (linux | windows | ios |
-#            endpoint) as a host or extra var overrides the detection.
+#            cisco.ios.ios selects IOS, f5networks.f5_bigip.bigip selects BIG-IP,
+#            paloaltonetworks.panos.panos selects PAN-OS (no setup module is run
+#            on a network device); otherwise ansible_os_family from a minimal
+#            fact gather selects Windows or Linux. pqc_platform (linux | windows |
+#            ios | bigip | panos | endpoint) as a host or extra var overrides
+#            the detection.
 # Map      — ../tasks/pqc_build_opa_input.yml: collector lines + the site's
 #            attestations (ansible/vars/pqc_attestations.yml) → input.pqc.*
 #            (never fabricates; absent attestations stay absent)
@@ -35,12 +44,17 @@
 #
 # AAP Job Template: "AAC - PQC Readiness Assessment"
 # Credentials: Ansible Vault, plus the machine credential of the platform in the
-#   LIMIT (SSH for Linux, WinRM for Windows, network for IOS). One job, one
+#   LIMIT (SSH for Linux, WinRM for Windows, network for IOS; for BIG-IP a
+#   credential that injects bigip_user / bigip_password, for PAN-OS one that
+#   injects panos_api_key: see the two task files). One job, one
 #   platform credential: launch once per platform, or keep the connection
 #   variables per group in the inventory.
 # Inventory: Windows hosts carry their WinRM connection variables; IOS devices carry
 #   ansible_connection: ansible.netcommon.network_cli and
-#   ansible_network_os: cisco.ios.ios.
+#   ansible_network_os: cisco.ios.ios. BIG-IP and PAN-OS devices carry
+#   ansible_network_os: f5networks.f5_bigip.bigip / paloaltonetworks.panos.panos
+#   (or pqc_platform: bigip / panos) and ansible_host; they are read over their
+#   management API from the execution environment, so no connection plugin is used.
 # Survey / extra_vars:
 #   pqc_profile           — REQUIRED: general | federal | nss. The policy requires
 #                           input.pqc.profile; there is no default. May instead be
@@ -85,7 +99,7 @@
 # quantum-vulnerable assets scores 0% on that control class rather than a
 # negative number; the asset counts themselves are stored in metadata.
 
-- name: PQC Readiness Assessment (Linux, Windows, Cisco IOS / IOS-XE)
+- name: PQC Readiness Assessment (Linux, Windows, Cisco IOS / IOS-XE, F5 BIG-IP, PAN-OS, endpoints)
   hosts: all
   # Facts are gathered below, per platform: a network device has no setup module.
   gather_facts: false
@@ -101,6 +115,8 @@
     pqc_keystore_dirs: ["/etc", "/opt", "/srv", "/usr/local"]
     pqc_extra_nss_db_dirs: []
     pqc_ios_network_os: ["cisco.ios.ios", "ios"]
+    pqc_bigip_network_os: ["f5networks.f5_bigip.bigip", "bigip"]
+    pqc_panos_network_os: ["paloaltonetworks.panos.panos", "panos"]
     # pg_* come from the profile / site_config.yml; the store role maps them.
     _severity_by_source:
       "PQC Crypto-Agility": medium
@@ -220,17 +236,19 @@
         pqc_platform_resolved: >-
           {{ pqc_platform if pqc_platform is defined
              else ('ios' if (ansible_network_os | default('', true)) in pqc_ios_network_os
+             else ('bigip' if (ansible_network_os | default('', true)) in pqc_bigip_network_os
+             else ('panos' if (ansible_network_os | default('', true)) in pqc_panos_network_os
              else ('unsupported_network_os' if (ansible_network_os | default('', true)) | length > 0
-             else ('windows' if (ansible_os_family | default('')) == 'Windows' else 'linux'))) }}
+             else ('windows' if (ansible_os_family | default('')) == 'Windows' else 'linux'))))) }}
 
     - name: Refuse a platform this playbook has no collector task for
       ansible.builtin.assert:
         that:
-          - pqc_platform_resolved in ['linux', 'windows', 'ios', 'endpoint']
+          - pqc_platform_resolved in ['linux', 'windows', 'ios', 'bigip', 'panos', 'endpoint']
         fail_msg: >-
           {{ inventory_hostname }}: platform '{{ pqc_platform_resolved }}'
           (ansible_network_os='{{ ansible_network_os | default('') }}'). This playbook ships
-          collector tasks for Linux, Windows and cisco.ios.ios. Another network OS is read
+          collector tasks for Linux, Windows, cisco.ios.ios, F5 BIG-IP and PAN-OS. Another network OS is read
           with its own command module (cisco.nxos.nxos_command, cisco.asa.asa_command,
           junipernetworks.junos.junos_command) and a sibling parser registered in
           aac.pqc.pqc_collector_lines; the mapper and the policy do not change. What the
@@ -251,6 +269,14 @@
       ansible.builtin.include_tasks: ../tasks/collect_pqc_ios_facts.yml
       when: pqc_platform_resolved == 'ios'
 
+    - name: Collect the cryptographic inventory (F5 BIG-IP, iControl REST GET only)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_bigip_facts.yml
+      when: pqc_platform_resolved == 'bigip'
+
+    - name: Collect the cryptographic inventory (Palo Alto PAN-OS, XML API show commands only)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_panos_facts.yml
+      when: pqc_platform_resolved == 'panos'
+
     - name: Collect the cryptographic inventory (endpoint, TLS and SSH handshakes with no login)
       ansible.builtin.include_tasks: ../tasks/collect_pqc_endpoint_facts.yml
       when: pqc_platform_resolved == 'endpoint'
@@ -270,6 +296,8 @@
           rc={{ pqc_raw.rc | default('n/a') }}). Refusing to store a result built on partial
           evidence. Linux: is openssl installed? Windows: did Get-TlsCipherSuite and the
           certificate store read run? IOS: did the credential run any of the show commands?
+          BIG-IP: did the account read any /mgmt/tm endpoint? PAN-OS: did the API key return the
+          running configuration?
           Endpoint: did any listed port accept a connection from the execution environment?
 
     - name: Save OPA input to local file
