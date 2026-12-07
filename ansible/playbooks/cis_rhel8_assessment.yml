@@ -18,7 +18,7 @@
       file:
         path: "{{ report_dir }}"
         state: directory
-        mode: '0755'
+        mode: '0700'
       delegate_to: localhost
       become: false  # delegated to the controller/EE: no sudo there
       run_once: true
@@ -120,6 +120,7 @@
       copy:
         content: "{{ opa_input | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_rhel8_facts_{{ timestamp }}.json"
+        mode: '0600'
       delegate_to: localhost
       become: false  # delegated to the controller/EE: no sudo there
 
@@ -179,6 +180,7 @@
       copy:
         content: "{{ compliance_report | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_rhel8_compliance_report_{{ timestamp }}.json"
+        mode: '0600'
       delegate_to: localhost
       become: false  # delegated to the controller/EE: no sudo there
 

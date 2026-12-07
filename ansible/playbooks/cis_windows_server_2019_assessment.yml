@@ -17,7 +17,7 @@
       file:
         path: "{{ report_dir }}"
         state: directory
-        mode: '0755'
+        mode: '0700'
       delegate_to: localhost
       run_once: true
 
@@ -161,6 +161,7 @@
       copy:
         content: "{{ opa_input | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_windows_2019_facts_{{ timestamp }}.json"
+        mode: '0600'
       delegate_to: localhost
 
     - name: Query OPA for compliance assessment
@@ -220,6 +221,7 @@
       copy:
         content: "{{ compliance_report | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_windows_2019_compliance_report_{{ timestamp }}.json"
+        mode: '0600'
       delegate_to: localhost
 
     - name: Display compliance summary

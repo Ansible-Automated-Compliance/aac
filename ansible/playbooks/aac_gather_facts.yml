@@ -157,7 +157,8 @@
             (hostname, platform, facts_version, facts_data, checksum)
           VALUES (%s, %s, %s, %s::jsonb, %s)
         positional_args:
-          - "{{ hostvars[item].ansible_hostname | default(item) }}"
+          # the inventory name, as for host_facts above (never the host-reported name)
+          - "{{ item }}"
           - "{{ hostvars[item].ansible_distribution | default('unknown') }} {{ hostvars[item].ansible_distribution_major_version | default('') }}"
           - "2.1"
           - "{{ hostvars[item].aac_core_facts | to_json }}"

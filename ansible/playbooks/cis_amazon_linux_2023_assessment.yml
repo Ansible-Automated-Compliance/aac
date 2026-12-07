@@ -29,7 +29,7 @@
       file:
         path: "{{ report_dir }}"
         state: directory
-        mode: '0755'
+        mode: '0700'
       delegate_to: localhost
       become: no
 
@@ -103,6 +103,7 @@
       copy:
         content: "{{ opa_input | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_al2023_facts_{{ timestamp }}.json"
+        mode: '0600'
       delegate_to: localhost
       become: false  # delegated to the controller/EE: no sudo there
 

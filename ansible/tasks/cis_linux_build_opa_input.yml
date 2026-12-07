@@ -1363,8 +1363,8 @@
     # Source: the wwfile list of the filesystem sweep (every local filesystem).
     # A stored row from before that list existed (no wwfile line at all) falls
     # back to the legacy root-filesystem fields, read with the same rules: a
-    # numeric count is the finished total, a null count (timed out) is
-    # incomplete. A new-collector row whose sweep block is invalid gets no
+    # numeric count is the finished total, a null or absent count (timed out,
+    # or never recorded) is incomplete. A new-collector row whose sweep block is invalid gets no
     # section (the fallback would be root-only next to a missing sticky_bit).
     _ww: >-
       {%- set sw = {} -%}
@@ -1386,7 +1386,9 @@
         {%- set c = '' if (c is none) else (c | string | trim) -%}
         {%- if c is match('^[0-9]+$') -%}{%- set _ = n.update({'n': (c | int)}) -%}{%- set incomplete = false -%}
         {%- elif 'world_writable_count' in _cf -%}{%- set _ = n.update({'n': (files | length)}) -%}{%- set incomplete = true -%}
-        {%- else -%}{%- set _ = n.update({'n': (files | length)}) -%}{%- set incomplete = false -%}
+        {#- no count at all (a row older than the count, or a sweep whose result was lost): whether the
+            list is the whole sweep is unknown, so it is incomplete, never "0 files, complete" -#}
+        {%- else -%}{%- set _ = n.update({'n': (files | length)}) -%}{%- set incomplete = true -%}
         {%- endif -%}
         {%- set src = {'source': 'legacy_root_filesystem_sweep'} -%}
       {%- endif -%}
