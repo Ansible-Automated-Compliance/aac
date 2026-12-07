@@ -103,7 +103,7 @@
       file:
         path: "{{ report_dir }}"
         state: directory
-        mode: '0755'
+        mode: '0700'
       delegate_to: localhost
       become: no
       run_once: true
@@ -116,19 +116,34 @@
       vars:
         opa_hostname: "{{ inventory_hostname }}"
 
-    - name: Refuse to evaluate when the collector did not run to the end
+    # The policy reads one flat list of rows and cannot be told "this asset
+    # class was not collected", so a partial inventory could pass on the classes
+    # that were read. A host whose collection is not whole is not evaluated and
+    # nothing is stored for it: fix the cause and run again.
+    - name: Refuse to evaluate when the cryptographic inventory is not complete
       ansible.builtin.assert:
         that:
           - opa_input.system_info.collector_ok | bool
+          - opa_input.system_info.collector_ended | bool
+          - opa_input.system_info.collector_incomplete | length == 0
         fail_msg: >-
-          The crypto inventory collector on {{ inventory_hostname }} did not end in end:ok
-          (notes: {{ opa_input.system_info.collector_notes }}; rc={{ pqc_raw.rc | default('n/a') }}).
-          Refusing to store a result built on partial evidence. Is openssl installed?
+          The cryptographic inventory of {{ inventory_hostname }} is not complete
+          (ran to end:ok: {{ opa_input.system_info.collector_ended | default(false) }};
+          not collected: {{ opa_input.system_info.collector_incomplete | default([]) | join(', ') or 'n/a' }};
+          notes: {{ opa_input.system_info.collector_notes }}; rc={{ pqc_raw.rc | default('n/a') }}).
+          Refusing to evaluate or store a result built on partial evidence.
+          missing_cmd: install the command (openssl, find, ssh-keygen, sshd, ss) or make it
+          reachable on PATH for the become user. truncated|cert: more certificates than the
+          collector's cap; narrow pqc_extra_cert_dirs. sshd_t_unavailable: `sshd -T` printed
+          no key exchange. tls_unprobed|<port>: the listener's key-exchange group could not
+          be read from 127.0.0.1; fix the listener or remove the port from pqc_tls_probe_ports
+          and attest it. unparsable|sshkey: the host key file could not be read.
 
     - name: Save OPA input to local file
       copy:
         content: "{{ opa_input | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_{{ framework }}_facts_{{ timestamp }}.json"
+        mode: '0600'
       delegate_to: localhost
       become: no
 
@@ -162,6 +177,10 @@
           - opa_response.json.result is defined
           - opa_response.json.result.controls_evaluated is defined
           - opa_response.json.result.violation_count is defined
+          - opa_response.json.result.controls_evaluated is number
+          - opa_response.json.result.violation_count is number
+          - opa_response.json.result.compliant is defined
+          - opa_response.json.result.compliant is boolean
         fail_msg: >-
           OPA did not return an evaluation (status
           {{ opa_response.status | default('no connection') }} from
@@ -188,7 +207,7 @@
       set_fact:
         compliance_result: "{{ opa_response.json.result }}"
         assessment_timestamp: "{{ ansible_date_time.iso8601 }}"
-        is_compliant: "{{ opa_response.json.result.compliant | default(false) | bool }}"
+        is_compliant: "{{ opa_response.json.result.compliant | bool }}"
         total_controls: "{{ opa_response.json.result.controls_evaluated | int }}"
         failed_controls: "{{ [opa_response.json.result.violation_count | int, opa_response.json.result.controls_evaluated | int] | min }}"
 
@@ -225,6 +244,7 @@
             'violations': pqc_violations
           } | to_nice_json }}"
         dest: "{{ report_dir }}/{{ inventory_hostname }}_{{ framework }}_report_{{ timestamp }}.json"
+        mode: '0600'
       delegate_to: localhost
       become: no
 
@@ -259,8 +279,11 @@
         aac_result_failed_controls: "{{ failed_controls | int }}"
         aac_result_passed_controls: "{{ passed_controls | int }}"
         aac_result_compliance_pct:  "{{ compliance_score | float }}"
+        # the policy's own verdict; the role can only lower it (failed control, active violation)
+        aac_result_compliant:       "{{ is_compliant | bool }}"
         aac_result_metadata: "{{ {'hostname': inventory_hostname, 'distribution': ansible_distribution, 'distribution_version': ansible_distribution_version, 'assessment_time': assessment_timestamp, 'is_compliant': is_compliant, 'framework': framework, 'benchmark': pqc_policy_label, 'benchmark_version': compliance_result.version | default(''), 'profile': compliance_result.profile | default('general'), 'controls_evaluated': total_controls | int, 'violation_entries': pqc_violations | length, 'inventory_assets_total': compliance_result.inventory_assets_total | default(0), 'inventory_assets_pqc': compliance_result.inventory_assets_pqc | default(0), 'inventory_assets_quantum_vulnerable': compliance_result.inventory_assets_quantum_vulnerable | default(0), 'openssl_version': opa_input.system_info.openssl_version, 'mlkem_available': opa_input.system_info.mlkem_available, 'crypto_policy': opa_input.system_info.crypto_policy, 'fips_enabled': opa_input.system_info.fips_enabled, 'collector_notes': opa_input.system_info.collector_notes, 'attested_by': opa_input.system_info.attested_by, 'evaluation_endpoint': (opa_framework_path[framework] | default(framework)) ~ '/main/compliance_report'} }}"
         aac_result_opa_server: "{{ opa_server_url }}"
+        aac_result_require_policy_sha: true
         aac_caa_enabled: true
         aac_result_caa_framework_version: "{{ compliance_result.version | default('1.0') }}"
         aac_result_caa_result:

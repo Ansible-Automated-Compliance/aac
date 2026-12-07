@@ -27,6 +27,16 @@ unparsable certificate produces no row; it appears in
 `system_info.collector_notes`. The `sntrup761x25519` key exchange is neither
 vulnerable nor a FIPS PQC algorithm and is counted as neither.
 
+`test_partial_collection.py` (run by `pytest tests`) holds the completeness rule: the inventory is
+complete only when the block ended in `end:ok` (once, last), nothing was truncated and every required
+section was read. The Linux collector requires all four sections (`certificates`, `ssh_host_keys`,
+`ssh_kex`, `tls_listeners`); a collector for another platform passes its own `pqc_required_sections`
+and, for its own commands, `pqc_section_of_command`. An incomplete inventory has `collector_ok: false`,
+its reasons in `system_info.collector_incomplete`, and no `crypto_inventory` row; the playbook refuses
+the host. The policy contract has no way to mark one asset class as not collected, which is why the
+whole inventory is withheld. A TLS listener whose group could not be read is `tls_unprobed|<port>`,
+never a row with the algorithm `unknown`.
+
 The fixture is synthetic (no lab identifiers, no secrets, no key material).
 The harness also proves a hostile payload (`{{ lookup('pipe','id') }}`) placed
 in a certificate path, a key-exchange name and a TLS group survives verbatim
