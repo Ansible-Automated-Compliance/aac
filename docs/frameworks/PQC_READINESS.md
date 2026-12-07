@@ -234,12 +234,36 @@ pqc_aap_database_host: "db.example.com"         # the API does not publish the d
 # pqc_aap_extra_endpoints:                      # anything the API does not list
 #   - {role: loadbalancer, host: "192.0.2.10", port: 443}
 # pqc_aap_read_mesh: true
+# pqc_aap_allowed_endpoints: ["example.com", "192.0.2.0/24"]   # which API-named endpoints may be read
+# pqc_aap_max_endpoints: 64
 # AWX: pqc_aap_gateway_api_path: ""  and  pqc_aap_controller_api_path: "/api/v2"
 ```
 
 The API token is `aap_token`, from the "AAP Token (extra_vars)" credential, as in "AAC - Platform
-Readiness Check". The task that sends it is `no_log`. An auditor-level token is enough: every call
-is a `GET`.
+Readiness Check". An auditor-level token is enough: every call is a `GET`.
+
+**Where the token goes.** The task that sends it is `no_log` and follows no redirect. The token is
+sent over `https` only. Inside a job it is sent only to the job's own controller: the host and port
+of the platform URL must equal those of `CONTROLLER_HOST`. A `pqc_aap_url` or `aap_url` that names
+another host, another port or an `http` URL is read without the token, and a note says so. No
+setting changes this. The platform URL must be `scheme://host[:port]` with no user, path, query or
+fragment.
+
+**What may be connected to.** A record in the API is data, not an instruction to connect.
+
+| Rule | Applies to | Result when it stops an endpoint |
+|---|---|---|
+| Inside `pqc_aap_allowed_endpoints`: domain suffixes (`example.com` covers the name and everything under it) and address ranges (CIDR). A name is covered by a range only when every address it resolves to is inside it | endpoints taken from the API | `not_read` note and an `unreadable` row |
+| At most `pqc_aap_max_endpoints` (default 64) | endpoints taken from the API | the same, for as many again; then one `truncated` note with the count |
+| Never a loopback, link-local, unspecified, multicast or cloud metadata address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`), by address or by a name that resolves to one | every endpoint, including the platform URL and the ones the operator names | `not_read` note and an `unreadable` row |
+
+When `pqc_aap_allowed_endpoints` is not set, the allowlist is the platform host, its parent domain
+(`aap.example.com` gives `example.com`; a registry suffix such as `co.uk` is never taken), and the
+hosts named in `pqc_aap_database_host` and `pqc_aap_extra_endpoints`. **Service nodes and mesh
+instances registered by IP address are therefore not read until their range is listed.** When the
+variable is set, it replaces that default. What was in force is stored in
+`collector_info.aap_allowed_endpoints`. Names are resolved once, when the plan is made, and again
+by the reader when it connects; a name whose answer changes between the two is not covered.
 
 | Connection path | How the endpoint is found | What is read |
 |---|---|---|
@@ -258,11 +282,16 @@ plane and a migration plan can name a single path.
 - **Fail closed.** Every planned endpoint becomes a row. One that gives no handshake is a row whose
   algorithm is `unreadable`, beside a `not_read` note with the reason; the policy reports it as an
   unrecognised algorithm on that asset. When no endpoint answers at all, the lines end in
-  `end:unreachable` and the playbook refuses to store a result. An API read that fails, or returns
-  more than one page of 200 records, is a note.
-- **A path with no TLS is on record.** A gateway service with `is_service_https: false`, a receptor
-  listener with `protocol: ws`, and a platform URL that is plain HTTP each produce a note that
-  names the path. Whether that is acceptable is not decided here.
+  `end:unreachable` and the playbook refuses to store a result. An endpoint that was refused is not
+  evidence either. An API read that fails, answers with a redirect, or returns more than one page
+  of 200 records, is a note.
+- **A path with no TLS is a row the policy evaluates.** A gateway service with
+  `is_service_https: false`, a receptor listener with `protocol: ws`, and a platform URL that is
+  plain HTTP each produce an inventory row on the path's asset with the algorithm `plaintext`,
+  beside a note that says where the fact came from. Nothing is connected to. The policy at the
+  pinned library has no class for an unencrypted path, so it reports the row as an unrecognised
+  algorithm on that asset and the result is not compliant; a dedicated finding is a library change.
+  Such a row counts as evidence: a deployment with only plaintext paths still stores a result.
 - **No secret is read.** The controller API returns the literal `$encrypted$` in place of a
   private key, a signed certificate and a password, and the collector keeps only the credential id
   and which of those inputs are set. Credential names and user names are not kept.

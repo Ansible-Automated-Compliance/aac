@@ -24,8 +24,20 @@
 # store a result.
 #
 # Credentials. The API token is aap_token (the "AAP Token (extra_vars)" credential, as in
-# aac_platform_readiness_check.yml); every task that carries it is no_log. Without a token the
-# API is not read (a note says so) and the endpoints are the URL and the variables. The
+# aac_platform_readiness_check.yml); the task that carries it is no_log and follows no redirect.
+# The token is sent over https only, and inside a job only to the job's own controller
+# (CONTROLLER_HOST / AWX_HOST): a pqc_aap_url or aap_url that names any other host, or an http
+# URL, is read WITHOUT the token and a note says so. There is no setting that changes this
+# (aac.pqc.pqc_aap_token_target). Without a token the API is not read and the endpoints are
+# the URL and the variables.
+#
+# What the API names is not connected to blindly. An endpoint from an API record is read only
+# inside pqc_aap_allowed_endpoints (domain suffixes and address ranges; unset: the platform
+# host, its parent domain, and the hosts named in the variables above), at most
+# pqc_aap_max_endpoints of them (default 64). A loopback, link-local or cloud metadata address
+# is never read, whoever names it. Each refusal is a not_read note and an `unreadable` row. A
+# path the platform records as having no TLS (http URL, is_service_https false, receptor
+# protocol ws) is a `plaintext` row for the policy to evaluate. The
 # credentials list is read for the names of the input fields that are set, nothing else: the
 # API returns $encrypted$ in place of every private key, certificate and password, and this
 # collector never asks for more. The algorithm of a credential's key is therefore not in the
@@ -34,18 +46,19 @@
 # Expects: pqc_aap_url (optional), aap_token (optional), pqc_aap_gateway_api_path (default
 # /api/gateway/v1; '' on AWX), pqc_aap_controller_api_path (default /api/controller/v2;
 # /api/v2 on AWX), pqc_aap_read_mesh (default true), pqc_aap_database_host,
-# pqc_aap_database_port (default 5432), pqc_aap_extra_endpoints (default []).
+# pqc_aap_database_port (default 5432), pqc_aap_extra_endpoints (default []),
+# pqc_aap_allowed_endpoints (default: see above), pqc_aap_max_endpoints (default 64).
 # Sets pqc_raw (rc, stdout_lines in the line protocol).
 
 - name: Require the platform URL (pqc_aap_url, the job environment, or aap_url)
   ansible.builtin.assert:
     that:
-      - _pqc_aap_url is match('^https?://[^/\\s]+$')
+      - _pqc_aap_url is match('^https?://(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$')
       - _pqc_aap_gw is match('^(/[A-Za-z0-9._/-]*)?$')
       - _pqc_aap_ctl is match('^/[A-Za-z0-9._/-]*$')
     fail_msg: >-
       {{ inventory_hostname }}: pqc_platform is aap and the platform URL is not set or is not
-      http(s)://<host>[:port] with no path. Set pqc_aap_url on this host, or aap_url; inside
+      http(s)://<host>[:port] with no user, path, query or fragment. Set pqc_aap_url on this host, or aap_url; inside
       an AAP job the URL is taken from CONTROLLER_HOST. pqc_aap_gateway_api_path and
       pqc_aap_controller_api_path must be absolute URL paths.
     quiet: true
@@ -58,6 +71,11 @@
     _pqc_aap_gw: "{{ pqc_aap_gateway_api_path | default('/api/gateway/v1') | string | regex_replace('/+$', '') }}"
     _pqc_aap_ctl: "{{ pqc_aap_controller_api_path | default('/api/controller/v2') | string | regex_replace('/+$', '') }}"
     _pqc_aap_have_token: "{{ (aap_token | default('', true) | string | length) > 0 }}"
+    # https only, and inside a job only the job's own controller: see pqc_aap_token_target
+    _pqc_aap_token_target: >-
+      {{ _pqc_aap_url | aac.pqc.pqc_aap_token_target(
+           lookup('env', 'JOB_ID'),
+           lookup('env', 'CONTROLLER_HOST') | default(lookup('env', 'AWX_HOST'), true)) }}
 
 - name: Read the platform's own records of its services, mesh nodes and machine credentials (API, read-only)
   ansible.builtin.uri:
@@ -66,6 +84,7 @@
     headers:
       Authorization: "Bearer {{ aap_token }}"
     validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+    follow_redirects: none
     return_content: true
     status_code: 200
     timeout: 20
@@ -81,7 +100,10 @@
   loop_control:
     label: "{{ item.key }}"
   vars: *pqc_aap_vars
-  when: _pqc_aap_have_token | bool
+  when:
+    - _pqc_aap_have_token | bool
+    - _pqc_aap_token_target.send | bool
+    - _pqc_aap_url is match('^https://')
   delegate_to: localhost
   become: false
   register: pqc_aap_api
@@ -108,7 +130,10 @@
     pqc_aap_plan: >-
       {{ (pqc_aap_api.results | default([])) | aac.pqc.pqc_aap_plan({
            'url': _pqc_aap_url,
-           'have_token': _pqc_aap_have_token | bool,
+           'have_token': (_pqc_aap_have_token | bool) and (_pqc_aap_token_target.send | bool),
+           'token_note': _pqc_aap_token_target.why if (_pqc_aap_have_token | bool) else '',
+           'allowed_endpoints': pqc_aap_allowed_endpoints | default([]),
+           'max_endpoints': pqc_aap_max_endpoints | default(64),
            'read_mesh': pqc_aap_read_mesh | default(true) | bool,
            'database_host': pqc_aap_database_host | default('', true),
            'database_port': pqc_aap_database_port | default(5432),

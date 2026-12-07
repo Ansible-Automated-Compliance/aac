@@ -793,31 +793,200 @@ def _aap_rows(api, key, out):
     return [x for x in rows if isinstance(x, dict)]
 
 
+_AAP_URL = re.compile(r"^(https?)://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?$")
+_AAP_MAX_ENDPOINTS = 64
+# Never read, whoever names them: loopback, link-local (which holds 169.254.169.254, the
+# metadata address of most clouds), unspecified and multicast addresses, and these metadata
+# addresses that sit outside link-local (AWS IPv6, Alibaba Cloud, Oracle Cloud).
+_AAP_METADATA_ADDRESSES = ("fd00:ec2::254", "100.100.100.200", "192.0.0.192")
+_AAP_REFUSED_NAMES = ("localhost", "metadata.google.internal", "metadata")
+
+
+def _aap_url_parts(url):
+    """(scheme, host, port) of scheme://host[:port] with nothing else in it, or None. No
+    userinfo, path, query or fragment is accepted."""
+    m = _AAP_URL.match(str(url or "").strip())
+    if not m:
+        return None
+    return m.group(1), m.group(2).lower(), int(m.group(3) or (443 if m.group(1) == "https" else 80))
+
+
+def pqc_aap_token_target(url, job_id, controller_host):
+    """Whether the API token may be sent to `url`: {"send": bool, "why": reason when not}.
+
+    The token is a credential for ONE platform. It is sent only over https, and inside a job
+    (job_id is set) only to the job's own controller: the host and port of `url` must equal those
+    of controller_host (the CONTROLLER_HOST / AWX_HOST the platform injected). A URL that an
+    inventory or a survey names can therefore not draw the token to another host. There is no
+    setting that sends it in clear or elsewhere.
+    """
+    parts = _aap_url_parts(url)
+    if parts is None:
+        return {"send": False, "why": "the platform URL is not scheme://host with an optional port and nothing else"}
+    if parts[0] != "https":
+        return {"send": False, "why": "the platform URL is plain HTTP and the token is sent over https only"}
+    if str(job_id or "").strip():
+        own = str(controller_host or "").strip()
+        m = re.match(r"^(?:(https?)://)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?(?:/[^?#\s]*)?$", own)
+        if not m:
+            return {"send": False, "why": "this job has no controller address of its own to compare the platform URL with"}
+        own_port = int(m.group(3) or (80 if m.group(1) == "http" else 443))
+        if (m.group(2).lower(), own_port) != (parts[1], parts[2]):
+            return {"send": False, "why": "the platform URL is not the controller this job runs in and the token is sent to that one only"}
+    return {"send": True, "why": ""}
+
+
+def _aap_resolve(host):
+    """The addresses a host name resolves to here, [] when it does not resolve. One lookup per
+    planned host, so a name that points at an address that is never read is refused before any
+    connection. (The reader resolves the name again when it connects; a name whose answer changes
+    between the two is not covered.)"""
+    import socket
+    try:
+        return sorted(set(x[4][0].split("%")[0] for x in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)))
+    except (OSError, UnicodeError):
+        return []
+
+
+def _aap_addresses(host):
+    """(ip_address objects, is_literal) for a planned host."""
+    import ipaddress
+    bare = host[1:-1] if host.startswith("[") else host
+    try:
+        return [ipaddress.ip_address(bare)], True
+    except ValueError:
+        pass
+    out = []
+    for a in _aap_resolve(bare):
+        try:
+            out.append(ipaddress.ip_address(a))
+        except ValueError:
+            continue
+    return out, False
+
+
+def _aap_never_read(host, addresses):
+    import ipaddress
+    name = host.lower().rstrip(".")
+    if name in _AAP_REFUSED_NAMES or name.endswith(".localhost"):
+        return True
+    for ip in addresses:
+        if ip.version == 6 and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            return True
+        if any(ip == ipaddress.ip_address(x) for x in _AAP_METADATA_ADDRESSES):
+            return True
+    return False
+
+
+def _aap_allowlist(entries, out):
+    """([domain suffixes], [networks]) from pqc_aap_allowed_endpoints."""
+    import ipaddress
+    domains, nets = [], []
+    for e in entries:
+        e = str(e or "").strip().lower()
+        try:
+            nets.append(ipaddress.ip_network(e[1:-1] if e.startswith("[") else e, strict=False))
+            continue
+        except ValueError:
+            pass
+        e = e.lstrip(".")
+        if re.match(r"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$", e):
+            domains.append(e)
+        else:
+            out.note("unparsed", "aap", "pqc_aap_allowed_endpoints", "an entry is neither a domain name nor an address range")
+    return domains, nets
+
+
+def _aap_default_domains(host):
+    """The platform host, and its parent domain when that is a domain of the site: at least two
+    labels, and not a country-code registry suffix in the co.uk / com.au form. Anything wider
+    is the operator's to state in pqc_aap_allowed_endpoints."""
+    labels = host.split(".")
+    out = [host]
+    if len(labels) >= 3 and not host.startswith("[") and not re.match(r"^[0-9.]+$", host):
+        parent = labels[1:]
+        if not (len(parent) == 2 and len(parent[1]) == 2 and len(parent[0]) <= 3):
+            out.append(".".join(parent))
+    return out
+
+
 def pqc_aap_plan(api_results, settings):
     """What to read for one Ansible Automation Platform deployment.
 
     api_results: the results of the uri loop in ansible/tasks/collect_pqc_aap_facts.yml (each
-    with item.key, status, json); empty when no token was given. settings: url (the platform
-    URL), have_token, read_mesh, database_host, database_port, extra_endpoints
-    ([{role, host, port, starttls}]).
+    with item.key, status, json); empty when the API was not read. settings: url (the platform
+    URL), have_token (the API was read with the token), token_note (why it was not sent),
+    read_mesh, database_host, database_port, extra_endpoints ([{role, host, port, starttls}]),
+    allowed_endpoints (domain suffixes and address ranges), max_endpoints.
 
     Returns {"endpoints": [{"host", "ports": ["443", "5432/postgres"], "roles": {"443": "gateway"}}],
              "lines": [...]}: the TLS endpoints, grouped by host for the endpoint reader, and
-    the lines that need no connection (what the API said, and what could not be read).
-    DISCOVERY ONLY. Nothing here says whether an endpoint or an algorithm is acceptable. A
-    record that cannot be turned into an endpoint is a note, never dropped.
+    the lines that need no connection (what the API said, and what is not read).
+    DISCOVERY ONLY. Nothing here says whether an endpoint or an algorithm is acceptable.
+
+    What the API names is data, not an instruction to connect. An endpoint that comes from an API
+    record is read only when it is inside the allowlist (pqc_aap_allowed_endpoints; unset, the
+    platform host, its parent domain and the hosts the operator named) and under the limit
+    (max_endpoints). No endpoint, from any source, is read at a loopback, link-local or cloud
+    metadata address. Each refusal is a not_read note AND an inventory row whose algorithm is
+    `unreadable`, so a path that was not read reaches the policy. A path the platform itself
+    records as having no TLS (an http platform URL, is_service_https false, receptor protocol ws)
+    is an inventory row whose algorithm is `plaintext` beside its note: the fact is stated, the
+    policy decides what it means. A record that cannot be turned into an endpoint at all (no
+    address, a host that is not a host name) is a note.
     """
     out = _Out()
     settings = settings if isinstance(settings, dict) else {}
     api = {}
     for r in api_results if isinstance(api_results, (list, tuple)) else []:
-        if isinstance(r, dict) and isinstance(r.get("item"), dict) and r["item"].get("key") in _AAP_API_READS:
+        # a read that was skipped (no token, or the token was withheld) is covered by one note below
+        if (isinstance(r, dict) and not r.get("skipped") and isinstance(r.get("item"), dict)
+                and r["item"].get("key") in _AAP_API_READS):
             api[r["item"]["key"]] = r
     hosts = {}
+    state = {"discovered": set(), "over": 0}
+    try:
+        limit = max(0, int(settings.get("max_endpoints", _AAP_MAX_ENDPOINTS)))
+    except (TypeError, ValueError):
+        limit = _AAP_MAX_ENDPOINTS
 
-    def add(role, host, port, starttls=""):
+    url = _aap_url_parts(settings.get("url"))
+    named = [str(settings.get("database_host") or "")]
+    extra = settings.get("extra_endpoints")
+    extra = extra if isinstance(extra, (list, tuple)) else []
+    named += [str(e.get("host") or "") for e in extra if isinstance(e, dict)]
+    stated = settings.get("allowed_endpoints")
+    if isinstance(stated, (list, tuple)) and stated:
+        domains, nets = _aap_allowlist(stated, out)
+        exact = set()
+    else:
+        domains, nets = (_aap_default_domains(url[1]) if url else []), []
+        exact = set(x.strip().lower() for x in named if x.strip())
+    if url:
+        exact.add(url[1])
+    looked_up = {}
+
+    def addresses(host):
+        if host not in looked_up:
+            looked_up[host] = _aap_addresses(host)
+        return looked_up[host]
+
+    def allowed(host):
+        ips, literal = addresses(host)
+        bare = host[1:-1] if host.startswith("[") else host
+        if host in exact or bare in exact:
+            return True
+        if not literal and any(host == d or host.endswith("." + d) for d in domains):
+            return True
+        return bool(ips) and all(any(ip in n for n in nets) for ip in ips)
+
+    def add(role, host, port, starttls="", source="api", plaintext=""):
+        """Plan one endpoint, or put on record why it is not read. plaintext: the platform's own
+        record says this path has no TLS; nothing is connected to, the row states it."""
         role = _aap_role(role, "service")
-        host = str(host or "").strip()
+        host = str(host or "").strip().lower()
         if ":" in host and not host.startswith("["):
             host = "[%s]" % host
         try:
@@ -829,6 +998,32 @@ def pqc_aap_plan(api_results, settings):
             out.note("not_read", "aap", role + " endpoint",
                      "the host, port or STARTTLS protocol on record is not one the reader accepts")
             return
+        where = "%s:%s:%s" % (role, host, port)
+        key = (host, port)
+        if source == "api" and key not in state["discovered"]:
+            if len(state["discovered"]) >= limit:
+                state["over"] += 1
+                # the rows and notes are bounded too: one of each per endpoint, for as many again
+                if state["over"] <= limit:
+                    out.note("not_read", "endpoint", "tls:" + where,
+                             "refused: over the limit of %d endpoints taken from the API, pqc_aap_max_endpoints" % limit)
+                    out.add("tls|%s|unreadable|unknown" % where)
+                return
+            state["discovered"].add(key)
+        if plaintext:
+            out.note("not_read", "endpoint", "tls:" + where, plaintext)
+            out.add("tls|%s|plaintext|none" % where)
+            return
+        if _aap_never_read(host, addresses(host)[0]):
+            out.note("not_read", "endpoint", "tls:" + where,
+                     "refused: a loopback, link-local or cloud metadata address is never read")
+            out.add("tls|%s|unreadable|unknown" % where)
+            return
+        if source == "api" and not allowed(host):
+            out.note("not_read", "endpoint", "tls:" + where,
+                     "refused: the API names it and it is not inside pqc_aap_allowed_endpoints")
+            out.add("tls|%s|unreadable|unknown" % where)
+            return
         ports = hosts.setdefault(host, {})
         spec, roles = ports.setdefault(str(port), [starttls, []])
         if role not in roles:
@@ -837,16 +1032,19 @@ def pqc_aap_plan(api_results, settings):
     out.add("info|platform|aap")
 
     # the platform URL itself: the gateway (the controller, on AWX)
-    m = re.match(r"^(https?)://(\[[0-9A-Fa-f:]+\]|[^/:\s]+)(?::(\d{1,5}))?(/|$)", str(settings.get("url") or ""))
-    if not m:
-        out.note("not_read", "aap", "platform url", "not an http(s) URL with a host name")
-    elif m.group(1) == "http":
-        out.note("not_read", "aap", "gateway endpoint", "the platform URL is plain HTTP: no TLS on this path")
+    if url is None:
+        out.note("not_read", "aap", "platform url", "not scheme://host with an optional port and nothing else")
+    elif url[0] == "http":
+        add("gateway", url[1], url[2], source="url", plaintext="the platform URL is plain HTTP: no TLS on this path")
     else:
-        add("gateway", m.group(2), m.group(3) or 443)
+        add("gateway", url[1], url[2], source="url")
 
     if not settings.get("have_token"):
-        out.note("not_read", "aap", "api", "no API token, aap_token is not set: endpoints come from the URL and the variables only")
+        why = str(settings.get("token_note") or "")
+        if why:
+            out.note("not_read", "aap", "api", "the token was not sent: %s. Endpoints come from the URL and the variables only" % why)
+        else:
+            out.note("not_read", "aap", "api", "no API token, aap_token is not set: endpoints come from the URL and the variables only")
 
     # gateway: each service is a port on every node of its cluster
     services = _aap_rows(api, "gateway_services", out)
@@ -872,11 +1070,9 @@ def pqc_aap_plan(api_results, settings):
                 out.note("unparsed", "aap", "gateway service", "no service_port, or no node in its service_cluster")
                 continue
             for address in by_cluster[ref]:
-                if s.get("is_service_https") is False:
-                    out.note("not_read", "aap", "%s %s:%s" % (role, address, s["service_port"]),
-                             "the gateway reaches this service over plain HTTP, is_service_https is false: no TLS on this path")
-                else:
-                    add(role, address, s["service_port"])
+                add(role, address, s["service_port"], plaintext=(
+                    "the gateway reaches this service over plain HTTP, is_service_https is false: no TLS on this path"
+                    if s.get("is_service_https") is False else ""))
 
     # automation mesh: one receptor listener per instance that has a listener_port
     instances = _aap_rows(api, "controller_instances", out)
@@ -888,14 +1084,11 @@ def pqc_aap_plan(api_results, settings):
             if i.get("listener_port") in (None, "", 0):
                 continue
             listeners += 1
-            where = i.get("hostname") or i.get("ip_address")
             if not settings.get("read_mesh", True):
                 continue
-            if str(i.get("protocol") or "") == "ws":
-                out.note("not_read", "aap", "mesh-%s %s:%s" % (kind, where, i["listener_port"]),
-                         "the receptor listener is a plain WebSocket, protocol ws: no TLS on this path")
-            else:
-                add("mesh-" + kind, where, i["listener_port"])
+            add("mesh-" + kind, i.get("hostname") or i.get("ip_address"), i["listener_port"], plaintext=(
+                "the receptor listener is a plain WebSocket, protocol ws: no TLS on this path"
+                if str(i.get("protocol") or "") == "ws" else ""))
         out.add("info|aap_instances|%s, of which %d with a mesh listener%s" % (
             ", ".join("%d %s" % (kinds[k], k) for k in sorted(kinds)) or "none", listeners,
             "" if settings.get("read_mesh", True) else ", not read because pqc_aap_read_mesh is false"))
@@ -933,13 +1126,16 @@ def pqc_aap_plan(api_results, settings):
 
     # what the API does not list: the database, and anything else the site names
     if settings.get("database_host"):
-        add("database", settings.get("database_host"), settings.get("database_port") or 5432, "postgres")
-    extra = settings.get("extra_endpoints")
-    for e in extra if isinstance(extra, (list, tuple)) else []:
+        add("database", settings.get("database_host"), settings.get("database_port") or 5432, "postgres", source="operator")
+    for e in extra:
         if isinstance(e, dict):
-            add(e.get("role") or "service", e.get("host"), e.get("port"), e.get("starttls") or "")
+            add(e.get("role") or "service", e.get("host"), e.get("port"), e.get("starttls") or "", source="operator")
         else:
             out.note("not_read", "aap", "extra endpoint", "an entry of pqc_aap_extra_endpoints is not a mapping")
+
+    if state["over"] > limit:
+        out.note("truncated", "aap", "endpoints", "%d more endpoints from the API are over the limit and are not listed" % (state["over"] - limit))
+    out.add("info|aap_allowed_endpoints|%s" % (", ".join(sorted(set(domains) | set(str(n) for n in nets) | exact)) or "none"))
 
     endpoints = []
     for host, ports in hosts.items():
@@ -959,7 +1155,8 @@ def _parse_aap(raw):
     host (the deployment) carries every connection path. EVERY planned port ends as a row: the
     one the handshake gave, or a row whose algorithm is `unreadable` beside a not_read note, so an
     endpoint that could not be read is in the inventory for the policy to report and is never
-    left out. ssh_client: the effective client settings `ssh -G` prints in the execution
+    left out. The plan's own lines carry the rows for what was not connected to at all: a refused
+    endpoint (`unreadable`) and a path on record as having no TLS (`plaintext`). ssh_client: the effective client settings `ssh -G` prints in the execution
     environment, filed like the sshd lists (renames only: diffie-hellman-* -> DH-*).
     """
     out = _Out()
@@ -973,7 +1170,9 @@ def _parse_aap(raw):
     for r in raw.get("reads") if isinstance(raw.get("reads"), (list, tuple)) else []:
         if isinstance(r, dict):
             reads[str(r.get("host"))] = [str(x) for x in r.get("lines") or []]
-    read_ok = planned = 0
+    read_ok = 0
+    # rows the plan stated without a connection: refused endpoints and paths with no TLS
+    planned = len([l for l in plan.get("lines") or [] if str(l).startswith("tls|")])
     for ep in plan.get("endpoints") or []:
         host, roles = str(ep.get("host")), ep.get("roles") or {}
 
@@ -1029,9 +1228,12 @@ def _parse_aap(raw):
     else:
         out.note("not_read", "aap", "ssh_client", "ssh -G did not run in the execution environment, package openssh-clients")
 
-    out.add("info|aap_endpoints|%d planned on %d hosts, %d hosts answered on at least one port" % (
+    out.add("info|aap_endpoints|%d connection paths on record, %d hosts read, %d hosts answered on at least one port" % (
         planned, len(plan.get("endpoints") or []), read_ok))
-    out.add("end:ok" if read_ok else "end:unreachable")
+    # evidence exists when an endpoint answered, or when the platform's own record states a path
+    # has no TLS. Refusals and unanswered ports alone are no evidence: the result is refused.
+    stated = [l for l in plan.get("lines") or [] if str(l).startswith("tls|") and str(l).split("|")[2:3] == ["plaintext"]]
+    out.add("end:ok" if read_ok or stated else "end:unreachable")
     return out.lines
 
 
@@ -1124,5 +1326,6 @@ class FilterModule(object):
     def filters(self):
         return {"pqc_collector_lines": pqc_collector_lines,
                 "pqc_aap_plan": pqc_aap_plan,
+                "pqc_aap_token_target": pqc_aap_token_target,
                 "pqc_keystore_send": pqc_keystore_send,
                 "pqc_keystore_merge": pqc_keystore_merge}

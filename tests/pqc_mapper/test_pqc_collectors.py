@@ -947,9 +947,15 @@ def _aap_api():
     return doc["results"]
 
 
+# No DNS in a unit test: the names the tests use resolve from this table, anything else to nothing.
+AAP_DNS = {"rebind.example.com": ["127.0.0.1"], "meta.example.com": ["169.254.169.254"],
+           "inside.example.net": ["192.0.2.77"], "split.example.net": ["192.0.2.78", "198.51.100.9"]}
+plugin._aap_resolve = lambda host: AAP_DNS.get(host, [])
+
+
 def _aap_plan(api=None, **settings):
     s = {"url": AAP_URL, "have_token": True, "read_mesh": True, "database_host": "db.example.com",
-         "database_port": 5432, "extra_endpoints": []}
+         "database_port": 5432, "extra_endpoints": [], "allowed_endpoints": ["example.com", "2001:db8::/32"]}
     s.update(settings)
     return plugin.pqc_aap_plan(_aap_api() if api is None else api, s)
 
@@ -1004,16 +1010,20 @@ def test_aap_endpoints_come_from_the_api_records_and_the_variables():
     notes = [l for l in plan["lines"] if not l.startswith("info|")]
     assert notes == [
         "unparsed|aap|gateway service node|no address or service_cluster",
-        "not_read|aap|gateway gw1.example.com:8446|the gateway reaches this service over plain HTTP, "
+        # a path the platform records as having no TLS: a note AND a row for the policy
+        "not_read|endpoint|tls:gateway:gw1.example.com:8446|the gateway reaches this service over plain HTTP, "
         "is_service_https is false: no TLS on this path",
-        "not_read|aap|mesh-execution exec3.example.com:27199|the receptor listener is a plain WebSocket, "
+        "tls|gateway:gw1.example.com:8446|plaintext|none",
+        "not_read|endpoint|tls:mesh-execution:exec3.example.com:27199|the receptor listener is a plain WebSocket, "
         "protocol ws: no TLS on this path",
+        "tls|mesh-execution:exec3.example.com:27199|plaintext|none",
         "not_read|aap|credential:3|holds a private key. The API returns it encrypted, so its algorithm is read "
         "on the managed node from authorized_keys by the Linux collector, not here",
         "not_read|aap|credential:4|holds a private key and a signed certificate. The API returns it encrypted, so "
         "its algorithm is read on the managed node from authorized_keys by the Linux collector, not here",
     ]
     info = dict(l.split("|")[1:3] for l in plan["lines"] if l.startswith("info|"))
+    assert info["aap_allowed_endpoints"] == "2001:db8::/32, aap.example.com, example.com"
     assert info["aap_instances"] == "2 control, 3 execution, 1 hop, of which 5 with a mesh listener"
     assert info["aap_instance_groups"] == "3, 1 of them container groups"
     assert info["aap_controller"] == "version 4.7.2, ha True"
@@ -1036,6 +1046,7 @@ def test_aap_without_a_token_reads_the_url_and_the_variables_and_says_so():
         {"role": "controller", "host": "192.0.2.50", "port": 8443},
         {"role": "mesh-hop", "host": "hop9.example.com", "port": "27199"},
         {"role": "hub", "host": "bad host; id", "port": 443}, "not a mapping"])
+    # what the operator names is read without being in the allowlist: it is not taken from the API
     assert [(e["host"], e["ports"]) for e in plan["endpoints"]] == [
         ("aap.example.com", ["443"]), ("db.example.com", ["5432/postgres"]), ("192.0.2.50", ["8443"]),
         ("hop9.example.com", ["27199"])]
@@ -1088,18 +1099,21 @@ def test_aap_every_planned_endpoint_is_a_row_read_or_unreadable():
         "mesh-hop:hop1.example.com:27199": "X25519", "mesh-execution:exec1.example.com:27199": "X25519",
         "mesh-execution:exec2.example.com:27200": "unreadable",     # no TCP connection
         "database:db.example.com:5432": "X25519",
+        "gateway:gw1.example.com:8446": "plaintext",                # is_service_https false
+        "mesh-execution:exec3.example.com:27199": "plaintext",      # receptor protocol ws
     }
     assert "not_read|endpoint|tls:hub:hub1.example.com:8444|the endpoint reader returned no handshake for this port" in lines
     assert "not_read|endpoint|tls:mesh-execution:exec2.example.com:27200|no TCP connection from the execution environment" in lines
     assert "cert|tls:gateway:aap.example.com:443|rsaEncryption|4096||sha256WithRSAEncryption" in lines
     assert "tls13|tls:database:db.example.com:5432|yes" in lines
     assert ("tls:eda:[2001:db8::45]:8445", "symmetric", "AES-256-GCM") in _algs(lines)
-    assert lines[-2:] == ["info|aap_endpoints|10 planned on 9 hosts, 7 hosts answered on at least one port", "end:ok"]
+    assert lines[-2:] == ["info|aap_endpoints|12 connection paths on record, 9 hosts read, "
+                          "7 hosts answered on at least one port", "end:ok"]
     assert lines.count("info|platform|aap") == 1 and "info|platform|endpoint" not in lines
 
 
 def test_aap_with_no_endpoint_answering_gives_no_inventory():
-    plan = _aap_plan()
+    plan = _aap_plan(api=[])
     reads = [_aap_read(e["host"], e["ports"], down=tuple(p.split("/")[0] for p in e["ports"])) for e in plan["endpoints"]]
     lines = lines_for({"plan": plan, "reads": reads, "ssh_client": None}, "aap")
     assert lines[-1] == "end:unreachable"
@@ -1118,7 +1132,7 @@ def test_aap_ssh_client_settings_are_filed_by_usage_with_the_kex_rename():
     assert ("ssh_client:hostkey_algorithms", "signature", "ssh-ed25519") in algs
     assert ("ssh_client:pubkey_algorithms", "signature", "rsa-sha2-512") in algs
     # an older client prints pubkeyacceptedkeytypes; a keyword it does not print is a note
-    old = lines_for({"plan": _aap_plan(), "reads": [], "ssh_client": [
+    old = lines_for({"plan": _aap_plan(api=[]), "reads": [], "ssh_client": [
         "kexalgorithms curve25519-sha256,diffie-hellman-group14-sha1", "pubkeyacceptedkeytypes ssh-rsa"]}, "aap")
     assert ("ssh_client:pubkey_algorithms", "signature", "ssh-rsa") in _algs(old)
     assert "not_printed|ssh -G|ssh_client:mac" in old and old[-1] == "end:unreachable"
@@ -1137,14 +1151,20 @@ def test_aap_rows_reach_the_mapper_and_the_policy_decides(tmp_path):
     assert out["system_info"]["platform"] == "aap" and "host" not in out["pqc"]
     assert out["system_info"]["collector_info"]["aap_controller"] == "version 4.7.2, ha True"
     assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("not_read|")]) == 6
+    # a path with no TLS is a row the policy evaluates: it reports each one, by name
+    for asset in ("gateway:gw1.example.com:8446", "mesh-execution:exec3.example.com:27199"):
+        row = by[("aap-control-plane:tls:" + asset, "key_establishment", "plaintext")]
+        assert row["protocol"] == "tls" and "client_offered_pqc" not in row
     report = _evaluate(out, tmp_path)
     assert report["inventory_assets_total"] == len(rows)
     # the two endpoints that were not read are the policy's to report, and it does
     text = json.dumps(report)
     assert "'aap-control-plane:tls:hub:hub1.example.com:8444' uses 'unreadable'" in text
     assert "'aap-control-plane:tls:mesh-execution:exec2.example.com:27200' uses 'unreadable'" in text
-    # 2 unreadable endpoints + the four webauthn-sk-* names the OpenSSH 10 client lists
-    assert len(rows) == 106 and report["inventory_assets_unrecognised"] == 6
+    assert "'aap-control-plane:tls:gateway:gw1.example.com:8446' uses 'plaintext'" in text
+    assert "'aap-control-plane:tls:mesh-execution:exec3.example.com:27199' uses 'plaintext'" in text
+    # 2 unreadable endpoints + 2 plaintext paths + the four webauthn-sk-* names the OpenSSH 10 client lists
+    assert len(rows) == 108 and report["inventory_assets_unrecognised"] == 8
     assert report["inventory_assets_quantum_vulnerable"] == 56 and report["inventory_assets_pqc"] == 2
     assert report["compliant"] is False
 
@@ -1156,6 +1176,14 @@ def test_aap_task_files_run_on_the_controller_without_escalation_and_hide_the_to
     assert len(local) == 2 and [t["name"] for t in local if t.get("become") is not False] == []
     api = [t for t in tasks if "ansible.builtin.uri" in t]
     assert len(api) == 1 and "aap_token" in api[0]["ansible.builtin.uri"]["headers"]["Authorization"]
+    # the token leaves only when pqc_aap_token_target says so, over https, and follows no redirect
+    assert api[0]["ansible.builtin.uri"]["follow_redirects"] == "none"
+    assert api[0]["when"] == ["_pqc_aap_have_token | bool", "_pqc_aap_token_target.send | bool",
+                              "_pqc_aap_url is match('^https://')"]
+    assert "aac.pqc.pqc_aap_token_target" in tasks[0]["vars"]["_pqc_aap_token_target"]
+    assert "lookup('env', 'JOB_ID')" in tasks[0]["vars"]["_pqc_aap_token_target"]
+    url_rule = tasks[0]["ansible.builtin.assert"]["that"][0]
+    assert "@" not in url_rule and "[A-Za-z0-9.-]+" in url_rule and url_rule.endswith("?$')")
     assert "no_log" in api[0] and api[0]["ansible.builtin.uri"]["method"] == "GET"
     text = (REPO / "ansible" / "tasks" / "collect_pqc_aap_facts.yml").read_text()
     # the token is sent by that one task and by no other
@@ -1168,3 +1196,159 @@ def test_aap_task_files_run_on_the_controller_without_escalation_and_hide_the_to
     play = yaml.safe_load((REPO / "ansible" / "playbooks" / "pqc_readiness_assessment.yml").read_text())[0]
     inc = [t for t in play["tasks"] if t.get("ansible.builtin.include_tasks") == "../tasks/collect_pqc_aap_facts.yml"]
     assert len(inc) == 1 and inc[0]["when"] == "pqc_platform_resolved == 'aap'"
+
+
+# ── the token goes to one place; what the API names is not connected to blindly ──
+
+@pytest.mark.parametrize("url, job, own, send", [
+    ("https://aap.example.com", "", "", True),                                   # outside a job: https is enough
+    ("http://aap.example.com", "", "", False),                                   # never in clear
+    ("http://aap.example.com", "17", "http://aap.example.com", False),           # not even to the job's own controller
+    ("https://aap.example.com", "17", "https://aap.example.com", True),
+    ("https://AAP.example.com:443", "17", "https://aap.example.com/", True),     # same host and port
+    ("https://aap.example.com", "17", "aap.example.com", True),
+    ("https://collector.example.net", "17", "https://aap.example.com", False),   # an inventory names another host
+    ("https://aap.example.com:8443", "17", "https://aap.example.com", False),    # another port is another service
+    ("https://aap.example.com.example.net", "17", "https://aap.example.com", False),
+    ("https://aap.example.com", "17", "", False),                                # nothing to compare with
+    ("https://user:pw@aap.example.com", "", "", False),
+    ("https://aap.example.com@collector.example.net", "", "", False),
+    ("https://aap.example.com/?next=x", "", "", False),
+    ("https://aap.example.com#x", "", "", False),
+    ("https://aap.example.com/api", "", "", False),
+    ("ftp://aap.example.com", "", "", False),
+    ("", "", "", False),
+])
+def test_aap_token_is_sent_over_https_and_inside_a_job_only_to_its_own_controller(url, job, own, send):
+    got = plugin.pqc_aap_token_target(url, job, own)
+    assert got["send"] is send and bool(got["why"]) is (not send)
+
+
+def test_aap_withheld_token_is_a_note_and_the_api_is_not_read():
+    why = plugin.pqc_aap_token_target("https://collector.example.net", "17", "https://aap.example.com")["why"]
+    skipped = [{"item": r["item"], "skipped": True, "changed": False} for r in _aap_api()]   # what the loop registers
+    plan = _aap_plan(api=skipped, url="https://collector.example.net", have_token=False, token_note=why)
+    assert not [l for l in plan["lines"] if "HTTP status" in l]
+    assert ("not_read|aap|api|the token was not sent: the platform URL is not the controller this job runs in and "
+            "the token is sent to that one only. Endpoints come from the URL and the variables only") in plan["lines"]
+    # an http platform URL: no token, no connection, and a row that says what the path is
+    http = _aap_plan(api=[], url="http://aap.example.com", have_token=False,
+                     token_note=plugin.pqc_aap_token_target("http://aap.example.com", "", "")["why"])
+    assert "tls|gateway:aap.example.com:80|plaintext|none" in http["lines"]
+    assert "aap.example.com" not in [e["host"] for e in http["endpoints"]]
+    assert any(l.startswith("not_read|aap|api|the token was not sent: the platform URL is plain HTTP") for l in http["lines"])
+
+
+def _aap_with_nodes(addresses, port=8443):
+    api = _aap_api()
+    for r in api:
+        if r["item"]["key"] == "gateway_service_nodes":
+            r["json"]["results"] = [{"id": 100 + n, "name": "n%d" % n, "address": a, "service_cluster": 2}
+                                    for n, a in enumerate(addresses)]
+        if r["item"]["key"] == "controller_instances":
+            r["json"]["results"] = []
+    return api
+
+
+def _planned_hosts(plan):
+    return [e["host"] for e in plan["endpoints"]]
+
+
+def test_aap_default_allowlist_is_the_platform_domain_and_what_the_operator_named():
+    api = _aap_with_nodes(["controller1.example.com", "controller.example.net", "192.0.2.40", "db.example.com",
+                           "aap.example.com.example.net"])
+    plan = _aap_plan(api, allowed_endpoints=[])
+    assert _planned_hosts(plan) == ["aap.example.com", "controller1.example.com", "db.example.com"]
+    for host in ("controller.example.net", "192.0.2.40", "aap.example.com.example.net"):
+        assert ("not_read|endpoint|tls:controller:%s:8443|refused: the API names it and it is not inside "
+                "pqc_aap_allowed_endpoints" % host) in plan["lines"]
+        assert "tls|controller:%s:8443|unreadable|unknown" % host in plan["lines"]   # refused, and on record as a row
+    info = dict(l.split("|")[1:3] for l in plan["lines"] if l.startswith("info|"))
+    assert info["aap_allowed_endpoints"] == "aap.example.com, db.example.com, example.com"
+    # a registry suffix is never taken as the site's domain
+    assert plugin._aap_default_domains("aap.co.uk") == ["aap.co.uk"]
+    assert plugin._aap_default_domains("example.co.uk") == ["example.co.uk"]
+    assert plugin._aap_default_domains("aap.example.co.uk") == ["aap.example.co.uk", "example.co.uk"]
+    assert plugin._aap_default_domains("192.0.2.10") == ["192.0.2.10"]
+
+
+def test_aap_operator_allowlist_takes_domains_and_address_ranges():
+    api = _aap_with_nodes(["controller.example.net", "192.0.2.40", "198.51.100.7", "inside.example.net",
+                           "split.example.net", "controller1.example.com", "2001:db8::45"])
+    plan = _aap_plan(api, allowed_endpoints=[".example.net", "192.0.2.0/24", "2001:db8::/32", "not a range!"])
+    # example.com is no longer implied; split.example.net is allowed by its domain
+    assert _planned_hosts(plan) == ["aap.example.com", "controller.example.net", "192.0.2.40", "inside.example.net",
+                                    "split.example.net", "[2001:db8::45]", "db.example.com"]
+    assert "tls|controller:198.51.100.7:8443|unreadable|unknown" in plan["lines"]
+    assert "tls|controller:controller1.example.com:8443|unreadable|unknown" in plan["lines"]
+    assert "unparsed|aap|pqc_aap_allowed_endpoints|an entry is neither a domain name nor an address range" in plan["lines"]
+    # a name is allowed by an address range only when every address it resolves to is inside it
+    by_range = _aap_plan(api, allowed_endpoints=["192.0.2.0/24"])
+    assert "inside.example.net" in _planned_hosts(by_range) and "split.example.net" not in _planned_hosts(by_range)
+
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1", "127.8.9.10", "::1", "localhost", "app.localhost", "169.254.169.254", "169.254.10.10", "fe80::1",
+    "fd00:ec2::254", "100.100.100.200", "192.0.0.192", "0.0.0.0", "::ffff:7f00:1", "::ffff:a9fe:a9fe",
+    "metadata.google.internal", "rebind.example.com", "meta.example.com",
+])
+def test_aap_loopback_link_local_and_metadata_addresses_are_never_read(address):
+    refused = "refused: a loopback, link-local or cloud metadata address is never read"
+    # named by the API, even when the operator's allowlist would cover it
+    plan = _aap_plan(_aap_with_nodes([address]), allowed_endpoints=["0.0.0.0/0", "::/0", "example.com", "localhost",
+                                                                    "internal"])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    assert [l for l in plan["lines"] if l.endswith(refused)] and [l for l in plan["lines"] if l.endswith("|unreadable|unknown")]
+    # named by the operator, as an extra endpoint, as the database, and as the platform URL
+    plan = _aap_plan(api=[], have_token=False, database_host=address,
+                     extra_endpoints=[{"role": "hub", "host": address, "port": 443}])
+    assert _planned_hosts(plan) == ["aap.example.com"]
+    assert len([l for l in plan["lines"] if l.endswith(refused)]) == 2
+    if "::" not in address:
+        plan = _aap_plan(api=[], have_token=False, url="https://%s" % address, database_host="")
+        assert plan["endpoints"] == [] and [l for l in plan["lines"] if l.endswith(refused)]
+
+
+def test_aap_ipv4_mapped_address_in_dotted_form_is_not_a_host_the_reader_accepts():
+    plan = _aap_plan(_aap_with_nodes(["::ffff:127.0.0.1"]), allowed_endpoints=["::/0"])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    assert ("not_read|aap|controller endpoint|the host, port or STARTTLS protocol on record is not one the reader "
+            "accepts") in plan["lines"]
+
+
+def test_aap_endpoints_taken_from_the_api_are_capped_and_the_rest_are_on_record():
+    api = _aap_with_nodes(["n%d.example.com" % n for n in range(200)])
+    plan = _aap_plan(api, max_endpoints=5)
+    assert _planned_hosts(plan) == ["aap.example.com"] + ["n%d.example.com" % n for n in range(5)] + ["db.example.com"]
+    over = [l for l in plan["lines"] if "over the limit of 5 endpoints taken from the API, pqc_aap_max_endpoints" in l]
+    assert len(over) == 5 and len([l for l in plan["lines"] if l.endswith("|unreadable|unknown")]) == 5
+    assert "truncated|aap|endpoints|190 more endpoints from the API are over the limit and are not listed" in plan["lines"]
+    assert len(plan["lines"]) < 40                                   # 200 records do not become 200 notes
+    # the default, and a setting that is not a number
+    assert len(_aap_plan(api)["endpoints"]) == 64 + 2
+    assert len(_aap_plan(api, max_endpoints="many")["endpoints"]) == 64 + 2
+    # what the operator names is not counted against what the API names
+    plan = _aap_plan(api, max_endpoints=0, extra_endpoints=[{"role": "hub", "host": "hub9.example.com", "port": 443}])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com", "hub9.example.com"]
+
+
+def test_aap_paths_with_no_tls_alone_are_evidence_and_refusals_alone_are_not(tmp_path):
+    api = _aap_with_nodes([])
+    for r in api:
+        if r["item"]["key"] == "controller_instances":
+            r["json"]["results"] = [{"id": 6, "hostname": "exec3.example.com", "node_type": "execution",
+                                     "listener_port": 27199, "protocol": "ws"}]
+    plan = _aap_plan(api, url="http://aap.example.com", database_host="")
+    lines = lines_for({"plan": plan, "reads": [], "ssh_client": None}, "aap")
+    assert plan["endpoints"] == [] and lines[-1] == "end:ok"
+    out = _render(lines, _attested("general"), host="aap-control-plane")
+    assert [(r["asset"], r["algorithm"]) for r in out["pqc"]["crypto_inventory"]] == [
+        ("aap-control-plane:tls:gateway:aap.example.com:80", "plaintext"),
+        ("aap-control-plane:tls:mesh-execution:exec3.example.com:27199", "plaintext")]
+    report = _evaluate(out, tmp_path)
+    assert report["compliant"] is False and report["inventory_assets_unrecognised"] == 2
+    assert report["inventory_assets_pqc"] == 0
+    # only refusals: nothing was read and nothing is stated, so there is no result to store
+    plan = _aap_plan(_aap_with_nodes(["127.0.0.1"]), url="https://localhost", database_host="")
+    lines = lines_for({"plan": plan, "reads": [], "ssh_client": None}, "aap")
+    assert lines[-1] == "end:unreachable"

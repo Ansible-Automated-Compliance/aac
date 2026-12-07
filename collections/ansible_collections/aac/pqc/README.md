@@ -33,7 +33,11 @@ Rules the parsers keep:
 `aac.pqc.pqc_aap_plan` turns the platform's own API records (gateway services, service nodes and
 service clusters; controller instances, instance groups, ping and machine credentials) and the
 site's variables into the list of TLS endpoints to read, grouped by host. It discovers; it does
-not judge. The `aap` parser then refiles what `collect_pqc_endpoint_facts.yml` read for each host
+not judge. An endpoint the API names is planned only inside the operator's allowlist and under a
+limit, never at a loopback, link-local or cloud metadata address, and each refusal is a note and
+an `unreadable` row; a path on record as having no TLS is a `plaintext` row.
+`aac.pqc.pqc_aap_token_target` says whether the API token may be sent to a URL: over https only,
+and inside a job only to the job's own controller. The `aap` parser then refiles what `collect_pqc_endpoint_facts.yml` read for each host
 on `tls:<role>:<host>:<port>`, adds a row marked `unreadable` for a planned port that gave no
 handshake, and files the `ssh -G` client lists by usage. See
 `ansible/tasks/collect_pqc_aap_facts.yml`.

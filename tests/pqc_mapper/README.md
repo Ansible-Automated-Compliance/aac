@@ -38,9 +38,12 @@ classified `unrecognised`, and a line a parser does not recognise is a collector
 names each source); it was not captured from a deployment. `captured/ssh_client_openssh_10.txt` is
 real `ssh -G` output. The tests plan the endpoints, feed each one endpoint-reader lines in the
 shape of `captured/endpoint_rhel9.txt`, and take the result through the mapper and the policy:
-10 planned endpoints on 9 hosts, two of them not read, 106 inventory rows of which 64 are SSH
-client settings, 56 quantum-vulnerable and 6 unrecognised under the federal profile (the two
-`unreadable` rows and four `webauthn-sk-*` names the OpenSSH 10 client lists).
+12 connection paths on 9 hosts read and 2 recorded as having no TLS, two endpoints not read, 108
+inventory rows of which 64 are SSH client settings, 56 quantum-vulnerable and 8 unrecognised under
+the federal profile (the two `unreadable` rows, the two `plaintext` rows and four `webauthn-sk-*`
+names the OpenSSH 10 client lists). Further tests cover where the token may be sent, the endpoint
+allowlist, the addresses that are never read and the limit on endpoints taken from the API; names
+resolve from a table in the test module, not from DNS.
 
 ## Endpoint: TLS, STARTTLS and SSH read over the network
 
