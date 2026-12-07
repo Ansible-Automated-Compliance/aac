@@ -162,10 +162,6 @@
           {%- endfor -%}
           {{ matrix }}
 
-    - name: Report evaluation matrix
-      debug:
-        msg: "Evaluation matrix: {{ eval_matrix | length }} host+policy combination(s)"
-
     # target_policy selects a policy; it never widens it to hosts of another
     # operating system (a Windows or Ubuntu snapshot evaluated against CIS RHEL 9
     # is a stored result about the wrong benchmark). A run that matches nothing
@@ -179,6 +175,10 @@
           {{ hosts_query.query_result | map(attribute='hostname') | zip(hosts_query.query_result | map(attribute='os_distribution'), hosts_query.query_result | map(attribute='os_version')) | map('join', ' ') | join('; ') }}.
           Nothing was evaluated and nothing was stored.
       when: eval_matrix | length == 0
+
+    - name: Report evaluation matrix
+      debug:
+        msg: "Evaluation matrix: {{ eval_matrix | length }} host+policy combination(s)"
 
     # ── Step 3: Build OPA input from stored facts_data ────────────────────────
     # The mapper is shared with cis_rhel9_assessment.yml
