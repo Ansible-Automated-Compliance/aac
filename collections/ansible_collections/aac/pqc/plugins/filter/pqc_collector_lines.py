@@ -872,23 +872,17 @@ def _aap_addresses(host):
 def _aap_embedded(ip):
     """The address, and every IPv4 address an IPv6 address carries inside it, so that a
     transition form of a refused address is refused too: IPv4-mapped (::ffff:a.b.c.d),
-    IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/96 and the local-use 64:ff9b:1::/48, read in
-    both RFC 6052 layouts), 6to4 (2002::/16) and Teredo (2001::/32: server and client)."""
+    IPv4-compatible (::a.b.c.d), 6to4 (2002::/16) and Teredo (2001::/32: server and client).
+    NAT64 is not decoded here: see _aap_refusal."""
     import ipaddress
     found = [ip]
     if ip.version != 6:
         return found
     n = int(ip)
-    v4 = lambda value: ipaddress.IPv4Address(value & 0xFFFFFFFF)   # noqa: E731
     if ip.ipv4_mapped is not None:
         found.append(ip.ipv4_mapped)
     if n >> 32 == 0 and n > 1:
-        found.append(v4(n))
-    if ip in ipaddress.ip_network("64:ff9b::/96"):
-        found.append(v4(n))
-    if ip in ipaddress.ip_network("64:ff9b:1::/48"):
-        found.append(v4(n))
-        found.append(v4((((n >> 64) & 0xFFFF) << 16) | ((n >> 40) & 0xFFFF)))
+        found.append(ipaddress.IPv4Address(n))
     if ip.sixtofour is not None:
         found.append(ip.sixtofour)
     if ip.teredo is not None:
@@ -896,18 +890,67 @@ def _aap_embedded(ip):
     return found
 
 
-def _aap_never_read(host, addresses):
+# RFC 6052 section 2.2: the prefix lengths an IPv4-embedded IPv6 address may have.
+_AAP_NAT64_LENGTHS = (32, 40, 48, 56, 64, 96)
+# The well-known prefix (RFC 6052) and the local-use prefix (RFC 8215). Refused whole unless the
+# operator lists the site's own prefix inside them, because the layout of an address under
+# 64:ff9b:1::/48 depends on a prefix length only the site knows.
+_AAP_NAT64_RESERVED = ("64:ff9b::/96", "64:ff9b:1::/48")
+
+
+def _aap_nat64_ipv4(ip, prefix_length):
+    """The IPv4 address embedded in `ip` under a NAT64 prefix of this length (RFC 6052 section
+    2.2): the 32 bits that follow the prefix, skipping the reserved octet u (bits 64 to 71)."""
+    import ipaddress
+    n = int(ip)
+    without_u = ((n >> 64) << 56) | (n & ((1 << 56) - 1))            # 120 bits
+    start = prefix_length if prefix_length <= 64 else prefix_length - 8
+    return ipaddress.IPv4Address((without_u >> (120 - start - 32)) & 0xFFFFFFFF)
+
+
+def _aap_nat64_prefixes(entries, out):
+    """The networks of pqc_aap_nat64_prefixes; an entry that is not an RFC 6052 prefix is a note."""
+    import ipaddress
+    nets = []
+    for e in entries if isinstance(entries, (list, tuple)) else []:
+        try:
+            n = ipaddress.ip_network(str(e).strip(), strict=True)
+        except ValueError:
+            n = None
+        if n is None or n.version != 6 or n.prefixlen not in _AAP_NAT64_LENGTHS:
+            out.note("unparsed", "aap", "pqc_aap_nat64_prefixes", "an entry is not an IPv6 prefix of length 32, 40, 48, 56, 64 or 96")
+        else:
+            nets.append(n)
+    return nets
+
+
+_AAP_REFUSED_ADDRESS = "refused: a loopback, link-local or cloud metadata address is never read"
+_AAP_REFUSED_NAT64 = ("refused: the address is a NAT64 form of an IPv4 address and its prefix is not "
+                      "listed in pqc_aap_nat64_prefixes")
+
+
+def _aap_refusal(host, addresses, nat64=()):
+    """Why this host is never read, or ''. addresses: every address it is or resolves to."""
     import ipaddress
     name = host.lower().rstrip(".")
     if name in _AAP_REFUSED_NAMES or name.endswith(".localhost"):
-        return True
+        return _AAP_REFUSED_ADDRESS
+
+    def bad(ip):
+        return (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast
+                or any(ip == ipaddress.ip_address(x) for x in _AAP_METADATA_ADDRESSES))
+
     for outer in addresses:
-        for ip in _aap_embedded(outer):
-            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
-                return True
-            if any(ip == ipaddress.ip_address(x) for x in _AAP_METADATA_ADDRESSES):
-                return True
-    return False
+        if any(bad(ip) for ip in _aap_embedded(outer)):
+            return _AAP_REFUSED_ADDRESS
+        if outer.version != 6:
+            continue
+        site = [n for n in nat64 if outer in n]
+        if any(bad(_aap_nat64_ipv4(outer, n.prefixlen)) for n in site):
+            return _AAP_REFUSED_ADDRESS
+        if not site and any(outer in ipaddress.ip_network(x) for x in _AAP_NAT64_RESERVED):
+            return _AAP_REFUSED_NAT64
+    return ""
 
 
 def _aap_allowlist(entries, out):
@@ -936,7 +979,8 @@ def pqc_aap_plan(api_results, settings):
     with item.key, status, json); empty when the API was not read. settings: url (the platform
     URL), have_token (the API was read with the token), token_note (why it was not sent),
     read_mesh, database_host, database_port, extra_endpoints ([{role, host, port, starttls}]),
-    allowed_endpoints (domain suffixes and address ranges), max_endpoints.
+    allowed_endpoints (domain suffixes and address ranges), max_endpoints, nat64_prefixes (the
+    site's NAT64 prefixes, RFC 6052 lengths).
 
     Returns {"endpoints": [{"host", "connect", "servername", "ports": ["443", "5432/postgres"],
                             "roles": {"443": "gateway"}}], "lines": [...]}: the TLS endpoints,
@@ -951,7 +995,11 @@ def pqc_aap_plan(api_results, settings):
     record is read only when it is inside the allowlist (pqc_aap_allowed_endpoints; unset, the
     platform host and the hosts the operator named, each exactly, and nothing inferred) and under
     the limit (max_endpoints). No endpoint, from any source, is read at a loopback, link-local or
-    cloud metadata address, in any IPv6 form that carries one, or by a name that does not resolve. Each refusal is a not_read note AND an inventory row whose algorithm is
+    cloud metadata address, in any IPv6 form that carries one, or by a name that does not resolve.
+    A NAT64 address (64:ff9b::/96, 64:ff9b:1::/48) is refused unless its prefix is in
+    nat64_prefixes; under a listed prefix the embedded IPv4 address is decoded for that prefix
+    length and held to the same rule. A record whose address is the wildcard bind address
+    (0.0.0.0, ::) names no reachable endpoint: it is a row labelled with the record's name. Each refusal is a not_read note AND an inventory row whose algorithm is
     `unreadable`, so a path that was not read reaches the policy. A path the platform itself
     records as having no TLS (an http platform URL, is_service_https false, receptor protocol ws)
     is an inventory row whose algorithm is `plaintext` beside its note: the fact is stated, the
@@ -989,6 +1037,7 @@ def pqc_aap_plan(api_results, settings):
         exact.add(url[1])
     looked_up = {}
     pinned = {}
+    nat64 = _aap_nat64_prefixes(settings.get("nat64_prefixes"), out)
 
     def addresses(host):
         if host not in looked_up:
@@ -1004,9 +1053,10 @@ def pqc_aap_plan(api_results, settings):
             return True
         return bool(ips) and all(any(ip in n for n in nets) for ip in ips)
 
-    def add(role, host, port, starttls="", source="api", plaintext=""):
+    def add(role, host, port, starttls="", source="api", plaintext="", name=""):
         """Plan one endpoint, or put on record why it is not read. plaintext: the platform's own
-        record says this path has no TLS; nothing is connected to, the row states it."""
+        record says this path has no TLS; nothing is connected to, the row states it. name: what
+        the record calls itself, used as the label when its address is a wildcard bind address."""
         role = _aap_role(role, "service")
         host = str(host or "").strip().lower()
         if ":" in host and not host.startswith("["):
@@ -1022,6 +1072,14 @@ def pqc_aap_plan(api_results, settings):
             return
         where = "%s:%s:%s" % (role, host, port)
         key = (host, port)
+        wildcard = host in ("0.0.0.0", "[::]")
+        if wildcard:
+            # 0.0.0.0 / :: is where a service listens, not where it is reached: label the row
+            # with the record's own name so it can be told from the next one
+            slug = re.sub(r"[^a-z0-9]+", "-", str(name or "").lower()).strip("-")[:63]
+            if slug:
+                where = "%s:%s:%s" % (role, slug, port)
+                key = (slug, port)
         if source == "api" and key not in state["discovered"]:
             if len(state["discovered"]) >= limit:
                 state["over"] += 1
@@ -1032,14 +1090,19 @@ def pqc_aap_plan(api_results, settings):
                     out.add("tls|%s|unreadable|unknown" % where)
                 return
             state["discovered"].add(key)
+        if wildcard:
+            says = "the record gives the wildcard bind address %s, not an address the service is reached at" % host
+            out.note("not_read", "endpoint", "tls:" + where, "%s. %s" % (plaintext, says) if plaintext else says)
+            out.add("tls|%s|%s" % (where, "plaintext|none" if plaintext else "unreadable|unknown"))
+            return
         if plaintext:
             out.note("not_read", "endpoint", "tls:" + where, plaintext)
             out.add("tls|%s|plaintext|none" % where)
             return
         ips, literal = addresses(host)
-        if _aap_never_read(host, ips):
-            out.note("not_read", "endpoint", "tls:" + where,
-                     "refused: a loopback, link-local or cloud metadata address is never read")
+        refusal = _aap_refusal(host, ips, nat64)
+        if refusal:
+            out.note("not_read", "endpoint", "tls:" + where, refusal)
             out.add("tls|%s|unreadable|unknown" % where)
             return
         if not ips:
@@ -1092,15 +1155,15 @@ def pqc_aap_plan(api_results, settings):
             if n.get("address") in (None, "") or n.get("service_cluster") is None:
                 out.note("unparsed", "aap", "gateway service node", "no address or service_cluster")
                 continue
-            by_cluster.setdefault(str(n["service_cluster"]), []).append(n["address"])
+            by_cluster.setdefault(str(n["service_cluster"]), []).append((n["address"], n.get("name")))
         for s in services:
             ref = str(s.get("service_cluster"))
             role = ctype.get(ref, "service")
             if s.get("service_port") is None or not by_cluster.get(ref):
                 out.note("unparsed", "aap", "gateway service", "no service_port, or no node in its service_cluster")
                 continue
-            for address in by_cluster[ref]:
-                add(role, address, s["service_port"], plaintext=(
+            for address, node_name in by_cluster[ref]:
+                add(role, address, s["service_port"], name=s.get("name") or node_name, plaintext=(
                     "the gateway reaches this service over plain HTTP, is_service_https is false: no TLS on this path"
                     if s.get("is_service_https") is False else ""))
 
@@ -1205,7 +1268,8 @@ def _parse_aap(raw):
     for r in raw.get("reads") if isinstance(raw.get("reads"), (list, tuple)) else []:
         if isinstance(r, dict):
             reads[str(r.get("host"))] = [str(x) for x in r.get("lines") or []]
-    read_ok = 0
+    read_ok = no_reader_hosts = 0
+    no_reader = set()
     # rows the plan stated without a connection: refused endpoints and paths with no TLS
     planned = len([l for l in plan.get("lines") or [] if str(l).startswith("tls|")])
     for ep in plan.get("endpoints") or []:
@@ -1235,11 +1299,24 @@ def _parse_aap(raw):
                 out.note("unparsed", "aap", "a line of kind %s from the endpoint reader" % (tag if re.fullmatch(r"[a-z0-9_]{1,32}", tag) else "unknown"))
         if "end:ok" in lines:
             read_ok += 1
+        # the reader could not run at all: say that, not that the port gave no handshake
+        missing = [l.split("|")[1] for l in lines if l.startswith("missing_cmd|") and len(l.split("|")) > 1]
+        missing = [c for c in missing if re.fullmatch(r"[A-Za-z0-9._+-]{1,40}", c)]
+        if missing and "end:ok" not in lines:
+            no_reader.update(missing)
+            no_reader_hosts += 1
         for port in roles:
             planned += 1
             if port not in seen:
                 if not any(x.startswith("not_read|endpoint|%s|" % asset(port)) for x in out.lines):
-                    out.note("not_read", "endpoint", asset(port), "the endpoint reader returned no handshake for this port")
+                    if missing and "end:ok" not in lines:
+                        why = ("the endpoint reader did not run: the execution environment has no %s command. "
+                               "Nothing was sent to this port" % " or ".join(sorted(set(missing))))
+                    elif host not in reads:
+                        why = "the endpoint reader returned nothing for this host"
+                    else:
+                        why = "the endpoint reader returned no handshake for this port"
+                    out.note("not_read", "endpoint", asset(port), why)
                 out.add("tls|%s|unreadable|unknown" % asset(port)[4:])
 
     client = raw.get("ssh_client")
@@ -1263,8 +1340,13 @@ def _parse_aap(raw):
     else:
         out.note("not_read", "aap", "ssh_client", "ssh -G did not run in the execution environment, package openssh-clients")
 
-    out.add("info|aap_endpoints|%d connection paths on record, %d hosts read, %d hosts answered on at least one port" % (
-        planned, len(plan.get("endpoints") or []), read_ok))
+    out.add("info|aap_endpoints|%d connection paths on record, %d hosts to read, %d hosts answered on at least one port%s" % (
+        planned, len(plan.get("endpoints") or []), read_ok,
+        ", %d hosts not read because the execution environment has no %s command" % (
+            no_reader_hosts, " or ".join(sorted(no_reader))) if no_reader_hosts else ""))
+    if no_reader_hosts:
+        out.add("info|aap_reader|the execution environment has no %s command: no TLS endpoint could be read from it. "
+                "Add the package to the execution environment, this is not a network fault" % " or ".join(sorted(no_reader)))
     # evidence exists when an endpoint answered, or when the platform's own record states a path
     # has no TLS. Refusals and unanswered ports alone are no evidence: the result is refused.
     stated = [l for l in plan.get("lines") or [] if str(l).startswith("tls|") and str(l).split("|")[2:3] == ["plaintext"]]

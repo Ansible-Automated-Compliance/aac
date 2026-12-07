@@ -209,8 +209,8 @@ pqc_endpoint_ssh_port: 22                                         # 0 (the defau
   SSH server logs these as connections closed before authentication.
 - **Settings are checked first.** The host must be a host name, an IPv4 address or a bracketed IPv6
   address, and the ports must be numbers, before anything reaches the shell.
-- **The execution environment needs** `openssl` and, for SSH, `openssh-clients`
-  (`aac-compliance-ee` lists both). Offering the ML-KEM hybrid needs OpenSSL 3.5 or later there;
+- **The execution environment needs** `openssl` and, for SSH, `openssh-clients` (see "What the
+  execution environment needs" below). Offering the ML-KEM hybrid needs OpenSSL 3.5 or later there;
   `collector_info.probed_from` records the version used. With an older OpenSSL the row carries no
   claim about the hybrid.
 - **What it does not show:** certificates and keys at rest, client-side settings, and every group or
@@ -255,7 +255,9 @@ fragment.
 |---|---|---|
 | Inside `pqc_aap_allowed_endpoints`: domain suffixes (`example.com` covers the name and everything under it) and address ranges (CIDR). A name is covered by a range only when every address it resolves to is inside it | endpoints taken from the API | `not_read` note and an `unreadable` row |
 | At most `pqc_aap_max_endpoints` (default 64) | endpoints taken from the API | the same, for as many again; then one `truncated` note with the count |
-| Never a loopback, link-local, unspecified, multicast or cloud metadata address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`), by address, by a name that resolves to one, or inside an IPv6 form that carries one (IPv4-mapped, IPv4-compatible, NAT64 `64:ff9b::/96` and `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`) | every endpoint, including the platform URL and the ones the operator names | `not_read` note and an `unreadable` row |
+| Never a loopback, link-local, unspecified, multicast or cloud metadata address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`), by address, by a name that resolves to one, or inside an IPv6 form that carries one (IPv4-mapped, IPv4-compatible, 6to4 `2002::/16`, Teredo `2001::/32`) | every endpoint, including the platform URL and the ones the operator names | `not_read` note and an `unreadable` row |
+| Never a NAT64 address (`64:ff9b::/96`, `64:ff9b:1::/48`) unless its prefix is listed in `pqc_aap_nat64_prefixes`. Under a listed prefix the IPv4 address inside is decoded for that prefix length (RFC 6052: 32, 40, 48, 56, 64 or 96 bits, skipping bits 64 to 71) and held to the rule above | every endpoint | the same; the note says the address is a NAT64 form |
+| A record whose address is the wildcard bind address (`0.0.0.0`, `::`) names where a service listens, not where it is reached | endpoints taken from the API | a row labelled with the record's service name (`<role>:<service-name>:<port>`), `plaintext` when the record says the path has no TLS and `unreadable` otherwise, with a note that says so |
 | A name must resolve when the plan is made | every endpoint | the same |
 
 **The address that is checked is the address that is read.** Each name is resolved once, when the
@@ -274,7 +276,14 @@ nodes are under, or their address range:
 
 ```yaml
 pqc_aap_allowed_endpoints: ["example.com", "192.0.2.0/24"]
+# only where the platform nodes are reached through NAT64: the site's own prefix, with its length
+# pqc_aap_nat64_prefixes: ["64:ff9b:1:abcd::/64"]
 ```
+
+`pqc_aap_nat64_prefixes` is empty by default, and every NAT64 address is then refused. The layout
+of an address under `64:ff9b:1::/48` depends on the prefix length the site chose, which only the
+site knows, so nothing is guessed. An entry must be an IPv6 prefix of an RFC 6052 length; any other
+entry is a note and permits nothing.
 
 When the variable is set, it replaces the default. What was in force is stored in
 `collector_info.aap_allowed_endpoints`.
@@ -324,6 +333,32 @@ plane and a migration plan can name a single path.
   rest on the platform nodes (the receptor CA, the gateway and service certificates) are read by
   the Linux collector run against those nodes with `pqc_extra_cert_dirs`; on OpenShift the routes
   are read as the platform URL and extra endpoints.
+
+## What the execution environment needs
+
+The endpoint collector and the Ansible Automation Platform collector run in the execution
+environment, not on a target, and call two commands there: `openssl` (every TLS read) and `ssh`
+with `ssh-keyscan` and `ssh-keygen` (package `openssh-clients`; the SSH reads and `ssh -G`).
+
+| Definition | Where the packages are installed |
+|---|---|
+| `ansible/execution-environments/aac-compliance-ee` | the `microdnf install` build step in `execution-environment.yml`. Its `bindep.txt` lists them too, but that definition has no `dependencies.system` entry, so `bindep.txt` is not read by the build |
+| `install/existing-aap/extended/ee` | `bindep.txt`, which that definition reads |
+
+An `aac-compliance-ee` image built from the definition as it was before 2026-12-07 was not given
+the `openssl` package by its build; rebuild it.
+
+| In the execution environment | What the reader reports |
+|---|---|
+| no `openssl` command | The reader prints `missing_cmd\|openssl` and reads nothing. For an endpoint host the run is refused. For the platform, every TLS endpoint is an `unreadable` row whose note says "the endpoint reader did not run: the execution environment has no openssl command", `collector_info.aap_reader` says the same and that it is not a network fault, and `collector_info.aap_endpoints` counts the hosts not read for that reason |
+| OpenSSL older than 3.5 | Everything except the hybrid offer is read: negotiated group, cipher suite, TLS 1.3, served certificate. The second probe cannot offer `X25519MLKEM768` (`openssl s_client -groups` rejects the name), so the row carries `client_offered_pqc: false`: nothing is claimed about whether the endpoint would accept the hybrid, and the row is not used as evidence against it. A hybrid-capable endpoint is therefore reported with the classical group this client negotiated |
+| OpenSSL 3.5 or later | The hybrid is offered: `negotiated` (the row carries the hybrid group) or `refused` |
+
+`collector_info.probed_from` records the OpenSSL version that made the read. On a UBI 9 base,
+OpenSSL 3.5 arrives with RHEL 9.7 (Red Hat Enterprise Linux 9.7 release notes, "OpenSSL rebased to
+3.5"); an image on an earlier UBI 9 minor release has an older OpenSSL and reports as the second
+row. The version in an image on another base is whatever that base ships; read it from
+`collector_info.probed_from` after the first run.
 
 ## What the policy does with the rows
 
@@ -388,11 +423,15 @@ These fields are additive. A library pinned before module v1.1 ignores them.
 
 - Ansible Automation Platform: the plan and the parser are tested against a fixture written from
   the API field names (AWX serializers, the `ansible.platform` collection, the AAP 2.6
-  documentation) and the task file was run end to end against stand-in listeners on the loopback
-  address. It has not been run against a deployment or as an AAP job. The gateway response shape
-  (a cluster referenced by id) and a receptor listener's answer to a handshake without a client
-  certificate are the two things a first run must confirm; either one failing shows as notes and
-  `unreadable` rows, not as a clean result.
+  documentation). Run once as an AAP job on AAP 2.7 (controller 4.8.14, operator install,
+  2026-12-07): the gateway and controller API paths answered, the token went to the job's own
+  controller, the gateway-to-service paths recorded with `is_service_https: false` became
+  `plaintext` rows the policy reported, and the SSH client settings were read. That execution
+  environment had no `openssl` command, so **no TLS endpoint has been read in an AAP job yet**;
+  the TLS reads are proven only against stand-in listeners. Still to confirm on a deployment: a
+  receptor listener's answer to a handshake without a client certificate, and an AWX or
+  non-operator install. The NAT64 decoding is tested against the RFC 6052 example addresses, not
+  against a NAT64 gateway.
 
 - The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
   Cisco device; their parsers are tested against documentation-derived fixtures. Output formats

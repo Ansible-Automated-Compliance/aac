@@ -44,7 +44,10 @@ the federal profile (the two `unreadable` rows, the two `plaintext` rows and fou
 names the OpenSSH 10 client lists). Further tests cover where the token may be sent, the endpoint
 allowlist, the addresses that are never read and the limit on endpoints taken from the API; names
 resolve from a table in the test module, not from DNS. The plan hands the reader the address it
-checked, and the tests assert that no planned endpoint carries a name to resolve.
+checked, and the tests assert that no planned endpoint carries a name to resolve. The NAT64
+decoding is checked against the example addresses of RFC 6052 section 2.4 for every prefix length,
+and one test feeds the parser what the endpoint reader prints when the execution environment has
+no `openssl` command (`missing_cmd|openssl`, `end:skipped`).
 
 ## Endpoint: TLS, STARTTLS and SSH read over the network
 

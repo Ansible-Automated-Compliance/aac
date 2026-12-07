@@ -18,7 +18,10 @@ options:
 
 additional_build_steps:
   append_final:
-    - RUN microdnf install -y unzip && microdnf clean all
+    # openssl + openssh-clients: the PQC readers that run in this image (collect_pqc_endpoint_facts.yml,
+    # collect_pqc_aap_facts.yml) call the openssl and ssh commands. bindep.txt is not wired into this
+    # definition (no dependencies.system), so the packages are installed here.
+    - RUN microdnf install -y unzip openssl openssh-clients && microdnf clean all
     - RUN curl -Lo /tmp/terraform.zip https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip && cd /tmp && unzip terraform.zip && mv terraform /usr/local/bin/terraform && chmod +x /usr/local/bin/terraform && rm /tmp/terraform.zip
     - RUN terraform version
     # Mitogen — pip install makes ansible_mitogen importable.

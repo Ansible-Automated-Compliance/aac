@@ -25,6 +25,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1124,12 +1125,12 @@ def test_aap_every_planned_endpoint_is_a_row_read_or_unreadable():
         "gateway:gw1.example.com:8446": "plaintext",                # is_service_https false
         "mesh-execution:exec3.example.com:27199": "plaintext",      # receptor protocol ws
     }
-    assert "not_read|endpoint|tls:hub:hub1.example.com:8444|the endpoint reader returned no handshake for this port" in lines
+    assert "not_read|endpoint|tls:hub:hub1.example.com:8444|the endpoint reader returned nothing for this host" in lines
     assert "not_read|endpoint|tls:mesh-execution:exec2.example.com:27200|no TCP connection from the execution environment" in lines
     assert "cert|tls:gateway:aap.example.com:443|rsaEncryption|4096||sha256WithRSAEncryption" in lines
     assert "tls13|tls:database:db.example.com:5432|yes" in lines
     assert ("tls:eda:[2001:db8::45]:8445", "symmetric", "AES-256-GCM") in _algs(lines)
-    assert lines[-2:] == ["info|aap_endpoints|12 connection paths on record, 9 hosts read, "
+    assert lines[-2:] == ["info|aap_endpoints|12 connection paths on record, 9 hosts to read, "
                           "7 hosts answered on at least one port", "end:ok"]
     assert lines.count("info|platform|aap") == 1 and "info|platform|endpoint" not in lines
 
@@ -1296,7 +1297,7 @@ def test_aap_default_allowlist_is_the_exact_platform_host_and_what_the_operator_
     assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
     lines = _aap_lines(plan, skip=())
     assert len([l for l in lines if l.endswith("|unreadable|unknown")]) == 8
-    assert lines[-2] == "info|aap_endpoints|12 connection paths on record, 2 hosts read, 2 hosts answered on at least one port"
+    assert lines[-2] == "info|aap_endpoints|12 connection paths on record, 2 hosts to read, 2 hosts answered on at least one port"
 
 
 def test_aap_the_address_checked_is_the_address_connected_to():
@@ -1332,16 +1333,15 @@ def test_aap_name_that_does_not_resolve_is_refused_and_on_record():
     # every address a name resolves to is checked, not only the one that would be used
     plan = _aap_plan(_aap_with_nodes(["mixed.example.com", "nat64.example.com"]))
     assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
-    assert len([l for l in plan["lines"] if l.endswith("cloud metadata address is never read")]) == 2
+    assert len([l for l in plan["lines"] if l.endswith("cloud metadata address is never read")]) == 1
+    assert len([l for l in plan["lines"] if l.endswith("not listed in pqc_aap_nat64_prefixes")]) == 1
 
 
 @pytest.mark.parametrize("address, carried", [
-    ("64:ff9b::7f00:1", "127.0.0.1"), ("64:ff9b::a9fe:a9fe", "169.254.169.254"),          # NAT64, well-known prefix
-    ("64:ff9b:1::a9fe:a9fe", "169.254.169.254"), ("64:ff9b:1:a9fe:a9:fe00::", "169.254.169.254"),  # local-use, both layouts
     ("2002:7f00:1::1", "127.0.0.1"), ("2002:a9fe:a9fe::", "169.254.169.254"),             # 6to4
     ("2001:0:7f00:1::1", "127.0.0.1"), ("2001:0:c000:201:0:0:5601:5601", "169.254.169.254"),  # Teredo server, client
     ("::7f00:1", "127.0.0.1"), ("::a9fe:a9fe", "169.254.169.254"),                         # IPv4-compatible
-    ("::ffff:6464:64c8", "100.100.100.200"), ("64:ff9b::c000:c0", "192.0.0.192"),
+    ("::ffff:6464:64c8", "100.100.100.200"), ("::ffff:c000:c0", "192.0.0.192"),
 ])
 def test_aap_ipv6_forms_that_carry_a_refused_ipv4_address_are_refused(address, carried):
     import ipaddress
@@ -1351,8 +1351,8 @@ def test_aap_ipv6_forms_that_carry_a_refused_ipv4_address_are_refused(address, c
     assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
     assert len([l for l in plan["lines"] if l.endswith("cloud metadata address is never read")]) == 2
     # the same forms around an ordinary address are read
-    assert _planned_hosts(_aap_plan(_aap_with_nodes(["64:ff9b::c000:228", "2002:c000:228::1"]),
-                                    allowed_endpoints=["::/0"]))[1:3] == ["[64:ff9b::c000:228]", "[2002:c000:228::1]"]
+    assert _planned_hosts(_aap_plan(_aap_with_nodes(["::ffff:c000:228", "2002:c000:228::1"]),
+                                    allowed_endpoints=["::/0"]))[1:3] == ["[::ffff:c000:228]", "[2002:c000:228::1]"]
 
 
 def test_aap_operator_allowlist_takes_domains_and_address_ranges():
@@ -1372,7 +1372,7 @@ def test_aap_operator_allowlist_takes_domains_and_address_ranges():
 
 @pytest.mark.parametrize("address", [
     "127.0.0.1", "127.8.9.10", "::1", "localhost", "app.localhost", "169.254.169.254", "169.254.10.10", "fe80::1",
-    "fd00:ec2::254", "100.100.100.200", "192.0.0.192", "0.0.0.0", "::ffff:7f00:1", "::ffff:a9fe:a9fe",
+    "fd00:ec2::254", "100.100.100.200", "192.0.0.192", "::ffff:7f00:1", "::ffff:a9fe:a9fe",
     "metadata.google.internal", "rebind.example.com", "meta.example.com",
 ])
 def test_aap_loopback_link_local_and_metadata_addresses_are_never_read(address):
@@ -1435,3 +1435,152 @@ def test_aap_paths_with_no_tls_alone_are_evidence_and_refusals_alone_are_not(tmp
     plan = _aap_plan(_aap_with_nodes(["127.0.0.1"]), url="https://localhost", database_host="")
     lines = lines_for({"plan": plan, "reads": [], "ssh_client": None}, "aap")
     assert lines[-1] == "end:unreachable"
+
+
+# ── NAT64: refused unless the site's prefix is listed; under a listed prefix the IPv4 inside is checked ──
+
+def _nat64(prefix, ipv4):
+    """The RFC 6052 address for an IPv4 address under a prefix, built independently of the plugin:
+    the table of section 2.2, octet by octet (u, octet 8, is zero)."""
+    import ipaddress
+    net = ipaddress.ip_network(prefix)
+    o = list(net.network_address.packed)
+    v = list(ipaddress.ip_address(ipv4).packed)
+    at = {32: [4, 5, 6, 7], 40: [5, 6, 7, 9], 48: [6, 7, 9, 10], 56: [7, 9, 10, 11], 64: [9, 10, 11, 12],
+          96: [12, 13, 14, 15]}[net.prefixlen]
+    for i, pos in enumerate(at):
+        o[pos] = v[i]
+    return str(ipaddress.ip_address(bytes(o)))
+
+
+def test_rfc6052_example_addresses_decode_to_192_0_2_33():
+    import ipaddress
+    # RFC 6052 section 2.4, the text representation examples
+    for address, length in (("2001:db8:c000:221::", 32), ("2001:db8:1c0:2:21::", 40), ("2001:db8:122:c000:2:2100::", 48),
+                            ("2001:db8:122:3c0:0:221::", 56), ("2001:db8:122:344:c0:2:2100::", 64),
+                            ("2001:db8:122:344::192.0.2.33", 96), ("64:ff9b::192.0.2.33", 96)):
+        assert str(plugin._aap_nat64_ipv4(ipaddress.ip_address(address), length)) == "192.0.2.33", address
+
+
+@pytest.mark.parametrize("address", ["64:ff9b::c000:228", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::c000:228",
+                                     "64:ff9b:1:a9fe:a9:fe00::", "64:ff9b:1:7f:0:100::", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff"])
+def test_aap_nat64_addresses_are_refused_unless_their_prefix_is_listed(address):
+    plan = _aap_plan(_aap_with_nodes([address]), allowed_endpoints=["::/0"],
+                     extra_endpoints=[{"role": "hub", "host": address, "port": 443}])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    host = "[%s]" % address
+    for asset in ("controller:%s:8443" % host, "hub:%s:443" % host):
+        assert ("not_read|endpoint|tls:%s|refused: the address is a NAT64 form of an IPv4 address and its prefix is "
+                "not listed in pqc_aap_nat64_prefixes" % asset) in plan["lines"]
+        assert "tls|%s|unreadable|unknown" % asset in plan["lines"]
+
+
+@pytest.mark.parametrize("prefix", ["64:ff9b:1::/48", "64:ff9b:1:ab00::/56", "64:ff9b:1:abcd::/64", "64:ff9b::/96",
+                                    "64:ff9b:1:abcd:0:1::/96", "2001:db8::/32", "2001:db8:100::/40", "2001:db8:122::/48",
+                                    "2001:db8:122:300::/56", "2001:db8:122:344::/64", "2001:db8:122:344::/96"])
+def test_aap_listed_nat64_prefix_is_decoded_for_its_length_and_held_to_the_refuse_list(prefix):
+    refused = "refused: a loopback, link-local or cloud metadata address is never read"
+    for inner in ("127.0.0.1", "169.254.169.254", "100.100.100.200", "0.0.0.0", "169.254.7.7"):
+        address = _nat64(prefix, inner)
+        plan = _aap_plan(_aap_with_nodes([address]), allowed_endpoints=["::/0"], nat64_prefixes=[prefix],
+                         database_host="")
+        assert _planned_hosts(plan) == ["aap.example.com"], (address, inner)
+        assert "not_read|endpoint|tls:controller:[%s]:8443|%s" % (address, refused) in plan["lines"]
+    # an ordinary address behind the same prefix is read, at that address
+    address = _nat64(prefix, "192.0.2.40")
+    plan = _aap_plan(_aap_with_nodes([address]), allowed_endpoints=["::/0"], nat64_prefixes=[prefix], database_host="")
+    assert [(e["host"], e["connect"]) for e in plan["endpoints"]][1] == ("[%s]" % address, "[%s]" % address)
+
+
+def test_aap_nat64_prefix_setting_is_checked_and_the_wrong_length_does_not_open_the_range():
+    # a loopback address laid out for /48, with the site listing /56: decoded for /56 it is another address,
+    # so the listing must be the site's real prefix; an entry that is not an RFC 6052 prefix is a note and opens nothing
+    plan = _aap_plan(_aap_with_nodes(["64:ff9b:1::c000:228"]), allowed_endpoints=["::/0"],
+                     nat64_prefixes=["64:ff9b:1::/50", "192.0.2.0/24", "not a prefix", "64:ff9b:1::1/48"])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    assert plan["lines"].count("unparsed|aap|pqc_aap_nat64_prefixes|an entry is not an IPv6 prefix of length 32, 40, 48, "
+                               "56, 64 or 96") == 1
+    assert [l for l in plan["lines"] if l.endswith("not listed in pqc_aap_nat64_prefixes")]
+    # a name that resolves into a listed prefix is decoded too
+    AAP_DNS["via64.example.com"] = [_nat64("2001:db8:122::/48", "169.254.169.254")]
+    plan = _aap_plan(_aap_with_nodes(["via64.example.com"]), nat64_prefixes=["2001:db8:122::/48"])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+
+
+# ── found on the first AAP job: no openssl in the execution environment; a wildcard bind address ──
+
+def test_aap_reader_with_no_openssl_is_reported_as_that_and_not_as_a_network_fault(tmp_path):
+    plan = _aap_plan()
+    # what collect_pqc_endpoint_facts.yml printed in an execution environment with no openssl command
+    reader = lines_for(["missing_cmd|openssl", "end:skipped"], "endpoint")
+    reads = [{"host": e["host"], "lines": reader} for e in plan["endpoints"]]
+    lines = lines_for({"plan": plan, "reads": reads, "ssh_client": None}, "aap")
+    why = ("the endpoint reader did not run: the execution environment has no openssl command. "
+           "Nothing was sent to this port")
+    assert "not_read|endpoint|tls:gateway:aap.example.com:443|" + why in lines
+    assert "not_read|endpoint|tls:database:db.example.com:5432|" + why in lines
+    assert len([l for l in lines if l.endswith(why)]) == 10 and "missing_cmd|openssl" in lines
+    assert not [l for l in lines if "returned no handshake" in l or "returned nothing" in l]
+    assert ("info|aap_endpoints|12 connection paths on record, 9 hosts to read, 0 hosts answered on at least one port, "
+            "9 hosts not read because the execution environment has no openssl command") in lines
+    out = _render(lines, _attested("general"), host="aap-control-plane")
+    info = out["system_info"]["collector_info"]
+    assert info["aap_reader"] == ("the execution environment has no openssl command: no TLS endpoint could be read from "
+                                  "it. Add the package to the execution environment, this is not a network fault")
+    assert "missing_cmd|openssl" in out["system_info"]["collector_notes"]
+    # the plaintext paths are still evidence, and every unread endpoint is a row the policy reports
+    rows = [r for r in out["pqc"]["crypto_inventory"] if r["algorithm"] == "unreadable"]
+    assert out["system_info"]["collector_ok"] is True and len(rows) == 10
+    assert _evaluate(out, tmp_path)["compliant"] is False
+    # with nothing else on record the run is refused, and the reason is in the notes
+    bare = _aap_plan(api=[])
+    lines = lines_for({"plan": bare, "reads": [{"host": e["host"], "lines": reader} for e in bare["endpoints"]],
+                       "ssh_client": None}, "aap")
+    assert lines[-1] == "end:unreachable" and [l for l in lines if l.endswith(why)]
+    # a reader that ran, with one command missing for a part it did not need here, changes nothing
+    ok = _aap_read("aap.example.com", ["443"])
+    ok["lines"] = ["missing_cmd|ssh-keyscan"] + ok["lines"]
+    lines = lines_for({"plan": bare, "reads": [ok], "ssh_client": None}, "aap")
+    assert "info|aap_reader" not in "\n".join(lines) and not [l for l in lines if "reader did not run" in l]
+
+
+def test_aap_wildcard_bind_address_is_labelled_with_the_record_name_and_never_read():
+    api = _aap_api()
+    for r in api:
+        if r["item"]["key"] == "gateway_service_nodes":
+            r["json"]["results"] = [{"id": 1, "name": "gateway 1", "address": "0.0.0.0", "service_cluster": 1},
+                                    {"id": 2, "name": "controller 1", "address": "::", "service_cluster": 2},
+                                    {"id": 4, "name": "hub 1", "address": "0.0.0.0", "service_cluster": 3}]
+        if r["item"]["key"] == "gateway_services":
+            r["json"]["results"][2].pop("name")                      # the hub service has no name: the node's is used
+        if r["item"]["key"] == "controller_instances":
+            r["json"]["results"] = [{"id": 9, "hostname": "0.0.0.0", "node_type": "hop", "listener_port": 27199}]
+    plan = _aap_plan(api, allowed_endpoints=["0.0.0.0/0", "::/0"])
+    assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
+    says = "the record gives the wildcard bind address %s, not an address the service is reached at"
+    assert [l for l in plan["lines"] if l.startswith(("not_read|endpoint|", "tls|"))] == [
+        "not_read|endpoint|tls:gateway:gateway-api:8446|the gateway reaches this service over plain HTTP, "
+        "is_service_https is false: no TLS on this path. " + says % "0.0.0.0",
+        "tls|gateway:gateway-api:8446|plaintext|none",
+        "not_read|endpoint|tls:controller:controller-api:8443|" + says % "[::]",
+        "tls|controller:controller-api:8443|unreadable|unknown",
+        "not_read|endpoint|tls:hub:hub-1:8444|" + says % "0.0.0.0",
+        "tls|hub:hub-1:8444|unreadable|unknown",
+        # a record with no name keeps the address as its label
+        "not_read|endpoint|tls:mesh-hop:0.0.0.0:27199|" + says % "0.0.0.0",
+        "tls|mesh-hop:0.0.0.0:27199|unreadable|unknown",
+    ]
+
+
+def test_execution_environments_that_run_the_pqc_readers_install_openssl():
+    yaml = pytest.importorskip("yaml")
+    ee = yaml.safe_load((REPO / "ansible" / "execution-environments" / "aac-compliance-ee"
+                         / "execution-environment.yml").read_text())
+    steps = " ".join(ee["additional_build_steps"]["append_final"])
+    # this definition does not read bindep.txt, so the packages must be in a build step
+    assert "system" not in ee["dependencies"]
+    assert re.search(r"microdnf install -y[^&]*\bopenssl\b", steps) and re.search(r"microdnf install -y[^&]*\bopenssh-clients\b", steps)
+    ext = REPO / "install" / "existing-aap" / "extended" / "ee"
+    assert yaml.safe_load((ext / "execution-environment.yml").read_text())["dependencies"]["system"] == "bindep.txt"
+    listed = [l.split()[0] for l in (ext / "bindep.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
+    assert "openssl" in listed and "openssh-clients" in listed

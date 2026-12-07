@@ -48,7 +48,10 @@
 # /api/gateway/v1; '' on AWX), pqc_aap_controller_api_path (default /api/controller/v2;
 # /api/v2 on AWX), pqc_aap_read_mesh (default true), pqc_aap_database_host,
 # pqc_aap_database_port (default 5432), pqc_aap_extra_endpoints (default []),
-# pqc_aap_allowed_endpoints (default: see above), pqc_aap_max_endpoints (default 64).
+# pqc_aap_allowed_endpoints (default: see above), pqc_aap_max_endpoints (default 64),
+# pqc_aap_nat64_prefixes (default []: the site's NAT64 prefixes, RFC 6052 lengths; a NAT64
+# address outside them is refused). The execution environment needs the openssl command
+# (OpenSSL 3.5 or later to offer X25519MLKEM768) and openssh-clients.
 # Sets pqc_raw (rc, stdout_lines in the line protocol).
 
 - name: Require the platform URL (pqc_aap_url, the job environment, or aap_url)
@@ -135,6 +138,7 @@
            'token_note': _pqc_aap_token_target.why if (_pqc_aap_have_token | bool) else '',
            'allowed_endpoints': pqc_aap_allowed_endpoints | default([]),
            'max_endpoints': pqc_aap_max_endpoints | default(64),
+           'nat64_prefixes': pqc_aap_nat64_prefixes | default([]),
            'read_mesh': pqc_aap_read_mesh | default(true) | bool,
            'database_host': pqc_aap_database_host | default('', true),
            'database_port': pqc_aap_database_port | default(5432),
