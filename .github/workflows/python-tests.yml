@@ -43,8 +43,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install "ansible-core>=2.16" pyyaml pytest cryptography requests openpyxl dnspython
 
+      # pipefail: without it the step's status is tee's, and a run with failing
+      # tests reported success (55 failed, 455 passed on a pull request branch).
       - name: Run the tests
         run: |
+          set -o pipefail
           python -m pytest tests scripts integrations ansible/roles collections -q -rs | tee "$RUNNER_TEMP/pytest.out"
 
       # Tripwires: a suite that silently stops running must fail, not pass.
