@@ -6,7 +6,7 @@
 psycopg2-binary==2.9.13
 
 # Data manipulation and analysis
-pandas==3.1.1
+pandas==3.1.2
 numpy==2.5.5
 
 # Visualization
@@ -37,7 +37,7 @@ click==8.5.1
 
 # Excel export support (optional)
 openpyxl==3.1.5
-xlsxwriter==3.3.4
+xlsxwriter==3.3.5
 
 # Email reporting uses smtplib from the standard library; nothing to install.
 
@@ -51,8 +51,8 @@ PyYAML==6.0.4
 rich==15.0.0
 
 # API development (if building REST API)
-fastapi==0.165.0
-uvicorn==0.54.0
+fastapi==0.165.1
+uvicorn==0.55.0
 
 # Authentication and security
 # SECURITY: bumped 48.0.1 -> 50.0.0 to fix PKCS#7 EnvelopedData Bleichenbacher oracle
