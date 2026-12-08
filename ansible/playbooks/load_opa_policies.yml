@@ -900,10 +900,39 @@
         url: "{{ item.url }}/v1/policies"
         method: GET
         status_code: 200
+        timeout: 120
       loop: "{{ opa_containers_active }}"
       loop_control:
         label: "{{ item.name }}"
       register: policy_counts
+
+    # ── Record the fingerprint of what is now loaded ─────────────────────────
+    # Same digest and canonicalisation as tasks/resolve_evidence_provenance.yml
+    # (OPA's policy list sorted by id, to_json, sha256), written as a small data
+    # document so an assessment reads it in one short request, not the whole
+    # list. Written last, from the list read above, so it describes the store as
+    # this run left it. A container that could not be listed gets no record:
+    # an assessment then reads the list itself.
+    - name: Record the policy set fingerprint in each container
+      uri:
+        use_proxy: false
+        url: "{{ item.item.url }}/v1/data/aac_policy_set"
+        method: PUT
+        body:
+          sha256: "{{ item.json.result | sort(attribute='id') | to_json | hash('sha256') }}"
+          policies: "{{ item.json.result | length }}"
+          recorded_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          recorded_by: "load_opa_policies"
+          project_sha: "{{ awx_project_revision | default(tower_project_revision | default('')) }}"
+        body_format: json
+        status_code: [204]
+        timeout: 60
+      loop: "{{ policy_counts.results }}"
+      loop_control:
+        label: "{{ item.item.name }}: {{ item.json.result | default([]) | length }} policies"
+      when:
+        - item.json is defined
+        - item.json.result | default([]) | length > 0
 
     - name: Print loading summary
       debug:

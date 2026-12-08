@@ -25,6 +25,8 @@
 # OPA had 310 loaded. So the primary source is a SHA-256 over OPA's loaded policy
 # set (ids + raw source), which is a true fingerprint of the rules that produced the
 # result. The checkout digest is the fallback for contexts with no OPA URL.
+# The loader computes that same digest at the end of a load and leaves it in OPA as
+# the data document `aac_policy_set`; the tasks below read that record first.
 #
 # WHY THE SUBJECT NEEDS RESOLVING
 # -------------------------------
@@ -51,43 +53,96 @@
 # inventory_hostname (when not localhost) -> the controller's real hostname.
 # 'localhost' is never accepted as a final answer.
 
+# The loader records the fingerprint of the set it loaded (same digest, same
+# canonicalisation) as a small OPA data document. Reading that is one short
+# request. Reading the whole policy list is 10 to 30 MB with a few hundred
+# policies, and from an execution environment it often did not arrive in time:
+# the result was then stored with NO fingerprint (28 of 31 results on one
+# site). So the record is read first, and the full list only when there is no
+# record (a store nobody has loaded with this loader) or when
+# aac_policy_fingerprint_live is set. A policy PUT into OPA by hand after the
+# load is not in the record; the loader is the supported writer, and the source
+# label says which of the two was used.
+- name: Read the fingerprint the loader recorded for this policy set
+  ansible.builtin.uri:
+    use_proxy: false
+    url: "{{ opa_server_url }}/v1/data/aac_policy_set"
+    method: GET
+    return_content: true
+    timeout: 15
+  register: _aac_policy_record
+  when: opa_server_url is defined and (opa_server_url | length > 0)
+  failed_when: false
+  changed_when: false
+
+- name: Decide whether the recorded fingerprint can be used
+  ansible.builtin.set_fact:
+    _aac_policy_record_ok: >-
+      {{ (not (aac_policy_fingerprint_live | default(false) | bool))
+         and ((_aac_policy_record.status | default(0) | int) == 200)
+         and ((_aac_policy_record.json | default({})).result | default({}) is mapping)
+         and (((_aac_policy_record.json | default({})).result | default({})).sha256 | default('') | string
+              is match('^[0-9a-f]{64}$')) }}
+
 - name: Fingerprint the policy set OPA actually has loaded
   ansible.builtin.uri:
     use_proxy: false
     url: "{{ opa_server_url }}/v1/policies"
     method: GET
     return_content: true
-    timeout: 15
+    timeout: 120
   register: _aac_opa_policies
-  when: opa_server_url is defined and (opa_server_url | length > 0)
+  when:
+    - opa_server_url is defined and (opa_server_url | length > 0)
+    - not (_aac_policy_record_ok | bool)
   failed_when: false
   changed_when: false
 
+# A task that ran has no `skipped` key, so `skipped | default(true)` read every
+# successful request as skipped and the list was never used: the fingerprint
+# came from the fallback below or was empty. The test is now on what came back.
+- name: Decide whether the policy list arrived
+  ansible.builtin.set_fact:
+    _aac_policy_live_ok: >-
+      {{ (_aac_opa_policies is defined)
+         and (_aac_opa_policies is not skipped)
+         and ((_aac_opa_policies.status | default(0) | int) == 200)
+         and (((_aac_opa_policies.json | default({})).result | default([]) | length) > 0) }}
+
+# Prints nothing when the checkout holds no .rego file (an AAP project checkout
+# without the submodule): the digest of no files is not a fingerprint.
 - name: Fall back to a digest of the shipped policy files
   ansible.builtin.shell:
     cmd: >-
-      find policies -name '*.rego' -type f 2>/dev/null | sort |
-      xargs sha256sum 2>/dev/null | sha256sum | cut -c1-64
+      files=$(find policies -name '*.rego' -type f 2>/dev/null | sort);
+      if [ -n "$files" ]; then
+      printf '%s\n' "$files" | xargs sha256sum 2>/dev/null | sha256sum | cut -c1-64;
+      fi
     chdir: "{{ playbook_dir }}/../.."
   register: _aac_file_digest
   changed_when: false
   failed_when: false
-  when: >-
-    _aac_opa_policies.skipped | default(true)
-    or (_aac_opa_policies.json.result | default([]) | length) == 0
+  when:
+    - not (_aac_policy_record_ok | bool)
+    - not (_aac_policy_live_ok | bool)
 
 - name: Set provenance facts
   ansible.builtin.set_fact:
     aac_policy_sha: >-
-      {{ (_aac_opa_policies.json.result | sort(attribute='id') | to_json | hash('sha256'))
-         if (not (_aac_opa_policies.skipped | default(true))
-             and (_aac_opa_policies.json.result | default([]) | length) > 0)
-         else (_aac_file_digest.stdout | default('') | trim) }}
+      {{ (_aac_policy_record.json.result.sha256 | string)
+         if (_aac_policy_record_ok | bool)
+         else ((_aac_opa_policies.json.result | sort(attribute='id') | to_json | hash('sha256'))
+               if (_aac_policy_live_ok | bool)
+               else (_aac_file_digest.stdout | default('') | trim)) }}
     aac_policy_source: >-
-      {{ 'opa_loaded_set:' ~ (_aac_opa_policies.json.result | default([]) | length) ~ '_policies'
-         if (not (_aac_opa_policies.skipped | default(true))
-             and (_aac_opa_policies.json.result | default([]) | length) > 0)
-         else 'checkout_rego_files' }}
+      {{ ('loader_record:' ~ (_aac_policy_record.json.result.policies | default('?')) ~ '_policies@'
+          ~ (_aac_policy_record.json.result.recorded_at | default('?')))
+         if (_aac_policy_record_ok | bool)
+         else ('opa_loaded_set:' ~ (_aac_opa_policies.json.result | default([]) | length) ~ '_policies'
+               if (_aac_policy_live_ok | bool)
+               else ('checkout_rego_files'
+                     if ((_aac_file_digest.stdout | default('') | trim) | length > 0)
+                     else 'none')) }}
     # AAP injects the job's scm_revision as awx_project_revision.
     aac_project_sha: >-
       {{ awx_project_revision | default(tower_project_revision | default('')) }}
@@ -125,8 +180,9 @@
     msg: >-
       WARNING - no policy fingerprint. This result will be stored without
       provenance and "which rule produced this verdict" will be unanswerable for
-      it. Either opa_server_url was not set and the checkout has no .rego files,
-      or OPA returned an empty policy list.
+      it. OPA holds no fingerprint record (run "AAC - Load OPA Policies"), its
+      policy list did not arrive or was empty, and the checkout has no .rego
+      files.
 
 - name: Provenance resolved
   ansible.builtin.debug:
