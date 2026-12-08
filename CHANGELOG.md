@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added — ServiceNow CMDB beside the PQC scan, and a change gate for PQC remediation
+
+- New report playbook `ansible/playbooks/pqc_cmdb_join_report.yml`: reads ownership and lifecycle for one CMDB class from ServiceNow (read-only, certified `servicenow.itsm` collection) and joins it to the latest stored PQC scan result per host. The CMDB supplies ownership and lifecycle; the cryptographic inventory always comes from the AAC scan. Hosts the scan found that the CMDB lacks, CMDB records with no scan, and ambiguous matches are each listed; an empty CMDB field is reported as `unknown`. Output: `reports/pqc_cmdb_join_<timestamp>.json` and `.csv`. Reference: `docs/integration/SERVICENOW_PQC_CMDB.md`.
+- `servicenow.itsm` is added to the `aac-compliance-ee` collection requirements. **Rebuild the execution environment** before running the report. The playbook has no job template in a seeder yet; create one on localhost with the Ansible Vault and ServiceNow credentials.
+- New task file `ansible/tasks/pqc_change_gate.yml`: included first in a PQC remediation play, it stops the play unless an approved change record was passed in. Rejected, cancelled, timed-out, pending or missing all fail.
+- `patch_change_record.yml` takes `kind` (`patch_change`, the default, or `pqc_change`) and an optional `summary`, so the PQC path opens and closes its change record through the existing "AAC - Patch Change Record (open/close)" template. Existing patch workflows are unchanged.
+
 ### Added — waivers carry a mitigation and can be held to site rules
 
 - Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.

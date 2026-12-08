@@ -27,6 +27,10 @@
 #   change_outcome   patched | patch_failed | service_failed_after_patch |
 #                    rolled_back | rejected   (required for close)
 #   change_provider  native | servicenow | jira   (default: native)
+#   change_kind      patch_change | pqc_change      (default: patch_change)
+#   change_summary   text for the record, used in place of the patch wording
+#                    (optional; a PQC remediation passes its scan numbers here,
+#                    see ansible/tasks/pqc_change_gate.yml)
 
 - name: Patch change record — open or close
   hosts: localhost
@@ -53,6 +57,8 @@
     change_outcome: "{{ outcome | default(patch_assurance_outcome | default('unknown')) }}"
     change_provider: "{{ provider | default('native') }}"
     change_severity: "{{ severity | default('high') }}"
+    change_kind: "{{ kind | default('patch_change') }}"
+    change_summary: "{{ summary | default('') }}"
     aap_job: "{{ tower_job_id | default(0) }}"
 
   tasks:
@@ -62,9 +68,11 @@
         that:
           - change_action in ['open', 'close']
           - target_host | length > 0
+          - change_kind in ['patch_change', 'pqc_change']
         fail_msg: >-
-          change_action must be 'open' or 'close', and target_host must be set.
-          Got action='{{ change_action }}' host='{{ target_host }}'.
+          change_action must be 'open' or 'close', target_host must be set, and
+          change_kind must be 'patch_change' or 'pqc_change'.
+          Got action='{{ change_action }}' host='{{ target_host }}' kind='{{ change_kind }}'.
 
     - name: Refuse unimplemented providers
       ansible.builtin.fail:
@@ -122,18 +130,22 @@
             (hostname, incident_type, severity, description, triggered_by,
              aap_job_id, status, cve_id, change_provider, external_ref, phase)
           VALUES
-            (%(host)s, 'patch_change', %(sev)s, %(desc)s, 'AAC Patch Lifecycle',
+            (%(host)s, %(kind)s, %(sev)s, %(desc)s, %(by)s,
              %(job)s, 'open', NULLIF(%(cve)s, ''), %(prov)s, NULL, 'opened')
           RETURNING id, created_at
         named_args:
           host: "{{ target_host }}"
+          kind: "{{ change_kind }}"
+          by: "{{ 'AAC PQC Remediation' if change_kind == 'pqc_change' else 'AAC Patch Lifecycle' }}"
           sev: "{{ 'critical' if (scope.query_result[0].any_kev | default(false)) else change_severity }}"
           desc: >-
+            {% if change_summary | trim | length > 0 %}{{ change_summary | trim }}{% else -%}
             Patch change for {{ cve_id | default('all matched CVEs', true) }} on {{ target_host }}.
             {{ scope.query_result[0]['items'] | default(0) }} work item(s) across
             {{ scope.query_result[0].components | default(0) }} component(s):
             {{ scope.query_result[0].component_list | default('none') }}.
             KEV (actively exploited): {{ scope.query_result[0].any_kev | default(false) }}.
+            {%- endif %}
           job: "{{ aap_job | int }}"
           cve: "{{ cve_id }}"
           prov: "{{ change_provider }}"
@@ -217,11 +229,12 @@
            WHERE id = (
                  SELECT id FROM helpdesk_tickets
                   WHERE hostname = %(host)s AND status = 'open'
-                    AND incident_type = 'patch_change'
+                    AND incident_type = %(kind)s
                   ORDER BY created_at DESC LIMIT 1)
           RETURNING id, outcome, resolved_at
         named_args:
           host: "{{ target_host }}"
+          kind: "{{ change_kind }}"
           oc: "{{ change_outcome }}"
       register: closed
 
@@ -231,7 +244,7 @@
         - closed.query_result | length == 0
       ansible.builtin.debug:
         msg: >-
-          No open patch_change ticket found for {{ target_host }}. Nothing was closed.
+          No open {{ change_kind }} ticket found for {{ target_host }}. Nothing was closed.
           This is a no-op rather than an error so the 'always' edge cannot fail the
           workflow — but it means the open node did not run, or ran against a
           different host.

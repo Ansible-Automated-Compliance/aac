@@ -1,0 +1,58 @@
+---
+# pqc_change_gate.yml — the PQC remediation waits on the existing change record
+#
+# No new change mechanism. The record is opened and closed by the existing
+# "AAC - Patch Change Record (open/close)" job template
+# (ansible/playbooks/patch_change_record.yml), and the approval is the step the
+# patch lifecycle already uses: an AAP workflow approval node, or an Automation
+# Orchestrator approval step (docs/patch_remediation_lifecycle.md §10.2).
+#
+#   1. Open     AAC - Patch Change Record (open/close) with
+#                 action: open
+#                 kind: pqc_change
+#                 target_hostname: <host>
+#                 severity: <low|medium|high|critical>
+#                 summary: "PQC remediation on <host>: <n> quantum-vulnerable of
+#                           <total> cryptographic assets (AAC scan <timestamp>)"
+#               It publishes patch_ticket_id to the following nodes (set_stats).
+#   2. Approve  the approval node or step, with a timeout. A denial or a timeout
+#               fails that node, so the remediation node on its success edge
+#               never starts.
+#   3. Gate     include this file as the FIRST task of the remediation play.
+#               The node that runs the remediation passes
+#               pqc_change_verdict: approved; an orchestrator passes the verdict
+#               its approval step returned.
+#   4. Close    the same template with action: close, kind: pqc_change and
+#               outcome, on every exit path. outcome: rejected keeps the
+#               finding open.
+#
+# FAIL CLOSED: the only verdict that passes is "approved", and only with a
+# change reference. Rejected, cancelled, timed_out, pending, any other value,
+# or a missing verdict or reference all fail, so a remediation template launched
+# on its own, outside the workflow, stops here.
+#
+# Inputs
+#   pqc_change_ref      the change reference; defaults to patch_ticket_id, which
+#                       the open step publishes
+#   pqc_change_verdict  approved | rejected | cancelled | timed_out | pending
+
+- name: PQC change gate | refuse to remediate without an approved change record
+  ansible.builtin.assert:
+    that:
+      - _pqc_change_ref | length > 0
+      - _pqc_change_verdict == 'approved'
+    fail_msg: >-
+      PQC remediation stopped on {{ inventory_hostname }}: change reference
+      '{{ _pqc_change_ref | default('none', true) }}', verdict
+      '{{ _pqc_change_verdict | default('none', true) }}'. Only an approved
+      change record lets the remediation run. A rejected, cancelled, timed-out
+      or pending change, or a run with no change record, changes nothing on the
+      host and leaves the finding open.
+    success_msg: >-
+      Change {{ _pqc_change_ref }} is approved; PQC remediation may proceed on
+      {{ inventory_hostname }}.
+  vars:
+    _pqc_change_ref: "{{ pqc_change_ref | default(patch_ticket_id | default('', true), true) | string | trim }}"
+    _pqc_change_verdict: "{{ pqc_change_verdict | default('', true) | string | trim | lower }}"
+  become: false
+  any_errors_fatal: true
