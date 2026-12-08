@@ -29,16 +29,17 @@
 - name: Refuse values that are not plain names
   ansible.builtin.assert:
     that:
-      - pqc_nginx_tls_config_root is match('^/[A-Za-z0-9_./-]+$')
-      - pqc_nginx_tls_dropin is match('^/[A-Za-z0-9_./-]+\.conf$')
-      - pqc_nginx_tls_dropin.startswith(pqc_nginx_tls_config_root.rstrip('/') ~ '/')
-      - "'..' not in pqc_nginx_tls_dropin"
-      - pqc_nginx_tls_backup_root is match('^/[A-Za-z0-9_./-]+$')
-      - pqc_nginx_tls_service is match('^[A-Za-z0-9@_.-]+$')
-      - pqc_nginx_tls_verify_host is match('^[A-Za-z0-9.-]+$')
-      - (pqc_nginx_tls_verify_port | string) is match('^[0-9]{1,5}$')
-      - pqc_nginx_tls_verify_servername is match('^[A-Za-z0-9.-]*$')
-      - pqc_nginx_tls_groups | reject('match', '^[A-Za-z0-9_-]+$') | list | length == 0
+      # Every path segment starts with a letter, digit or underscore, so there is
+      # no `..`, no `.`, no empty segment: the path is already normalised. Every
+      # name starts with a letter or digit, so no command reads it as an option.
+      # \Z, not $: `$` also matches before a trailing newline.
+      - pqc_nginx_tls_dropin is match('^/etc/nginx(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+\.conf\Z')
+      - pqc_nginx_tls_backup_root is match('^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+\Z')
+      - pqc_nginx_tls_service is match('^[A-Za-z0-9][A-Za-z0-9@_.-]*\Z')
+      - pqc_nginx_tls_verify_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*\Z')
+      - (pqc_nginx_tls_verify_port | string) is match('^[0-9]{1,5}\Z')
+      - pqc_nginx_tls_verify_servername is match('^([A-Za-z0-9][A-Za-z0-9.-]*)?\Z')
+      - pqc_nginx_tls_groups | reject('match', '^[A-Za-z0-9][A-Za-z0-9_-]*\Z') | list | length == 0
       - pqc_nginx_tls_protocols | difference(['SSLv2', 'SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']) | length == 0
       - pqc_nginx_tls_protocols | length > 0
     fail_msg: "A path, service, listener, group or protocol name is not a plain, known value. Refusing to run."
@@ -70,7 +71,7 @@
 
 - name: Read whether nginx is running
   ansible.builtin.command:
-    argv: [systemctl, is-active, "{{ pqc_nginx_tls_service }}"]
+    argv: [systemctl, is-active, --, "{{ pqc_nginx_tls_service }}"]
   register: _pqc_nx_active
   changed_when: false
   failed_when: false
@@ -93,13 +94,36 @@
 - name: Read the configuration
   ansible.builtin.include_tasks: read_config.yml
 
+# The nginx -T output is text the operator's files can shape. Before any path
+# from it is backed up or edited, the host is asked what is really there.
+- name: Read what each file the configuration names is on the host
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: "{{ _pqc_nx_plan.files }}"
+  register: _pqc_nx_file_stat
+
+- name: Read the real path of each file that would be edited
+  ansible.builtin.command:
+    argv: [realpath, -e, --, "{{ item }}"]
+  loop: "{{ _pqc_nx_plan.edits | map(attribute='file') | unique | list }}"
+  register: _pqc_nx_realpath
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Note the files that must not be touched
+  ansible.builtin.set_fact:
+    _pqc_nx_unsafe: >-
+      {{ _pqc_nx_plan | aac.pqc.pqc_nginx_unsafe_targets(_pqc_nx_file_stat.results, _pqc_nx_realpath.results) }}
+
 - name: Keep the plan made before any change
   ansible.builtin.set_fact:
     _pqc_nx_plan_before: "{{ _pqc_nx_plan }}"
     _pqc_nx_backup_dir: "{{ pqc_nginx_tls_backup_root }}/nginx-tls-{{ _pqc_nx_stamp }}"
     _pqc_nx_backup_files: >-
       {{ ((_pqc_nx_plan.edits | map(attribute='file') | list)
-          + ([pqc_nginx_tls_dropin] if _pqc_nx_plan.dropin_exists | default(false) else [])) | unique }}
+          + ([pqc_nginx_tls_dropin] if _pqc_nx_plan.dropin_managed | default(false) else [])) | unique }}
 
 # ------------------------------------------------------------------ blocked
 - name: List what stops the change, if anything
@@ -118,6 +142,7 @@
         ('the configuration as it is does not load (nginx -T failed); fix it first'
            if (_pqc_nx_v.rc | default(1)) == 0 and not _pqc_nx_dump_ok else ''),
         ((_pqc_nx_plan.blocked | default('', true)) if _pqc_nx_dump_ok else ''),
+        ((_pqc_nx_unsafe | join('; ')) if _pqc_nx_dump_ok else ''),
         ('the operator configuration sets another value at '
            ~ (_pqc_nx_plan.conflicts | map(attribute='file') | zip(_pqc_nx_plan.conflicts | map(attribute='line'))
               | map('join', ':') | join(', '))

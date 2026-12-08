@@ -51,7 +51,11 @@
       ansible.builtin.file:
         path: "{{ pqc_nginx_tls_dropin }}"
         state: absent
-      when: not _pqc_nx_plan_before.dropin_wanted
+      when:
+        - not _pqc_nx_plan_before.dropin_wanted
+        - _pqc_nx_plan_before.dropin_managed          # only the file this role wrote
+        - pqc_nginx_tls_dropin in _pqc_nx_backup_files  # and only after it was backed up
+        - _pqc_nx_backed_up | default(false)
 
     - name: Change the directive lines that set another value, in place
       ansible.builtin.replace:

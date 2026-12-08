@@ -214,8 +214,13 @@ def _dump(files):
     return "\n".join(out)
 
 
+def _managed(text):
+    """What a stat and a read of the drop-in path say when the role's own file is there."""
+    return {"exists": True, "regular": True, "text": text}
+
+
 def _plan(files, **kw):
-    return plugin.pqc_nginx_tls_plan(_dump(files), kw.get("dropin", DROPIN), PROTOCOLS, GROUPS)
+    return plugin.pqc_nginx_tls_plan(_dump(files), kw.get("dropin", DROPIN), PROTOCOLS, GROUPS, kw.get("state"))
 
 
 def test_clean_configuration_gets_both_directives_in_the_dropin():
@@ -229,14 +234,15 @@ def test_clean_configuration_gets_both_directives_in_the_dropin():
 
 def test_second_run_finds_nothing_to_change():
     first = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN)])
-    second = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), (DROPIN, first["dropin_content"])])
+    second = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), (DROPIN, first["dropin_content"])],
+                   state=_managed(first["dropin_content"]))
     assert second["changes"] is False and second["dropin_changed"] is False and second["edits"] == []
     assert second["dropin_exists"] is True
 
 
 def test_a_changed_request_rewrites_the_dropin():
     stale = "# Managed by aac.pqc.remediate_nginx_tls.\nssl_protocols TLSv1.3;\nssl_ecdh_curve x25519;\n"
-    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), (DROPIN, stale)])
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), (DROPIN, stale)], state=_managed(stale))
     assert plan["dropin_changed"] and plan["changes"] and plan["conflicts"] == []
 
 
@@ -497,10 +503,10 @@ def test_crypto_policy_timer_restores_the_policy_read_before_the_change():
     assert arm[2] == "--on-active={{ pqc_crypto_policy_rollback_seconds | int }}"
     assert arm[3:6] == ["--collect", "/bin/sh", "-c"]
     assert arm[6].startswith("update-crypto-policies --set {{ _pqc_cp_before.policy }}")
-    assert "systemctl try-restart" in arm[6]
+    assert "systemctl try-restart -- " in arm[6], "unit names follow `--`, never read as options"
     assert _argv(block[1]) == ["update-crypto-policies", "--set", "{{ _pqc_cp_plan.target }}"]
     disarm = _argv(block[-1])
-    assert disarm == ["systemctl", "stop", "{{ pqc_crypto_policy_rollback_unit }}.timer"]
+    assert disarm == ["systemctl", "stop", "--", "{{ pqc_crypto_policy_rollback_unit }}.timer"]
 
 
 def test_crypto_policy_verification_requires_the_policy_and_the_back_ends():
@@ -528,7 +534,8 @@ def test_crypto_policy_failure_restores_the_previous_policy_and_fails_the_job():
     assert _module(rescue[-1]) == "ansible.builtin.fail"
     publish = next(t for t in rescue if t["name"] == "Publish the rolled-back result")
     assert publish["vars"]["_pqc_cp_outcome"] == "rolled_back"
-    assert set(publish["vars"]["_pqc_cp_restored"]) == {"policy", "by_controller", "host_timer_seconds"}
+    assert set(publish["vars"]["_pqc_cp_restored"]) == {"policy", "by_controller", "timer_left_armed",
+                                                        "host_timer_seconds"}
 
 
 def test_crypto_policy_blocked_release_fails_before_apply_is_reached():
@@ -767,8 +774,21 @@ def _nx_host(files, groups=HOST_GROUPS, nginx_v="nginx version: nginx/1.26.3\nbu
         "_pqc_nx_active": {"rc": 0, "stdout": active + "\n"},
         "_pqc_nx_dump": {"rc": 0, "stdout": _dump(files)},
     })
+    dropin_text = over.get("dropin_text")
+    variables["_pqc_nx_dropin_stat"] = {"stat": {"exists": True, "isreg": True, "islnk": False}
+                                        if dropin_text is not None else {"exists": False}}
+    variables["_pqc_nx_dropin_text"] = {"content": _b64(dropin_text)} if dropin_text is not None else {"skipped": True}
     variables.update(_render(NX / "tasks" / "main.yml", "Keep only the requested groups the host lists", variables))
     variables.update(_render(NX / "tasks" / "read_config.yml", "Work out what has to change", variables))
+    plan = variables["_pqc_nx_plan"]
+    missing = over.get("missing_on_host", [])
+    symlinks = over.get("symlinks", {})
+    variables["_pqc_nx_file_stat"] = {"results": [
+        {"item": f, "stat": {"exists": f not in missing, "isreg": f not in symlinks, "islnk": f in symlinks}}
+        for f in plan["files"]]}
+    variables["_pqc_nx_realpath"] = {"results": [
+        {"item": f, "rc": 0, "stdout": symlinks.get(f, f) + "\n"} for f in sorted({e["file"] for e in plan["edits"]})]}
+    variables.update(_render(NX / "tasks" / "main.yml", "Note the files that must not be touched", variables))
     blocked = _render(NX / "tasks" / "main.yml", "List what stops the change, if anything", variables)
     variables.update(blocked)
     return variables
@@ -843,3 +863,363 @@ def test_rendered_nginx_measure_and_result():
                            _pqc_nx_backup_dir="/var/lib/aac-pqc/nginx-tls-20260101T000000"))["pqc_remediation_result"]
     assert planned["changed"] is False and planned["backup"] == "" and planned["after"]["dropin"] == ""
     assert planned["after"]["listener"] == planned["before"]["listener"]
+
+
+# ═══════════════════════════════════════════════════ security review of PR #124
+
+def _holds(path, task, variables):
+    """Each condition of an assert task and whether it holds, evaluated by Ansible."""
+    return _render(path, task, variables)
+
+
+def _refused(path, task, variables):
+    return sorted(c for c, ok in _holds(path, task, variables).items() if ok is not True)
+
+
+# ── 1. the drop-in path ──────────────────────────────────────────────────────
+
+HTTP_SETS_BOTH = MAIN_CLEAN.replace(
+    "    include /etc/nginx/mime.types;",
+    "    ssl_protocols TLSv1.3 TLSv1.2;\n    ssl_ecdh_curve %s;" % GROUPS)
+
+
+def test_dropin_existence_comes_from_the_stat_not_from_the_nginx_output():
+    content = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN)])["dropin_content"]
+    # the output claims a drop-in; the host says there is none
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), (DROPIN, content)])
+    assert plan["dropin_exists"] is False and plan["dropin_managed"] is False
+    assert plan["dropin_changed"] is True                        # it still has to be written
+    # the output shows none; the host has the role's file
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN)], state=_managed(content))
+    assert plan["dropin_exists"] is True and plan["dropin_managed"] is True and plan["changes"] is False
+
+
+@pytest.mark.parametrize("main", [MAIN_CLEAN, HTTP_SETS_BOTH], ids=["would_overwrite", "would_remove"])
+def test_a_file_the_role_did_not_write_is_never_overwritten_or_removed(main):
+    foreign = {"exists": True, "regular": True, "text": "ssl_session_cache shared:SSL:10m;\n"}
+    plan = _plan([("/etc/nginx/nginx.conf", main)], state=foreign)
+    assert plan["blocked"] and "was not written by this role" in plan["blocked"]
+    assert plan["changes"] is False and plan["dropin_changed"] is False and plan["dropin_managed"] is False
+    assert plan["dropin_wanted"] is False and plan["edits"] == []
+
+
+@pytest.mark.parametrize("main", [MAIN_CLEAN, HTTP_SETS_BOTH], ids=["would_overwrite", "would_remove"])
+def test_a_symlink_or_directory_at_the_dropin_path_is_blocked(main):
+    plan = _plan([("/etc/nginx/nginx.conf", main)], state={"exists": True, "regular": False, "text": ""})
+    assert plan["blocked"] and "not a regular file" in plan["blocked"] and plan["changes"] is False
+
+
+def test_only_the_roles_own_file_is_planned_for_removal():
+    own = plugin.MANAGED_HEADER + " Do not edit: the role rewrites this file.\nssl_protocols TLSv1.3;\n"
+    plan = _plan([("/etc/nginx/nginx.conf", HTTP_SETS_BOTH)], state=_managed(own))
+    assert plan["blocked"] is None and plan["dropin_wanted"] is False
+    assert plan["dropin_managed"] is True and plan["dropin_changed"] is True and plan["changes"] is True
+
+
+def test_the_include_match_is_required_even_when_the_dropin_would_carry_nothing():
+    """Before the fix the http-include check ran only when the drop-in had directives,
+    so a caller-chosen path with no directives to write went on to be removed."""
+    main = HTTP_SETS_BOTH.replace("    include /etc/nginx/conf.d/*.conf;\n", "")
+    own = plugin.MANAGED_HEADER + "\n"
+    for state in (None, _managed(own)):
+        plan = _plan([("/etc/nginx/nginx.conf", main)], state=state)
+        assert plan["blocked"] and "include" in plan["blocked"] and plan["changes"] is False
+
+
+@pytest.mark.parametrize("dropin", [
+    "/etc/nginx/conf.d/../../shadow.conf",
+    "/etc/nginx/conf.d/../../../root/.ssh/x.conf",
+    "/etc/nginx/./conf.d/x.conf",
+    "/etc/nginx//conf.d/x.conf",
+    "/etc/nginxevil/conf.d/x.conf",
+    "/etc/cron.d/x.conf",
+    "/etc/nginx/conf.d/x.conf\n",
+    "/etc/nginx/conf.d/x",
+    "conf.d/x.conf",
+    "",
+])
+def test_a_dropin_path_that_is_not_a_normalised_conf_file_below_etc_nginx_is_blocked(dropin):
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN.replace("/etc/nginx/conf.d/*.conf", "/etc/*/*.conf"))],
+                 dropin=dropin, state=_managed(plugin.MANAGED_HEADER + "\n"))
+    assert plan["blocked"] and plan["changes"] is False and plan["dropin_wanted"] is False
+
+
+def test_the_configuration_root_is_fixed_not_a_variable():
+    for path in sorted(NX.rglob("*.yml")):
+        assert "config_root" not in path.read_text(), path
+    assert plugin.NGINX_ROOT == "/etc/nginx"
+    read = _tasks(NX / "tasks" / "read_config.yml")
+    plan_call = read[-1]["ansible.builtin.set_fact"]["_pqc_nx_plan"]
+    assert plan_call.count(",") >= 4 and "/etc" not in plan_call        # the root is the filter's default
+
+
+def test_the_dropin_is_read_with_a_stat_that_does_not_follow_links():
+    read = _tasks(NX / "tasks" / "read_config.yml")
+    stat = next(t for t in read if t["name"] == "Read what is at the drop-in path")
+    assert stat["ansible.builtin.stat"] == {"path": "{{ pqc_nginx_tls_dropin }}", "follow": False}
+    slurp = next(t for t in read if t["name"] == "Read the drop-in when it is a regular file")
+    assert any("islnk" in c for c in slurp["when"]) and any("isreg" in c for c in slurp["when"])
+
+
+def test_the_dropin_is_removed_only_when_it_is_the_roles_file_and_already_backed_up():
+    block, _ = _apply_block(NX)
+    names = _names(block)
+    remove = block[names.index("Remove the drop-in when the operator's http block sets both directives")]
+    assert remove["when"] == [
+        "not _pqc_nx_plan_before.dropin_wanted",
+        "_pqc_nx_plan_before.dropin_managed",
+        "pqc_nginx_tls_dropin in _pqc_nx_backup_files",
+        "_pqc_nx_backed_up | default(false)",
+    ]
+    assert names.index("Back up each file that will be touched") < names.index(remove["name"])
+    # the backup list takes the drop-in whenever it is the role's file, wanted or not
+    main = (NX / "tasks" / "main.yml").read_text()
+    assert "([pqc_nginx_tls_dropin] if _pqc_nx_plan.dropin_managed | default(false) else [])" in main
+
+
+@pytest.mark.parametrize("variable,value", [
+    ("pqc_nginx_tls_dropin", "/etc/nginx/conf.d/../../shadow.conf"),
+    ("pqc_nginx_tls_dropin", "/etc/nginx/conf.d/.hidden.conf"),
+    ("pqc_nginx_tls_dropin", "/etc/nginx//x.conf"),
+    ("pqc_nginx_tls_dropin", "/etc/passwd.conf"),
+    ("pqc_nginx_tls_dropin", "/etc/nginx/conf.d/x.conf\n"),
+    ("pqc_nginx_tls_backup_root", "/var/lib/../../etc"),
+    ("pqc_nginx_tls_backup_root", "/var/lib/aac-pqc\n"),
+    ("pqc_nginx_tls_service", "--now"),
+    ("pqc_nginx_tls_service", "-H"),
+    ("pqc_nginx_tls_service", "nginx\n"),
+    ("pqc_nginx_tls_verify_host", "-proxy"),
+    ("pqc_nginx_tls_verify_servername", "-keylogfile"),
+    ("pqc_nginx_tls_groups", ["-CAfile", "X25519"]),
+    ("pqc_nginx_tls_groups", ["X25519MLKEM768\n"]),
+    ("pqc_nginx_tls_verify_port", "443 -x"),
+])
+def test_nginx_role_refuses_values_that_could_leave_the_root_or_be_read_as_options(variable, value):
+    variables = dict(NX_DEFAULTS)
+    assert _refused(NX / "tasks" / "main.yml", "Refuse values that are not plain names", variables) == []
+    variables[variable] = value
+    assert _refused(NX / "tasks" / "main.yml", "Refuse values that are not plain names", variables), (variable, value)
+
+
+# ── 2. edit targets and the nginx -T output ──────────────────────────────────
+
+CONFLICT = "server {\n    listen 8443 ssl;\n    ssl_protocols TLSv1.2;\n}\n"
+
+
+@pytest.mark.parametrize("path,pattern,expected", [
+    ("/etc/nginx/conf.d/site.conf", "/etc/nginx/conf.d/*.conf", True),
+    ("/etc/nginx/conf.d/sub/site.conf", "/etc/nginx/conf.d/*.conf", False),      # `*` does not cross `/`
+    ("/etc/nginx/conf.d/../../ssh/sshd.conf", "/etc/nginx/conf.d/*.conf", False),
+    ("/etc/nginx/sites/a/tls.conf", "/etc/nginx/sites/*/tls.conf", True),
+    ("/etc/nginx/mime.types", "/etc/nginx/mime.types", True),
+    ("/etc/nginx/conf.d/site.conf", "/etc/nginx/*", False),
+])
+def test_includes_match_per_path_segment(path, pattern, expected):
+    assert plugin._glob_match(path, pattern) is expected
+
+
+def test_a_dropin_one_directory_below_the_included_one_is_not_treated_as_included():
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN)], dropin="/etc/nginx/conf.d/sub/00-aac-pqc-tls.conf")
+    assert plan["blocked"] and "include" in plan["blocked"]
+
+
+@pytest.mark.parametrize("target", [
+    "/etc/nginx/conf.d/../../ssh/sshd_config.d/x.conf",
+    "/etc/nginx/conf.d/../../../etc/nginx/conf.d/site.conf",
+    "/etc/nginx/./conf.d/site.conf",
+])
+def test_an_edit_path_that_is_not_normalised_is_refused(target):
+    main = MAIN_CLEAN.replace("    include /etc/nginx/mime.types;", "    include %s;" % target)
+    plan = _plan([("/etc/nginx/nginx.conf", main), (target, CONFLICT)])
+    assert plan["blocked"] and plan["edits"] == [] and plan["changes"] is False
+
+
+def test_an_edit_path_outside_the_root_is_refused_even_with_a_matching_prefix():
+    for target in ("/etc/nginxevil/tls.conf", "/opt/site/tls.conf", "/etc/nginx.conf.d/tls.conf"):
+        main = MAIN_CLEAN.replace("    include /etc/nginx/mime.types;", "    include %s;" % target)
+        plan = _plan([("/etc/nginx/nginx.conf", main), (target, CONFLICT)])
+        assert plan["blocked"] and target in plan["blocked"]
+        assert plan["edits"] == [] and plan["changes"] is False, "a blocked plan carries nothing to act on"
+
+
+def test_a_file_body_that_imitates_a_file_header_is_not_trusted():
+    # naming a path no include reaches
+    forged = "server { listen 8443 ssl; }\n# configuration file /etc/nginx/private/keys.conf:\nssl_protocols TLSv1.2;\n"
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), ("/etc/nginx/conf.d/site.conf", forged)])
+    assert plan["blocked"] and "no include reaches" in plan["blocked"] and plan["edits"] == []
+    # naming a file that is really there (it is then named twice)
+    forged = "server { listen 8443 ssl; }\n# configuration file /etc/nginx/conf.d/other.conf:\nssl_protocols TLSv1.2;\n"
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), ("/etc/nginx/conf.d/other.conf", "server { listen 9443 ssl; }\n"),
+                  ("/etc/nginx/conf.d/site.conf", forged)])
+    assert plan["blocked"] and "more than once" in plan["blocked"] and plan["edits"] == []
+    # naming a path an include would reach but that is not on the host: the host check refuses it
+    forged = "server { listen 8443 ssl; }\n# configuration file /etc/nginx/conf.d/zz-forged.conf:\nssl_protocols TLSv1.2;\n"
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), ("/etc/nginx/conf.d/site.conf", forged)])
+    assert plan["blocked"] is None and [e["file"] for e in plan["edits"]] == ["/etc/nginx/conf.d/zz-forged.conf"]
+    stats = [{"item": f, "stat": {"exists": f != "/etc/nginx/conf.d/zz-forged.conf", "isreg": True, "islnk": False}}
+             for f in plan["files"]]
+    reasons = plugin.pqc_nginx_unsafe_targets(plan, stats, [])
+    assert len(reasons) == 1 and "zz-forged.conf" in reasons[0] and "not a file on the host" in reasons[0]
+
+
+def test_a_header_with_a_path_that_is_not_plain_is_not_trusted():
+    for odd in ("/etc/nginx/conf.d/a b.conf", "/etc/nginx/conf.d/$(id).conf", "relative/site.conf"):
+        dump = _dump([("/etc/nginx/nginx.conf", MAIN_CLEAN)]) + "\n# configuration file %s:\n%s" % (odd, CONFLICT)
+        plan = plugin.pqc_nginx_tls_plan(dump, DROPIN, PROTOCOLS, GROUPS)
+        assert plan["blocked"] and plan["edits"] == []
+
+
+def _edit_plan():
+    plan = _plan([("/etc/nginx/nginx.conf", MAIN_CLEAN), ("/etc/nginx/conf.d/site.conf", CONFLICT)])
+    assert [e["file"] for e in plan["edits"]] == ["/etc/nginx/conf.d/site.conf"]
+    return plan
+
+
+def _stats(plan, **override):
+    return [{"item": f, "stat": dict({"exists": True, "isreg": True, "islnk": False},
+                                     **(override if f.endswith("site.conf") else {}))} for f in plan["files"]]
+
+
+def test_edit_targets_are_verified_on_the_host():
+    plan = _edit_plan()
+    site = "/etc/nginx/conf.d/site.conf"
+    real = [{"item": site, "rc": 0, "stdout": site + "\n"}]
+    assert plugin.pqc_nginx_unsafe_targets(plan, _stats(plan), real) == []
+
+    (reason,) = plugin.pqc_nginx_unsafe_targets(plan, _stats(plan, isreg=False, islnk=True), real)
+    assert "not a regular file" in reason
+    (reason,) = plugin.pqc_nginx_unsafe_targets(plan, _stats(plan, isreg=False), real)      # a directory, a device
+    assert "not a regular file" in reason
+    # a symlinked directory above the file: the file itself looks regular
+    elsewhere = [{"item": site, "rc": 0, "stdout": "/etc/ssh/sshd_config.d/site.conf\n"}]
+    (reason,) = plugin.pqc_nginx_unsafe_targets(plan, _stats(plan), elsewhere)
+    assert "resolves to /etc/ssh/sshd_config.d/site.conf" in reason
+    (reason,) = plugin.pqc_nginx_unsafe_targets(plan, _stats(plan), [{"item": site, "rc": 1, "stdout": ""}])
+    assert "could not be read" in reason
+    # no answer is not a yes
+    (reason,) = plugin.pqc_nginx_unsafe_targets(plan, _stats(plan), [])
+    assert "could not be read" in reason
+    assert len(plugin.pqc_nginx_unsafe_targets(plan, [], real)) == len(plan["files"])
+    (reason,) = plugin.pqc_nginx_unsafe_targets(plan, _stats(plan, exists=False), real)
+    assert "not a file on the host" in reason
+
+
+def test_the_host_is_asked_before_the_plan_is_kept_or_anything_is_backed_up():
+    main = _tasks(NX / "tasks" / "main.yml")
+    names = _names(main)
+    stat = main[names.index("Read what each file the configuration names is on the host")]
+    assert stat["ansible.builtin.stat"] == {"path": "{{ item }}", "follow": False}
+    assert stat["loop"] == "{{ _pqc_nx_plan.files }}"
+    real = main[names.index("Read the real path of each file that would be edited")]
+    assert _argv(real) == ["realpath", "-e", "--", "{{ item }}"]
+    order = [stat["name"], real["name"], "Note the files that must not be touched",
+             "Keep the plan made before any change", "List what stops the change, if anything",
+             "Stop when the change cannot be made", "Apply the change"]
+    positions = [names.index(n) for n in order]
+    assert positions == sorted(positions)
+    blocked = main[names.index("List what stops the change, if anything")]["ansible.builtin.set_fact"]["_pqc_nx_blocked"]
+    assert "_pqc_nx_unsafe | join('; ')" in blocked
+
+
+def test_rendered_unsafe_edit_target_stops_the_role_even_with_override():
+    files = [("/etc/nginx/nginx.conf", MAIN_CLEAN), ("/etc/nginx/conf.d/site.conf", CONFLICT)]
+    site = "/etc/nginx/conf.d/site.conf"
+    assert _nx_host(files, pqc_nginx_tls_override_existing=True)["_pqc_nx_blocked"] == []
+    (reason,) = _nx_host(files, pqc_nginx_tls_override_existing=True,
+                         symlinks={site: "/etc/ssh/sshd_config.d/site.conf"})["_pqc_nx_blocked"]
+    assert "not a regular file" in reason
+    (reason,) = _nx_host(files, pqc_nginx_tls_override_existing=True, missing_on_host=[site])["_pqc_nx_blocked"]
+    assert "not a file on the host" in reason
+    # a foreign file at the drop-in path, through the role's own expressions
+    (reason,) = _nx_host([("/etc/nginx/nginx.conf", MAIN_CLEAN)], dropin_text="keepalive_timeout 5;\n")["_pqc_nx_blocked"]
+    assert "was not written by this role" in reason
+
+
+# ── 3. the rollback timer is disarmed only on a proven restore ───────────────
+
+def test_crypto_policy_rescue_disarms_only_after_the_restore_is_read_back():
+    _, rescue = _apply_block(CP)
+    names = _names(rescue)
+    order = ["Restore the previous crypto-policy", "Read the policy after the restore",
+             "Note whether the previous policy is proven to be back", "Disarm the rollback timer",
+             "Publish the rolled-back result", "Fail after the rollback"]
+    positions = [names.index(n) for n in order]
+    assert positions == sorted(positions)
+    disarm = rescue[names.index("Disarm the rollback timer")]
+    assert disarm["when"] == "_pqc_cp_restore_ok | bool"
+    assert names.count("Disarm the rollback timer") == 1
+    show = rescue[names.index("Read the policy after the restore")]
+    assert _argv(show) == ["update-crypto-policies", "--show"] and show["ignore_unreachable"] is True
+    message = rescue[-1]["ansible.builtin.fail"]["msg"]
+    assert "LEFT ARMED" in message and "_pqc_cp_restore_ok" in message
+    publish = rescue[names.index("Publish the rolled-back result")]
+    assert publish["vars"]["_pqc_cp_restored"]["timer_left_armed"] == "{{ not (_pqc_cp_restore_ok | bool) }}"
+
+
+@pytest.mark.parametrize("restore,show,expected", [
+    ({"rc": 0}, {"rc": 0, "stdout": "DEFAULT\n"}, True),
+    ({"rc": 1}, {"rc": 0, "stdout": "DEFAULT\n"}, False),              # the restore command failed
+    ({"rc": 0}, {"rc": 0, "stdout": "DEFAULT:PQ\n"}, False),           # it "succeeded" but the policy is not back
+    ({"rc": 0}, {"rc": 1, "stdout": ""}, False),                       # the policy could not be read
+    ({"unreachable": True}, {"unreachable": True}, False),             # the host cannot be reached
+    ({"rc": 0}, {"unreachable": True}, False),
+    ({"rc": 0}, {"rc": 0, "stdout": ""}, False),
+], ids=["restored", "restore_failed", "policy_not_back", "show_failed", "unreachable", "show_unreachable", "empty"])
+def test_rendered_restore_is_proven_only_by_a_successful_restore_and_a_matching_read(restore, show, expected):
+    out = _render(CP / "tasks" / "apply.yml", "Note whether the previous policy is proven to be back",
+                  {"_pqc_cp_restore": restore, "_pqc_cp_restore_show": show, "_pqc_cp_before": {"policy": "DEFAULT"}})
+    assert out["_pqc_cp_restore_ok"] is expected
+
+
+# ── 4. names that reach a root command ───────────────────────────────────────
+
+CP_DEFAULTS = yaml.safe_load((CP / "defaults" / "main.yml").read_text())
+
+
+@pytest.mark.parametrize("variable,value", [
+    ("pqc_crypto_policy_restart_services", ["-M", "sshd"]),
+    ("pqc_crypto_policy_restart_services", ["--now"]),
+    ("pqc_crypto_policy_restart_services", ["--host=attacker.example", "sshd"]),
+    ("pqc_crypto_policy_restart_services", ["sshd\n"]),
+    ("pqc_crypto_policy_restart_services", ["sshd; reboot"]),
+    ("pqc_crypto_policy_restart_services", [".sshd"]),
+    ("pqc_crypto_policy_rollback_unit", "-x"),
+    ("pqc_crypto_policy_rollback_unit", "--property=ExecStart=/bin/sh"),
+    ("pqc_crypto_policy_rollback_unit", "unit\n"),
+    ("pqc_crypto_policy_rollback_unit", "a b"),
+    ("pqc_crypto_policy_rollback_seconds", "300 --on-boot=1"),
+    ("pqc_crypto_policy_rollback_seconds", "300\n"),
+])
+def test_crypto_policy_role_refuses_names_that_could_be_read_as_options(variable, value):
+    variables = dict(CP_DEFAULTS)
+    assert _refused(CP / "tasks" / "main.yml", "Refuse values that are not plain names", variables) == []
+    variables[variable] = value
+    assert _refused(CP / "tasks" / "main.yml", "Refuse values that are not plain names", variables), (variable, value)
+
+
+def test_crypto_policy_accepts_ordinary_unit_names():
+    variables = dict(CP_DEFAULTS, pqc_crypto_policy_restart_services=["sshd", "nginx.service", "getty@tty1", "php8-fpm"])
+    assert _refused(CP / "tasks" / "main.yml", "Refuse values that are not plain names", variables) == []
+
+
+def test_every_systemctl_command_ends_its_options_before_a_name():
+    for path in _all_task_files():
+        for task in _walk(_tasks(path)):
+            if "ansible.builtin.command" not in task:
+                continue
+            argv = _argv(task)
+            flat = " ".join(argv)
+            if isinstance(argv, list) and argv[0] == "systemctl":
+                assert argv[2] == "--", f"{path.name}: {task['name']}"
+            for inner in re.findall(r"systemctl [a-z-]+ (\S+)", flat if argv[0] != "systemctl" else ""):
+                assert inner == "--", f"{path.name}: {task['name']}"
+            if isinstance(argv, list) and argv[0] == "realpath":
+                assert "--" in argv
+
+
+def test_group_and_policy_names_cannot_start_with_a_dash_or_end_with_a_newline():
+    assert plugin.pqc_tls_groups_plan(["-CAfile", "X25519"], HOST_GROUPS)["blocked"]
+    assert plugin.pqc_tls_groups_plan(["X25519MLKEM768\n", "X25519"], HOST_GROUPS)["blocked"]
+    assert "-evil" not in plugin.pqc_tls_groups_plan(REQUESTED, "-evil:" + HOST_GROUPS)["offered"]
+    assert plugin.pqc_crypto_policy_plan("-DEFAULT", "9.7", True)["action"] == "blocked"
+    assert not plugin.POLICY_RE.match("DEFAULT\n") and not plugin.GROUP_RE.match("X25519\n")

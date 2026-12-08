@@ -20,7 +20,7 @@
           - -c
           - >-
             update-crypto-policies --set {{ _pqc_cp_before.policy }}{{
-            ('; systemctl try-restart ' ~ (pqc_crypto_policy_restart_services | join(' ')))
+            ('; systemctl try-restart -- ' ~ (pqc_crypto_policy_restart_services | join(' ')))
             if pqc_crypto_policy_restart_services else '' }}
 
     - name: Set the system-wide crypto-policy
@@ -61,7 +61,7 @@
 
     - name: Disarm the rollback timer
       ansible.builtin.command:
-        argv: [systemctl, stop, "{{ pqc_crypto_policy_rollback_unit }}.timer"]
+        argv: [systemctl, stop, --, "{{ pqc_crypto_policy_rollback_unit }}.timer"]
 
   rescue:
     - name: Keep what failed
@@ -83,10 +83,30 @@
       failed_when: false
       ignore_unreachable: true
 
+    # The timer is the safety net. It is taken away only when the controller has
+    # proof the previous policy is back: the restore command succeeded AND the
+    # host, asked again, reports that policy. Otherwise it stays armed and fires.
+    - name: Read the policy after the restore
+      ansible.builtin.command:
+        argv: [update-crypto-policies, --show]
+      register: _pqc_cp_restore_show
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+      check_mode: false
+
+    - name: Note whether the previous policy is proven to be back
+      ansible.builtin.set_fact:
+        _pqc_cp_restore_ok: >-
+          {{ (_pqc_cp_restore.rc | default(1)) == 0
+             and (_pqc_cp_restore_show.rc | default(1)) == 0
+             and (_pqc_cp_restore_show.stdout | default('') | trim) == _pqc_cp_before.policy }}
+
     - name: Disarm the rollback timer
       ansible.builtin.command:
-        argv: [systemctl, stop, "{{ pqc_crypto_policy_rollback_unit }}.timer"]
-      failed_when: false
+        argv: [systemctl, stop, --, "{{ pqc_crypto_policy_rollback_unit }}.timer"]
+      when: _pqc_cp_restore_ok | bool
+      failed_when: false          # a timer that could not be stopped fires and sets the same previous policy
       ignore_unreachable: true
 
     - name: Publish the rolled-back result
@@ -96,14 +116,19 @@
         _pqc_cp_detail: "{{ _pqc_cp_failure }}"
         _pqc_cp_restored:
           policy: "{{ _pqc_cp_before.policy }}"
-          by_controller: "{{ (_pqc_cp_restore.rc | default(1)) == 0 }}"
+          by_controller: "{{ _pqc_cp_restore_ok | bool }}"
+          timer_left_armed: "{{ not (_pqc_cp_restore_ok | bool) }}"
           host_timer_seconds: "{{ pqc_crypto_policy_rollback_seconds }}"
 
     - name: Fail after the rollback
       ansible.builtin.fail:
         msg: >-
-          The crypto-policy remediation failed on {{ inventory_hostname }} and the previous policy
-          {{ _pqc_cp_before.policy }} was restored
-          ({{ 'by the controller' if (_pqc_cp_restore.rc | default(1)) == 0
-              else 'the controller could not; the timer on the host restores it within '
-                   ~ pqc_crypto_policy_rollback_seconds ~ ' seconds' }}): {{ _pqc_cp_failure }}
+          The crypto-policy remediation failed on {{ inventory_hostname }}.
+          {{ ('The previous policy ' ~ _pqc_cp_before.policy ~ ' was restored by the controller and read back; the rollback timer was disarmed.')
+             if (_pqc_cp_restore_ok | bool)
+             else ('The controller could NOT prove the previous policy ' ~ _pqc_cp_before.policy ~ ' is back (restore rc '
+                   ~ (_pqc_cp_restore.rc | default('none')) ~ ', policy read back: "'
+                   ~ (_pqc_cp_restore_show.stdout | default('') | trim) ~ '"). The rollback timer '
+                   ~ pqc_crypto_policy_rollback_unit ~ ' was LEFT ARMED on the host and restores it within '
+                   ~ pqc_crypto_policy_rollback_seconds ~ ' seconds of the change; check the host after that.') }}
+          Cause: {{ _pqc_cp_failure }}

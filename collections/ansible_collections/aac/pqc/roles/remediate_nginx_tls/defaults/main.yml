@@ -25,7 +25,8 @@ pqc_nginx_tls_keep_classical: true
 # in place (one line each, backed up first), never the file as a whole.
 pqc_nginx_tls_override_existing: false
 
-pqc_nginx_tls_config_root: /etc/nginx
+# The drop-in must be a .conf file below /etc/nginx (the root is fixed, not a
+# variable) that the http block includes.
 pqc_nginx_tls_dropin: /etc/nginx/conf.d/00-aac-pqc-tls.conf
 pqc_nginx_tls_backup_root: /var/lib/aac-pqc
 pqc_nginx_tls_service: nginx

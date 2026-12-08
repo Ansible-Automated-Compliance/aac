@@ -28,9 +28,6 @@ argument_specs:
         type: bool
         default: false
         description: Change directive lines in the operator's own files in place when they set another value.
-      pqc_nginx_tls_config_root:
-        type: str
-        default: /etc/nginx
       pqc_nginx_tls_dropin:
         type: str
         default: /etc/nginx/conf.d/00-aac-pqc-tls.conf

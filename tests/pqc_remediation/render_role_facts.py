@@ -4,7 +4,8 @@ templating engine: no playbook run, no host.
 
 Usage: render_role_facts.py <request.json>
   request.json  {"file": "<task file>", "task": "<task name>", "vars": {...}}
-Prints the rendered set_fact mapping as JSON. The collection's filters are
+Prints the rendered set_fact mapping as JSON; for an assert task, each
+condition and whether it holds. The collection's filters are
 resolved the way a job resolves them, through ANSIBLE_COLLECTIONS_PATH, which
 the caller sets to the repository's collections/ directory.
 """
@@ -49,7 +50,11 @@ def main():
     init_plugin_loader([p for p in os.environ.get("ANSIBLE_COLLECTIONS_PATH", "").split(os.pathsep) if p])
     tasks = yaml.safe_load(open(request["file"]))
     task = next(t for t in _walk(tasks) if t.get("name") == request["task"])
-    body = task.get("ansible.builtin.set_fact") or task["vars"]      # an include's vars are rendered the same way
+    if "ansible.builtin.assert" in task:
+        # each condition is evaluated the way `that` evaluates it; the answer is {condition: bool}
+        body = {c: "{{ (%s) | bool }}" % c for c in task["ansible.builtin.assert"]["that"]}
+    else:
+        body = task.get("ansible.builtin.set_fact") or task["vars"]  # an include's vars are rendered the same way
     variables = dict(request["vars"])
     rendered = Templar(loader=DataLoader(), variables=variables).template(_trusted(body))
     json.dump(rendered, sys.stdout, default=str)

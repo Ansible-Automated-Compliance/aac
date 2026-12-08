@@ -28,11 +28,14 @@
 - name: Refuse values that are not plain names
   ansible.builtin.assert:
     that:
-      - pqc_crypto_policy_rollback_unit is match('^[A-Za-z0-9_-]+$')
-      - (pqc_crypto_policy_rollback_seconds | string) is match('^[0-9]{3,4}$')
+      # A leading letter or digit: a name that starts with `-` would be read as an
+      # option by the root command it reaches. \Z, not $: `$` also matches before
+      # a trailing newline.
+      - pqc_crypto_policy_rollback_unit is match('^[A-Za-z0-9][A-Za-z0-9_-]*\Z')
+      - (pqc_crypto_policy_rollback_seconds | string) is match('^[0-9]{3,4}\Z')
       - (pqc_crypto_policy_rollback_seconds | int) >= 120
       - (pqc_crypto_policy_rollback_seconds | int) <= 3600
-      - pqc_crypto_policy_restart_services | reject('match', '^[A-Za-z0-9@_.-]+$') | list | length == 0
+      - pqc_crypto_policy_restart_services | reject('match', '^[A-Za-z0-9][A-Za-z0-9@_.-]*\Z') | list | length == 0
     fail_msg: "A unit name, service name or the rollback time is not a plain value. Refusing to run."
 
 - name: Read the policy as it is now

@@ -19,6 +19,9 @@ Filters:
   pqc_nginx_versions       nginx version and the OpenSSL it runs with
   pqc_nginx_tls_plan       what a drop-in and in-place edits must change in an
                            nginx configuration (from `nginx -T`)
+  pqc_nginx_unsafe_targets why a file the plan names must not be touched
+                           (missing, not a regular file, a symlink, resolves
+                           outside the configuration root)
   pqc_tls_negotiated_group the group an `openssl s_client` handshake agreed
 """
 from __future__ import annotations
@@ -36,8 +39,13 @@ description:
 """
 
 PREDEFINED_POLICIES = ("LEGACY", "DEFAULT", "FUTURE", "FIPS")
-POLICY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9][A-Za-z0-9_-]*)*$")
-GROUP_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# \Z, not $: `$` also matches before a trailing newline. A leading letter or
+# digit, so a value can never be read as an option by the command it reaches.
+POLICY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9][A-Za-z0-9_-]*)*\Z")
+GROUP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+PATH_RE = re.compile(r"^/[A-Za-z0-9_./-]+\Z")
+NGINX_ROOT = "/etc/nginx"
+MANAGED_HEADER = "# Managed by aac.pqc.remediate_nginx_tls."
 # A name that carries a post-quantum key-encapsulation part. This is naming,
 # not a judgement: it tells a hybrid or pure post-quantum group from a
 # classical one so "keep one classical group" can be honoured.
@@ -279,9 +287,24 @@ def _tokens(text):
             yield text[start:i], line
 
 
-def _walk(path, files, prefix, stack, out, includes, depth=0):
+def _glob_match(path, pattern):
+    """Match like the glob() nginx uses for `include`: `*` never crosses a `/`."""
+    parts, wanted = path.split("/"), pattern.split("/")
+    return len(parts) == len(wanted) and all(fnmatch.fnmatchcase(p, w) for p, w in zip(parts, wanted))
+
+
+def _safe_under(path, root):
+    """A plain absolute path, already normalised, with no `..`, below root."""
+    path = str(path or "")
+    if not PATH_RE.match(path) or ".." in path.split("/"):
+        return False
+    return posixpath.normpath(path) == path and path.startswith(root.rstrip("/") + "/")
+
+
+def _walk(path, files, prefix, stack, out, includes, visited, depth=0):
     if depth > 20:
         raise ValueError("nginx include depth over 20 at %s" % path)
+    visited.add(path)
     statement, first_line = [], None
     for token, line in _tokens(files[path]):
         if token == ";":
@@ -291,8 +314,8 @@ def _walk(path, files, prefix, stack, out, includes, depth=0):
                     pattern = args[0] if args[0].startswith("/") else posixpath.join(prefix, args[0])
                     includes.append({"pattern": pattern, "context": list(stack)})
                     for other in sorted(files):
-                        if other != path and fnmatch.fnmatchcase(other, pattern):
-                            _walk(other, files, prefix, stack, out, includes, depth + 1)
+                        if other != path and _glob_match(other, pattern):
+                            _walk(other, files, prefix, stack, out, includes, visited, depth + 1)
                 else:
                     out.append({"directive": name, "args": args, "file": path,
                                 "line": first_line, "context": list(stack)})
@@ -318,7 +341,7 @@ def _level(context):
     return "other"
 
 
-def pqc_nginx_tls_plan(dump, dropin, protocols, groups_value, config_root="/etc/nginx"):
+def pqc_nginx_tls_plan(dump, dropin, protocols, groups_value, dropin_state=None, config_root=NGINX_ROOT):
     """What must change so every http-context TLS server uses the requested
     protocols and key-exchange groups.
 
@@ -326,22 +349,77 @@ def pqc_nginx_tls_plan(dump, dropin, protocols, groups_value, config_root="/etc/
     dropin        path of the drop-in this role manages
     protocols     list of ssl_protocols parameters
     groups_value  colon-separated group list for ssl_ecdh_curve
+    dropin_state  what a stat of the drop-in path on the host says:
+                  {"exists": bool, "regular": bool, "text": str}. The dump is
+                  never asked whether the drop-in exists.
 
     The drop-in carries a directive only where the operator's files do not set
     it at http level (nginx rejects a duplicate). Lines in the operator's files
     that set a different value, at http or server level, are listed as
     in-place edits: one directive line each, never the file.
+
+    The dump is the operator's files printed one after another behind
+    `# configuration file <path>:` lines, so a file body can imitate such a
+    line. A section is believed only when its path is a plain path, appears
+    once, and is reached from the main file through `include`; the role then
+    checks on the host that each path exists (pqc_nginx_unsafe_targets). A
+    forged line names a path that fails one of those.
     """
-    files = dict(_split_dump(dump))
-    order = [p for p, _ in _split_dump(dump)]
+    state = dict(dropin_state or {})
+    exists = bool(state.get("exists"))
+    text = str(state.get("text") or "")
+    managed = exists and bool(state.get("regular")) and text.startswith(MANAGED_HEADER)
+    result = {
+        "blocked": None, "main": None, "files": [], "dropin": dropin, "dropin_wanted": False,
+        "dropin_directives": [], "dropin_content": "", "dropin_exists": exists,
+        "dropin_managed": managed, "dropin_changed": False, "conflicts": [], "edits": [],
+        "outside_http": [], "changes": False,
+    }
+
+    def block(reason):
+        # nothing a blocked plan carries may be acted on
+        result.update({"blocked": reason, "edits": [], "dropin_wanted": False, "dropin_content": "",
+                       "dropin_changed": False, "changes": False})
+        return result
+
+    sections = _split_dump(dump)
+    order = [p for p, _ in sections]
+    result["files"] = order
     if not order:
-        return {"blocked": "`nginx -T` printed no configuration file", "edits": [], "conflicts": [],
-                "dropin": dropin, "dropin_wanted": False, "dropin_content": "",
-                "dropin_changed": False, "changes": False, "outside_http": []}
+        return block("`nginx -T` printed no configuration file")
+    if not _safe_under(dropin, config_root) or not str(dropin).endswith(".conf"):
+        return block("the drop-in path %s is not a normalised path to a .conf file below %s"
+                     % (dropin, config_root))
+    odd = [p for p in order if not PATH_RE.match(p) or ".." in p.split("/") or posixpath.normpath(p) != p]
+    if odd:
+        return block("`nginx -T` names configuration files that are not plain, normalised paths: %s"
+                     % ", ".join(sorted(set(odd))))
+    repeated = sorted({p for p in order if order.count(p) > 1})
+    if repeated:
+        return block("`nginx -T` names a configuration file more than once (%s); a file body may be "
+                     "imitating a file header, so the output is not trusted" % ", ".join(repeated))
+
+    files = dict(sections)
     main = order[0]
+    result["main"] = main
     prefix = posixpath.dirname(main)
-    occurrences, includes = [], []
-    _walk(main, files, prefix, [], occurrences, includes)
+    occurrences, includes, visited = [], [], set()
+    _walk(main, files, prefix, [], occurrences, includes, visited)
+    unreached = [p for p in order if p not in visited]
+    if unreached:
+        return block("`nginx -T` prints file sections that no include reaches (%s); a file body may be "
+                     "imitating a file header, so the output is not trusted" % ", ".join(unreached))
+
+    # always, whatever the drop-in would carry: the path is acted on either way
+    if not any(i["context"] == ["http"] and _glob_match(dropin, i["pattern"]) for i in includes):
+        return block("no include in the http block matches %s, so the drop-in would not be read; "
+                     "set the drop-in path to one the http block includes" % dropin)
+    if exists and not state.get("regular"):
+        return block("%s exists and is not a regular file (a symlink or a directory); it is not "
+                     "written or removed" % dropin)
+    if exists and not managed:
+        return block("%s exists and was not written by this role (its first line is not the role's "
+                     "header); it is not overwritten or removed" % dropin)
 
     protocols = [str(p) for p in protocols]
     wanted = {
@@ -356,7 +434,7 @@ def pqc_nginx_tls_plan(dump, dropin, protocols, groups_value, config_root="/etc/
             return args != [wanted["ssl_ecdh_curve"]]
         return args[1:] != [wanted["ssl_ecdh_curve"]]          # ssl_conf_command Groups <list>
 
-    in_dropin, http_set, conflicts, outside = [], set(), [], []
+    http_set, conflicts, outside = set(), [], []
     for occ in occurrences:
         name, args = occ["directive"], occ["args"]
         is_conf = name == "ssl_conf_command" and args and args[0].lower() in ("groups", "curves")
@@ -365,7 +443,6 @@ def pqc_nginx_tls_plan(dump, dropin, protocols, groups_value, config_root="/etc/
         key = "ssl_conf_command_groups" if is_conf else name
         level = _level(occ["context"])
         if occ["file"] == dropin:
-            in_dropin.append(key)
             continue
         if level == "other":
             outside.append({"directive": name, "file": occ["file"], "line": occ["line"],
@@ -384,13 +461,9 @@ def pqc_nginx_tls_plan(dump, dropin, protocols, groups_value, config_root="/etc/
     content = ""
     if dropin_directives:
         content = "".join(
-            ["# Managed by aac.pqc.remediate_nginx_tls. Do not edit: the role rewrites this file.\n"]
+            [MANAGED_HEADER + " Do not edit: the role rewrites this file.\n"]
             + ["%s %s;\n" % (d, wanted[d]) for d in dropin_directives])
-    current_dropin = files.get(dropin)
-    dropin_changed = (
-        (current_dropin or "").strip() != content.strip()
-        if dropin_directives else current_dropin is not None
-    )
+    dropin_changed = (text.strip() != content.strip()) if dropin_directives else exists
 
     edits, seen = [], set()
     for conflict in conflicts:
@@ -407,30 +480,56 @@ def pqc_nginx_tls_plan(dump, dropin, protocols, groups_value, config_root="/etc/
         edits.append({"file": conflict["file"], "directive": conflict["directive"],
                       "regexp": regexp, "replace": replace})
 
-    blocked = None
-    root = config_root.rstrip("/") + "/"
-    stray = sorted({e["file"] for e in edits if not e["file"].startswith(root)})
-    if dropin_directives and not any(
-            i["context"] == ["http"] and fnmatch.fnmatchcase(dropin, i["pattern"]) for i in includes):
-        blocked = ("no include in the http block matches %s, so the drop-in would not be read; "
-                   "set the drop-in path to one the http block includes" % dropin)
-    elif stray:
-        blocked = "lines to change are outside %s: %s" % (config_root, ", ".join(stray))
+    result.update({"conflicts": conflicts, "outside_http": outside})
+    stray = sorted({e["file"] for e in edits if not _safe_under(e["file"], config_root)})
+    if stray:
+        return block("lines to change are in files that are not normalised paths below %s: %s"
+                     % (config_root, ", ".join(stray)))
 
-    return {
-        "blocked": blocked,
-        "main": main,
-        "dropin": dropin,
+    result.update({
         "dropin_wanted": bool(dropin_directives),
         "dropin_directives": dropin_directives,
         "dropin_content": content,
-        "dropin_exists": current_dropin is not None,
         "dropin_changed": dropin_changed,
-        "conflicts": conflicts,
         "edits": edits,
-        "outside_http": outside,
         "changes": bool(dropin_changed or edits),
-    }
+    })
+    return result
+
+
+def pqc_nginx_unsafe_targets(plan, stats, realpaths, config_root=NGINX_ROOT):
+    """Why a file the plan names must not be touched; [] when every one is safe.
+
+    plan       result of pqc_nginx_tls_plan
+    stats      results of a stat (follow: false) of every path in plan.files
+    realpaths  results of `realpath -e -- <file>` for every file to be edited
+
+    Every file `nginx -T` named must exist on the host. Every file to be
+    edited must be a regular file, not a symlink, whose real path is the path
+    itself (no symlink in any directory above it) below the configuration root.
+    A file with no result is unsafe: nothing is assumed.
+    """
+    by_stat = {r.get("item"): (r.get("stat") or {}) for r in (stats or []) if isinstance(r, dict)}
+    by_real = {r.get("item"): r for r in (realpaths or []) if isinstance(r, dict)}
+    root = config_root.rstrip("/") + "/"
+    reasons = []
+    for path in plan.get("files") or []:
+        if not by_stat.get(path, {}).get("exists"):
+            reasons.append("%s is named in the `nginx -T` output but is not a file on the host" % path)
+    for path in sorted({e["file"] for e in plan.get("edits") or []}):
+        stat = by_stat.get(path, {})
+        if not stat.get("exists"):
+            continue                                   # reported above
+        if stat.get("islnk") or not stat.get("isreg"):
+            reasons.append("%s is not a regular file (a symlink or a special file); it is not edited" % path)
+            continue
+        real = by_real.get(path) or {}
+        resolved = str(real.get("stdout") or "").strip()
+        if real.get("rc") != 0 or not resolved:
+            reasons.append("the real path of %s could not be read; it is not edited" % path)
+        elif resolved != path or not resolved.startswith(root):
+            reasons.append("%s resolves to %s through a symlink; it is not edited" % (path, resolved))
+    return reasons
 
 
 def pqc_tls_negotiated_group(s_client_output):
@@ -461,5 +560,6 @@ class FilterModule(object):
             "pqc_tls_groups_plan": pqc_tls_groups_plan,
             "pqc_nginx_versions": pqc_nginx_versions,
             "pqc_nginx_tls_plan": pqc_nginx_tls_plan,
+            "pqc_nginx_unsafe_targets": pqc_nginx_unsafe_targets,
             "pqc_tls_negotiated_group": pqc_tls_negotiated_group,
         }

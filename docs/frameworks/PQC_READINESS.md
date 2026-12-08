@@ -1,6 +1,6 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.2
+**Version:** v1.3
 **Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -329,7 +329,12 @@ Rules both roles keep:
   sets the previous policy and restarts the same services. The role then sets the policy,
   restarts `sshd`, drops its connection and must reach the host over a new one, verify, and only
   then disarm the timer. A failure the controller can see restores the previous policy at once; a
-  host the controller can no longer reach restores itself when the timer fires.
+  host the controller can no longer reach restores itself when the timer fires. After a failure
+  the timer is disarmed only when the restore command succeeded and the policy, read again, is the
+  previous one. Otherwise it is left armed, and the failure message and the result
+  (`restored.timer_left_armed`) say so.
+- **Names that reach a root command** (the services, the timer unit) must start with a letter or
+  digit, and every `systemctl` call ends its options with `--` before a name.
 
 Red Hat's RHEL 9 procedure text in section 4.6 names "the TEST-PQ cryptographic subpolicy" while
 its command and section 4.1.2 use `PQ`; the role follows the command and the release notes.
@@ -353,6 +358,18 @@ its command and section 4.1.2 use `PQ`; the role follows the command and the rel
 - **One classical group stays** (`pqc_nginx_tls_keep_classical: true`) so clients without ML-KEM
   still connect. nginx's documentation also asks for the curves of ECDSA certificates to be in
   the list, which is why two NIST curves are in the default.
+- **Paths.** The configuration root is `/etc/nginx` and is not a variable. The drop-in path
+  (`pqc_nginx_tls_dropin`) must be a normalised path to a `.conf` file below it that an `include`
+  of the http block matches (matched per path segment, as nginx's glob does); this is checked
+  whatever the drop-in would carry. Whether a file is already there is read with a stat of the
+  path. A file there that does not start with the role's own header, a symlink or a directory
+  stops the job: the role overwrites and removes only the file it wrote, and backs it up first.
+- **The `nginx -T` output is not trusted by itself.** It is the operator's files printed behind
+  `# configuration file <path>:` lines, which a file body can imitate. A section is believed only
+  when its path is plain and normalised, appears once and is reached from the main file through
+  `include`; every path it names must exist on the host; and a file to be edited must be a
+  regular file, not a symlink, whose real path (`realpath -e`) is the path itself below
+  `/etc/nginx`. Anything else stops the job before a backup is made.
 - **A drop-in, not a rewrite.** The role writes `/etc/nginx/conf.d/00-aac-pqc-tls.conf` in the
   http context. It reads `nginx -T` first and works out, per directive, where the operator's own
   files set it: a directive already set at http level is left out of the drop-in (nginx rejects a
