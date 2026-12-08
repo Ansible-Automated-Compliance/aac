@@ -1,6 +1,6 @@
 # ServiceNow and the PQC path: CMDB join and change gate
 
-**Version:** v1.1
+**Version:** v1.2
 **Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -98,6 +98,8 @@ as extra variables) or from the vault. In `site_config.yml`:
 
 ```yaml
 snow_instance: "<instance>.service-now.com"
+snow_instance_allowlist:
+  - "<instance>.service-now.com"
 snow_username: "{{ vault_snow_username }}"
 snow_password: "{{ vault_snow_password }}"
 ```
@@ -109,10 +111,11 @@ by default). The join report needs no write role. The database password is
 Two checks protect the ServiceNow password:
 
 - `snow_instance` is checked before any request is sent. It must be a bare lower-case host name
-  (no scheme, path, port, user, query or fragment) that matches `<name>.service-now.com`. A site
-  whose instance has another name lists it in `snow_instance_allowlist` in
-  `ansible/vars/site_config.yml`. The allowlist is read from that file only; a variable of the
-  same name passed at launch is ignored.
+  (no scheme, path, port, user, query or fragment) and an exact entry in `snow_instance_allowlist`
+  in `ansible/vars/site_config.yml`. The operator lists their instance there. There is no wildcard
+  for `service-now.com`, because anyone can own a tenant under that domain. The list is read from
+  the file only; a variable of the same name passed at launch is ignored. When the file or the
+  list is missing or empty, the job stops.
 - The instance certificate is always verified. There is no variable that turns verification off.
 
 The execution environment needs the certified `servicenow.itsm` collection; it is now listed in
@@ -139,6 +142,20 @@ status `open` and phase `approved`. No such row, another host's record, another 
 closed or rejected record, or a record with no approval all stop the play before anything changes
 on the host.
 
+The gate reaches the database the way the evidence store does (`aac_store_results` and the report
+playbooks): `pg_host`, `pg_port`, `pg_user`, `pg_db`, `pg_ssl_mode` and `pg_password` or
+`compliance_db_password`. Before it connects, it compares the host and port with
+`ansible/vars/site_config.yml` when that file exists (`scripts/check_site_db_target.py`) and stops
+if they differ or cannot be read from the file, so a launch-time variable cannot point the gate at
+another database. Where the project checkout has no site configuration file there is nothing to
+compare against, and the gate connects as the store does.
+
+Known limit, shared with every evidence reader and writer: the product has no read-only database
+role (readers connect as `pg_user`, `postgres` unless the site sets another) and no setting for the
+database server's certificate (`pg_ssl_mode` defaults to `prefer`, which encrypts when the server
+offers it and does not authenticate the server). The gate uses those settings as they are. A site
+that sets `pg_user` to a read-only role and `pg_ssl_mode` to `verify-full` gets both in the gate.
+
 **Approval recording is not implemented yet.** `patch_change_record.yml` writes phase `opened` and
 `closed`. Nothing in the product writes an approval to the record; the patch workflow relies on
 its approval node alone. Until a step records `phase = 'approved'`, the gate stops every PQC
@@ -164,8 +181,8 @@ selected, so a ServiceNow change request is not opened or polled by this release
 | Item | Status |
 |---|---|
 | Join logic: matching, case, key order, ambiguity both ways, both one-sided lists, unknown lifecycle fields, CSV, CLI | Tested with pytest on constructed fixtures (`tests/fixtures/servicenow_cmdb_ci_server.json`, `tests/fixtures/pqc_compliance_results_rows.json`) |
-| Change gate | Run in the test suite: `ansible-playbook` executes the task file on localhost against constructed change records, with a stand-in for the database module that applies the query's own host, kind and id arguments. Only an open, approved `pqc_change` record for the host lets the following task run; a caller-supplied verdict changes nothing |
-| Report playbook | Run in the test suite on localhost with stand-ins for the ServiceNow and database modules that return the fixtures: one full run to the written report, and runs showing that a bad instance name, a launch-time allowlist, and launch-time report paths stop the job before any request. Also static tests and `ansible-playbook --syntax-check` with the real collections installed. Not run as an AAP job |
+| Change gate | Run in the test suite: `ansible-playbook` executes the task file on localhost against constructed change records, with a stand-in for the database module that applies the query's own host, kind and id arguments. Only an open, approved `pqc_change` record for the host lets the following task run; a caller-supplied verdict, or a launch-time variable named like the stored result, changes nothing; a database host or port other than the site's stops the gate before it connects |
+| Report playbook | Run in the test suite on localhost with stand-ins for the ServiceNow and database modules that return the fixtures: one full run to the written report, and runs showing that an instance that is not in the site allowlist (including another `service-now.com` tenant), a missing or empty allowlist, a launch-time allowlist, and launch-time report paths stop the job before any request. The runs use a copy of the shipped files with their own site configuration. Also static tests and `ansible-playbook --syntax-check` with the real collections installed. Not run as an AAP job |
 | CMDB read against a ServiceNow instance | Not run. The fixtures are constructed from the documented record shape, not captured from an instance |
 | Read of stored PQC rows from PostgreSQL | Not run against a database |
 | `patch_change_record.yml` with `kind: pqc_change` | Static tests and syntax check. Not run as a job |

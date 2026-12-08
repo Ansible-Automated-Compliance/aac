@@ -210,6 +210,12 @@ pg_user: "postgres"
 # aac_evidence_writer_user: "compliance_writer"
 # pg_password — stored in ansible/vars/vault_secrets.yml (never here)
 
+# ─── ServiceNow (PQC CMDB join report) ────────────────────────────────────────
+# The exact instance host names the report may send the ServiceNow credential
+# to. Read from this file only. Empty or missing: the report stops.
+# snow_instance_allowlist:
+#   - "<instance>.service-now.com"
+
 # ─── Grafana ──────────────────────────────────────────────────────────────────
 grafana_host: "{{ aac_host }}"
 grafana_url: "http://{{ aac_host }}:3000"

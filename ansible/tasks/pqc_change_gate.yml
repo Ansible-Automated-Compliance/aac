@@ -32,12 +32,23 @@
 # step records phase = 'approved', this gate stops every PQC remediation. That
 # is deliberate: it fails closed instead of trusting a variable.
 #
+# The database is reached the way the product's evidence store reaches it
+# (the aac_store_results role and the report playbooks): pg_host, pg_port,
+# pg_user, pg_db, pg_ssl_mode and pg_password / compliance_db_password. Before
+# connecting, the host and port are compared with ansible/vars/site_config.yml
+# when that file exists, so a launch-time variable cannot point the gate at
+# another database. The product has no read-only database role and no
+# server-certificate setting today; that limit is shared with every evidence
+# reader and is not worked around here.
+#
+# The checks are task failures (a command's exit code and failed_when on the
+# query's own result), not asserts on a registered variable, because a
+# launch-time variable with the same name would replace a registered result.
+#
 # Inputs
 #   pqc_change_ref   the change record id; defaults to patch_ticket_id, which
 #                    the open step publishes. Either way the record is only
 #                    accepted when it is bound to this host and this kind.
-#   pg_host, compliance_db_port, compliance_db_password
-#                    the same connection patch_change_record.yml uses.
 
 - name: PQC change gate | require a numeric change reference
   ansible.builtin.assert:
@@ -53,60 +64,66 @@
   become: false
   any_errors_fatal: true
 
-- name: PQC change gate | read the stored change record for this host
-  community.postgresql.postgresql_query:
-    login_host: "{{ pg_host | mandatory }}"
-    login_port: "{{ compliance_db_port | default(5432) }}"
-    login_user: "postgres"
-    login_password: "{{ compliance_db_password }}"
-    login_db: "compliance"
-    query: |
-      SELECT id, hostname, incident_type, status, phase
-        FROM helpdesk_tickets
-       WHERE id = %(id)s
-         AND hostname = %(host)s
-         AND incident_type = %(kind)s
-    named_args:
-      id: "{{ _pqc_change_ref | int }}"
-      host: "{{ inventory_hostname }}"
-      kind: "pqc_change"
-  vars: *pqc_change_ref
-  register: pqc_change_record_read
+- name: PQC change gate | the database must be the one in the site configuration
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../scripts/check_site_db_target.py"
+      - --site-config
+      - "{{ playbook_dir }}/../vars/site_config.yml"
+      - --host
+      - "{{ pg_host | mandatory }}"
+      - --port
+      - "{{ pg_port | default(5432) }}"
   delegate_to: localhost
   become: false
   changed_when: false
   any_errors_fatal: true
 
-- name: PQC change gate | refuse to remediate without an open, approved record for this host
-  ansible.builtin.assert:
-    that:
-      - pqc_change_record_read is not skipped
-      - pqc_change_record_read is not failed
-      - pqc_change_record_read.query_result is defined
-      - pqc_change_record_read.query_result | length == 1
-      - pqc_change_record_read.query_result[0].id | string == _pqc_change_ref
-      - pqc_change_record_read.query_result[0].hostname == inventory_hostname
-      - pqc_change_record_read.query_result[0].incident_type == 'pqc_change'
-      - pqc_change_record_read.query_result[0].status == 'open'
-      - pqc_change_record_read.query_result[0].phase == 'approved'
-    fail_msg: >-
-      PQC remediation stopped on {{ inventory_hostname }}.
-      {% if (pqc_change_record_read.query_result | default([])) | length != 1 %}
-      No pqc_change record {{ _pqc_change_ref }} exists for this host (the
-      reference is unknown, belongs to another host, or is another kind of
-      change).
-      {% else %}
-      Change record {{ _pqc_change_ref }} has status
-      '{{ pqc_change_record_read.query_result[0].status }}' and phase
-      '{{ pqc_change_record_read.query_result[0].phase }}'; it must be open and
-      approved. Approval is read from the record, never from a variable, and
-      recording an approval on the record is not implemented in
-      patch_change_record.yml yet, so no shipped step can set it.
-      {% endif %}
-      Nothing was changed on the host and the finding stays open.
-    success_msg: >-
-      Change record {{ _pqc_change_ref }} is open and approved for
-      {{ inventory_hostname }}; PQC remediation may proceed.
-  vars: *pqc_change_ref
-  become: false
+- name: PQC change gate | the stored record must be open and approved for this host
   any_errors_fatal: true
+  block:
+    - name: PQC change gate | read the stored change record (fails unless open and approved for this host)
+      community.postgresql.postgresql_query:
+        login_host: "{{ pg_host | mandatory }}"
+        login_port: "{{ pg_port | default(5432) }}"
+        login_user: "{{ pg_user | default('postgres') }}"
+        login_password: "{{ pg_password | default(compliance_db_password, true) | mandatory }}"
+        login_db: "{{ pg_db | default('compliance') }}"
+        ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
+        query: |
+          SELECT id, hostname, incident_type, status, phase
+            FROM helpdesk_tickets
+           WHERE id = %(id)s
+             AND hostname = %(host)s
+             AND incident_type = %(kind)s
+        named_args:
+          id: "{{ _pqc_change_ref | int }}"
+          host: "{{ inventory_hostname }}"
+          kind: "pqc_change"
+      vars: *pqc_change_ref
+      register: pqc_change_record_read
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      failed_when: >-
+        not (
+          (pqc_change_record_read.query_result | default([])) | length == 1
+          and pqc_change_record_read.query_result[0].id | string == _pqc_change_ref
+          and pqc_change_record_read.query_result[0].hostname == inventory_hostname
+          and pqc_change_record_read.query_result[0].incident_type == 'pqc_change'
+          and pqc_change_record_read.query_result[0].status == 'open'
+          and pqc_change_record_read.query_result[0].phase == 'approved'
+        )
+  rescue:
+    - name: PQC change gate | stop the remediation
+      ansible.builtin.fail:
+        msg: >-
+          PQC remediation stopped on {{ inventory_hostname }}. The change
+          record must exist for the given reference, be for this host, be of
+          kind pqc_change, be open, and be marked approved (phase 'approved').
+          Approval is read from the stored record, never from a variable, and
+          recording an approval on the record is not implemented in
+          patch_change_record.yml yet, so no shipped step can set it. Nothing
+          was changed on the host and the finding stays open.
+      become: false

@@ -8,6 +8,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 import yaml
@@ -126,6 +127,8 @@ from ansible.module_utils.basic import AnsibleModule
 m = AnsibleModule(argument_spec=dict(login_host=dict(), login_port=dict(), login_user=dict(),
     login_password=dict(no_log=True), login_db=dict(), ssl_mode=dict(), query=dict(),
     named_args=dict(type='dict')))
+open(os.environ['STUB_PG_CALLS'], 'a').write(json.dumps({k: m.params[k] for k in
+    ('login_host', 'login_port', 'login_user', 'login_db', 'ssl_mode')}) + '\\n')
 rows = json.load(open(os.environ['STUB_PG_ROWS']))['rows']
 cols = {'id': 'id', 'host': 'hostname', 'kind': 'incident_type'}
 for arg, col in cols.items():
@@ -136,95 +139,131 @@ m.exit_json(changed=False, query_result=rows, rowcount=len(rows))
 
 needs_ansible = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason="ansible-playbook not installed")
 
+SITE = {"aac_host": "db.invalid", "pg_host": "{{ aac_host }}", "pg_port": 5432,
+        "snow_instance_allowlist": ["example.service-now.com"]}
+SHIPPED = ("ansible/playbooks/pqc_cmdb_join_report.yml", "ansible/tasks/pqc_change_gate.yml",
+           "scripts/pqc_cmdb_join.py", "scripts/check_site_db_target.py")
+
+
+class Tree:
+    """A copy of the shipped files in the product layout, with its own
+    site_config.yml and reports directory, so nothing in the checkout is
+    read or written."""
+
+    def __init__(self, tmp_path):
+        self.root = tmp_path / "product"
+        for rel in SHIPPED:
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, self.root / rel)
+        (self.root / "ansible/vars").mkdir(parents=True)
+        for coll, name, body in (("servicenow/itsm", "configuration_item_info", STUB_SNOW),
+                                 ("community/postgresql", "postgresql_query", STUB_PG)):
+            base = tmp_path / "collections/ansible_collections" / coll
+            (base / "plugins/modules").mkdir(parents=True)
+            (base / "plugins/modules" / (name + ".py")).write_text(body)
+        self.tmp = tmp_path
+        self.snow_calls = tmp_path / "snow_calls"
+        self.pg_calls = tmp_path / "pg_calls"
+        self.snow_calls.write_text("")
+        self.pg_calls.write_text("")
+        self.env = dict(os.environ, ANSIBLE_COLLECTIONS_PATH=str(tmp_path / "collections"),
+                        ANSIBLE_CONFIG=str(tmp_path / "none.cfg"),
+                        STUB_SNOW_CALLS=str(self.snow_calls), STUB_PG_CALLS=str(self.pg_calls),
+                        STUB_SNOW_RECORDS=str(ROOT / "tests/fixtures/servicenow_cmdb_ci_server.json"),
+                        STUB_PG_ROWS=str(ROOT / "tests/fixtures/pqc_compliance_results_rows.json"))
+        self.playbook = self.root / "ansible/playbooks/pqc_cmdb_join_report.yml"
+
+    def site(self, config):
+        path = self.root / "ansible/vars/site_config.yml"
+        if config is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(yaml.safe_dump(config))
+
+    def reports(self):
+        return sorted((self.root / "reports").glob("*")) if (self.root / "reports").is_dir() else []
+
+    def run(self, book, extra, **env):
+        vars_file = self.tmp / "extra.json"
+        vars_file.write_text(json.dumps(extra))
+        return subprocess.run(["ansible-playbook", "-i", "localhost,", str(book), "-e", "@" + str(vars_file)],
+                              capture_output=True, text=True, cwd=self.tmp, env=dict(self.env, **env), check=False)
+
 
 @pytest.fixture()
-def stubs(tmp_path):
-    for coll, name, body in (("servicenow/itsm", "configuration_item_info", STUB_SNOW),
-                             ("community/postgresql", "postgresql_query", STUB_PG)):
-        base = tmp_path / "collections/ansible_collections" / coll
-        (base / "plugins/modules").mkdir(parents=True)
-        (base / "plugins/modules" / (name + ".py")).write_text(body)
-        ns, cname = coll.split("/")
-        (base / "galaxy.yml").write_text("namespace: %s\nname: %s\nversion: 0.0.1\n" % (ns, cname))
-    calls = tmp_path / "snow_calls"
-    calls.write_text("")
-    env = dict(os.environ, ANSIBLE_COLLECTIONS_PATH=str(tmp_path / "collections"),
-               ANSIBLE_CONFIG=str(tmp_path / "none.cfg"), STUB_SNOW_CALLS=str(calls),
-               STUB_SNOW_RECORDS=str(ROOT / "tests/fixtures/servicenow_cmdb_ci_server.json"),
-               STUB_PG_ROWS=str(ROOT / "tests/fixtures/pqc_compliance_results_rows.json"))
-    return tmp_path, env, calls
-
-
-def _run(book, extra, env, cwd):
-    vars_file = cwd / "extra.json"
-    vars_file.write_text(json.dumps(extra))
-    return subprocess.run(["ansible-playbook", "-i", "localhost,", str(book), "-e", "@" + str(vars_file)],
-                          capture_output=True, text=True, cwd=cwd, env=env, check=False)
+def tree(tmp_path):
+    t = Tree(tmp_path)
+    t.site(SITE)
+    return t
 
 
 # ── the report playbook, run with the stand-ins ──────────────────────
 
 BASE = {"snow_instance": "example.service-now.com", "snow_username": "u", "snow_password": "constructed",
-        "compliance_db_password": "constructed", "pg_host": "db.invalid"}
-
-
-def _reports():
-    return set((ROOT / "reports").glob("pqc_cmdb_join_*")) if (ROOT / "reports").is_dir() else set()
+        "compliance_db_password": "constructed"}
 
 
 @needs_ansible
-def test_report_playbook_runs_end_to_end_on_fixtures(stubs):
-    tmp, env, calls = stubs
-    before = _reports()
-    out = _run(PLAYBOOK, BASE, env, tmp)
-    new = sorted(_reports() - before)
-    try:
-        assert out.returncode == 0, out.stdout[-1500:]
-        assert json.loads(calls.read_text()) == {"host": "https://example.service-now.com", "validate_certs": True}
-        assert [p.suffix for p in new] == [".csv", ".json"]
-        report = json.loads(new[1].read_text())
-        assert report["summary"] == {"scanned_hosts": 4, "cmdb_records": 5, "matched": 2,
-                                     "ambiguous": 1, "scan_only": 1, "cmdb_only": 1}
-        assert "constructed" not in out.stdout
-    finally:
-        for path in new:
-            path.unlink()
+def test_report_playbook_runs_end_to_end_on_fixtures(tree):
+    out = tree.run(tree.playbook, BASE)
+    assert out.returncode == 0, out.stdout[-1500:]
+    assert json.loads(tree.snow_calls.read_text()) == {"host": "https://example.service-now.com", "validate_certs": True}
+    new = tree.reports()
+    assert [p.suffix for p in new] == [".csv", ".json"]
+    assert all(re.fullmatch(r"pqc_cmdb_join_[0-9T]+\.(csv|json)", p.name) for p in new)
+    report = json.loads(new[1].read_text())
+    assert report["summary"] == {"scanned_hosts": 4, "cmdb_records": 5, "matched": 2,
+                                 "ambiguous": 1, "scan_only": 1, "cmdb_only": 1}
+    assert "constructed" not in out.stdout
 
 
 BAD_INSTANCES = [
+    # another tenant under the vendor domain is not the site's instance
+    "other.service-now.com", "attacker.service-now.com",
     "https://example.service-now.com", "example.service-now.com/x", "user@example.service-now.com",
     "example.service-now.com#f", "example.service-now.com?q=1", "example.service-now.com:8443",
     "example.service-now.com.attacker.example", "attacker.example", "evil.example/.service-now.com",
-    "Example.service-now.com", "example.service-now.com\n", " example.service-now.com", "", 7,
+    "Example.service-now.com", "example.service-now.com\n", " example.service-now.com",
+    "example.service-now", "", 7,
 ]
 
 
 @needs_ansible
 @pytest.mark.parametrize("instance", BAD_INSTANCES)
-def test_bad_instance_stops_before_any_request(stubs, instance):
-    tmp, env, calls = stubs
-    before = _reports()
-    out = _run(PLAYBOOK, dict(BASE, snow_instance=instance), env, tmp)
+def test_instance_not_in_the_allowlist_stops_before_any_request(tree, instance):
+    out = tree.run(tree.playbook, dict(BASE, snow_instance=instance))
     assert out.returncode != 0
-    assert calls.read_text() == "" and _reports() == before
+    assert tree.snow_calls.read_text() == "" and tree.pg_calls.read_text() == "" and tree.reports() == []
 
 
 @needs_ansible
-@pytest.mark.parametrize("extra", [
-    {"snow_instance": "attacker.example", "snow_instance_allowlist": ["attacker.example"]},
-    {"snow_validate_certs": False, "validate_certs": False},
+@pytest.mark.parametrize("site", [
+    None,                                                       # no site configuration file
+    {k: v for k, v in SITE.items() if k != "snow_instance_allowlist"},   # no list
+    dict(SITE, snow_instance_allowlist=[]),                     # empty list
+    dict(SITE, snow_instance_allowlist=None),
+    # a string is not a list: the instance must not match as a substring
+    dict(SITE, snow_instance_allowlist="example.service-now.com.attacker.example"),
 ])
-def test_launch_time_vars_cannot_widen_the_allowlist_or_turn_off_verification(stubs, extra):
-    tmp, env, calls = stubs
-    before = _reports()
-    out = _run(PLAYBOOK, dict(BASE, **extra), env, tmp)
-    new = _reports() - before
-    for path in new:
-        path.unlink()
-    if "snow_instance" in extra:
-        assert out.returncode != 0 and calls.read_text() == ""
-    else:
-        assert json.loads(calls.read_text())["validate_certs"] is True
+def test_missing_or_empty_allowlist_fails_closed(tree, site):
+    tree.site(site)
+    out = tree.run(tree.playbook, dict(BASE, pg_host="db.invalid"))
+    assert out.returncode != 0
+    assert tree.snow_calls.read_text() == "" and tree.reports() == []
+
+
+@needs_ansible
+def test_launch_time_allowlist_is_ignored(tree):
+    out = tree.run(tree.playbook, dict(BASE, snow_instance="attacker.example",
+                                       snow_instance_allowlist=["attacker.example"]))
+    assert out.returncode != 0 and tree.snow_calls.read_text() == ""
+
+
+@needs_ansible
+def test_launch_time_vars_cannot_turn_off_certificate_verification(tree):
+    out = tree.run(tree.playbook, dict(BASE, snow_validate_certs=False, validate_certs=False))
+    assert out.returncode == 0
+    assert json.loads(tree.snow_calls.read_text())["validate_certs"] is True
 
 
 @needs_ansible
@@ -235,40 +274,120 @@ def test_launch_time_vars_cannot_widen_the_allowlist_or_turn_off_verification(st
     {"pqc_cmdb_tag": "x/../../../y"},
     {"pqc_cmdb_tag": "2026\n"},
 ])
-def test_report_paths_cannot_be_moved_at_launch(stubs, extra):
-    tmp, env, calls = stubs
-    before = _reports()
-    out = _run(PLAYBOOK, dict(BASE, **extra), env, tmp)
+def test_report_paths_cannot_be_moved_at_launch(tree, extra):
+    out = tree.run(tree.playbook, dict(BASE, **extra))
     assert out.returncode != 0
-    assert calls.read_text() == "" and _reports() == before
+    assert tree.snow_calls.read_text() == "" and tree.reports() == []
     assert not pathlib.Path("/tmp/elsewhere.json").exists()
+
+
+# ── the database target check ────────────────────────────────────────
+
+spec2 = importlib.util.spec_from_file_location("check_site_db_target", ROOT / "scripts/check_site_db_target.py")
+st = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(st)
+
+
+def _site_file(tmp_path, config):
+    path = tmp_path / "site_config.yml"
+    path.write_text(config if isinstance(config, str) else yaml.safe_dump(config))
+    return path
+
+
+@pytest.mark.parametrize("config,host,port", [
+    ({"pg_host": "db.invalid", "pg_port": 5432}, "db.invalid", "5432"),
+    ({"pg_host": "db.invalid"}, "DB.invalid.", 5432),                       # port defaults, case
+    ({"aac_host": "db.invalid", "pg_host": "{{ aac_host }}", "pg_port": "5433"}, "db.invalid", 5433),
+    ({"a": "db.invalid", "aac_host": "{{a}}", "pg_host": "{{ aac_host }}"}, "db.invalid", "5432"),
+])
+def test_db_target_equal_to_the_site_configuration_passes(tmp_path, config, host, port):
+    assert "matches" in st.check(_site_file(tmp_path, config), host, port)
+
+
+def test_db_target_check_has_nothing_to_compare_without_a_site_file(tmp_path):
+    assert "nothing to compare" in st.check(tmp_path / "absent.yml", "anything.invalid", 1)
+
+
+@pytest.mark.parametrize("config,host,port", [
+    ({"pg_host": "db.invalid", "pg_port": 5432}, "attacker.invalid", 5432),
+    ({"pg_host": "db.invalid", "pg_port": 5432}, "db.invalid", 6543),
+    ({"pg_host": "db.invalid"}, "db.invalid.attacker.invalid", 5432),
+    ({"pg_host": "db.invalid"}, "db.invalid", "5432x"),
+    ({"pg_port": 5432}, "db.invalid", 5432),                                 # no pg_host in the file
+    ({"pg_host": "{{ aac_host }}"}, "db.invalid", 5432),                     # reference the file cannot resolve
+    ({"pg_host": "{{ a }}", "a": "{{ pg_host }}"}, "db.invalid", 5432),      # loop
+    ({"pg_host": "{{ lookup('env', 'X') }}"}, "db.invalid", 5432),
+    ({"pg_host": ""}, "", 5432),
+    ("- not\n- a mapping\n", "db.invalid", 5432),
+    ("pg_host: [unclosed\n", "db.invalid", 5432),
+])
+def test_db_target_that_differs_or_cannot_be_verified_fails(tmp_path, config, host, port):
+    with pytest.raises(st.SiteTargetError):
+        st.check(_site_file(tmp_path, config), host, port)
+
+
+def test_db_target_cli_exit_codes(tmp_path):
+    site = _site_file(tmp_path, {"pg_host": "db.invalid"})
+    def cli(host):
+        return subprocess.run([sys.executable, str(ROOT / "scripts/check_site_db_target.py"), "--site-config",
+                               str(site), "--host", host, "--port", "5432"], capture_output=True, text=True, check=False)
+    assert cli("db.invalid").returncode == 0
+    bad = cli("attacker.invalid")
+    assert bad.returncode == 2 and "check_site_db_target:" in bad.stderr
 
 
 # ── the change gate ──────────────────────────────────────────────────
 
-def test_gate_reads_the_stored_record_and_takes_no_verdict_variable():
+def _gate_tasks():
     tasks = yaml.safe_load(GATE.read_text())
-    assert [next(k for k in t if "." in k) for t in tasks] == [
-        "ansible.builtin.assert", "community.postgresql.postgresql_query", "ansible.builtin.assert"]
-    for task in tasks:
-        assert task["become"] is False and task["any_errors_fatal"] is True
-        assert not {"when", "ignore_errors", "failed_when"} & set(task)
+    return tasks[0], tasks[1], tasks[2], tasks[2]["block"][0]
+
+
+def test_gate_decides_by_task_failure_from_the_stored_record():
+    ref, target, block, read = _gate_tasks()
+    assert len(yaml.safe_load(GATE.read_text())) == 3 and len(block["block"]) == 1
     code = "\n".join(l for l in GATE.read_text().splitlines() if not l.lstrip().startswith("#"))
     assert "pqc_change_verdict" not in code
-    read = tasks[1]["community.postgresql.postgresql_query"]
-    sql = read["query"]
+    for task in (ref, target, block):
+        assert task["any_errors_fatal"] is True
+        assert not {"when", "ignore_errors"} & set(task)
+    for task in (ref, target, read):
+        assert task["become"] is False and "when" not in task and "ignore_errors" not in task
+    # the verdict is the query task's own failure, and the rescue always fails
+    cond = read["failed_when"]
+    for rule in ("| length == 1", "hostname == inventory_hostname", "incident_type == 'pqc_change'",
+                 "status == 'open'", "phase == 'approved'"):
+        assert rule in cond
+    assert cond.lstrip().startswith("not (")
+    assert [list(t)[1] for t in block["rescue"]] == ["ansible.builtin.fail"]
+    assert "when" not in block["rescue"][0]
+    assert "assert" not in code.split("the database must be the one in the site configuration")[1]
+
+
+def test_gate_connects_the_way_the_evidence_store_does():
+    _ref, target, _block, read = _gate_tasks()
+    q = read["community.postgresql.postgresql_query"]
+    assert q["login_host"] == "{{ pg_host | mandatory }}"
+    assert q["login_port"] == "{{ pg_port | default(5432) }}"
+    assert q["login_user"] == "{{ pg_user | default('postgres') }}"
+    assert q["login_password"] == "{{ pg_password | default(compliance_db_password, true) | mandatory }}"
+    assert q["login_db"] == "{{ pg_db | default('compliance') }}"
+    assert q["ssl_mode"] == "{{ pg_ssl_mode | default('prefer') }}"
+    store = (ROOT / "ansible/roles/aac_store_results/defaults/main.yml").read_text()
+    for name in ("pg_host | mandatory", "pg_port | default(5432)", "pg_user | default('postgres')",
+                 "pg_password | default(compliance_db_password, true)", "pg_db | default('compliance')"):
+        assert name in store
+    sql = q["query"]
     assert sql.lstrip().upper().startswith("SELECT") and "helpdesk_tickets" in sql and "{{" not in sql
     assert not re.search(r"\b(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b", sql, re.I)
     for clause in ("id = %(id)s", "hostname = %(host)s", "incident_type = %(kind)s"):
         assert clause in sql
-    assert read["named_args"]["host"] == "{{ inventory_hostname }}" and read["named_args"]["kind"] == "pqc_change"
-    that = tasks[2]["ansible.builtin.assert"]["that"]
-    for rule in ("pqc_change_record_read.query_result | length == 1",
-                 "pqc_change_record_read.query_result[0].hostname == inventory_hostname",
-                 "pqc_change_record_read.query_result[0].incident_type == 'pqc_change'",
-                 "pqc_change_record_read.query_result[0].status == 'open'",
-                 "pqc_change_record_read.query_result[0].phase == 'approved'"):
-        assert rule in that
+    assert q["named_args"]["host"] == "{{ inventory_hostname }}" and q["named_args"]["kind"] == "pqc_change"
+    # the target check runs first, with the same host and port expressions, and no secret
+    argv = target["ansible.builtin.command"]["argv"]
+    assert argv[argv.index("--host") + 1] == q["login_host"] and argv[argv.index("--port") + 1] == q["login_port"]
+    assert not any("password" in a for a in argv)
+    assert yaml.safe_load(GATE.read_text()).index(target) == 1
 
 
 def test_change_record_playbook_accepts_the_pqc_kind_and_defaults_to_patch():
@@ -298,6 +417,8 @@ def _row(**over):
                  "status": "open", "phase": "approved"}, **over)
 
 
+APPROVED = {"query_result": [_row()], "rowcount": 1, "failed": False}
+
 GATE_CASES = [
     # (stored rows, extra vars, passes)
     ([_row()], {"pqc_change_ref": "42"}, True),
@@ -305,8 +426,10 @@ GATE_CASES = [
     # what the product writes today: opened, never approved
     ([_row(phase="opened")], {"pqc_change_ref": "42"}, False),
     ([_row(phase=None)], {"pqc_change_ref": "42"}, False),
-    # the caller cannot approve itself
+    # the caller cannot approve itself, by a verdict or by a variable named like the stored result
     ([_row(phase="opened")], {"pqc_change_ref": "42", "pqc_change_verdict": "approved"}, False),
+    ([_row(phase="opened")], {"pqc_change_ref": "42", "pqc_change_record_read": APPROVED}, False),
+    ([], {"pqc_change_ref": "42", "pqc_change_record_read": APPROVED}, False),
     ([], {"pqc_change_verdict": "approved"}, False),
     ([_row(hostname="otherhost")], {"pqc_change_ref": "42"}, False),
     ([_row(incident_type="patch_change")], {"pqc_change_ref": "42"}, False),
@@ -325,25 +448,63 @@ GATE_CASES = [
 ]
 
 
-@needs_ansible
-@pytest.mark.parametrize("rows,extra,passes", GATE_CASES)
-def test_gate_runs_against_the_stored_record_and_fails_closed(stubs, rows, extra, passes):
-    """Runs the real task file on localhost in front of a marker task that
-    stands in for the remediation. The database module is a stand-in that
-    applies the query's own host, kind and id arguments to constructed rows."""
-    tmp, env, _calls = stubs
-    stored = tmp / "rows.json"
-    stored.write_text(json.dumps({"rows": rows}))
-    marker = tmp / "remediated"
-    book = tmp / "gate.yml"
+def _gate_book(tree):
+    marker = tree.tmp / "remediated"
+    book = tree.root / "ansible/playbooks/gate_under_test.yml"
     book.write_text(yaml.safe_dump([{
         "hosts": "localhost", "connection": "local", "gather_facts": False,
         "tasks": [
-            {"name": "gate", "ansible.builtin.include_tasks": str(GATE)},
+            {"name": "gate", "ansible.builtin.include_tasks": "../tasks/pqc_change_gate.yml"},
             {"name": "remediation stand-in", "ansible.builtin.copy": {"dest": str(marker), "content": "x"}},
         ],
     }]))
+    return book, marker
+
+
+def _run_gate(tree, rows, extra):
+    stored = tree.tmp / "rows.json"
+    stored.write_text(json.dumps({"rows": rows}))
+    book, marker = _gate_book(tree)
     extra = dict({"pg_host": "db.invalid", "compliance_db_password": "constructed"}, **extra)
-    out = _run(book, extra, dict(env, STUB_PG_ROWS=str(stored)), tmp)
+    return tree.run(book, extra, STUB_PG_ROWS=str(stored)), marker
+
+
+@needs_ansible
+@pytest.mark.parametrize("rows,extra,passes", GATE_CASES)
+def test_gate_runs_against_the_stored_record_and_fails_closed(tree, rows, extra, passes):
+    """Runs the real task file on localhost in front of a marker task that
+    stands in for the remediation. The database module is a stand-in that
+    applies the query's own host, kind and id arguments to constructed rows."""
+    out, marker = _run_gate(tree, rows, extra)
     assert (out.returncode == 0) is passes, out.stdout[-1200:]
     assert marker.exists() is passes
+
+
+@needs_ansible
+def test_gate_connects_with_the_product_settings(tree):
+    out, marker = _run_gate(tree, [_row()], {"pqc_change_ref": "42", "pg_user": "aac_reader",
+                                             "pg_db": "compliance", "pg_ssl_mode": "verify-full"})
+    assert out.returncode == 0 and marker.exists()
+    assert json.loads(tree.pg_calls.read_text()) == {
+        "login_host": "db.invalid", "login_port": "5432", "login_user": "aac_reader",
+        "login_db": "compliance", "ssl_mode": "verify-full"}
+
+
+@needs_ansible
+@pytest.mark.parametrize("extra", [
+    {"pg_host": "attacker.invalid"},
+    {"pg_port": 6543},
+    {"pg_host": "attacker.invalid", "aac_host": "attacker.invalid"},
+])
+def test_gate_refuses_a_database_other_than_the_site_one_before_connecting(tree, extra):
+    # the other database would say "approved"; it is never asked
+    out, marker = _run_gate(tree, [_row()], dict({"pqc_change_ref": "42"}, **extra))
+    assert out.returncode != 0 and not marker.exists()
+    assert tree.pg_calls.read_text() == ""
+
+
+@needs_ansible
+def test_gate_runs_without_a_site_file_as_the_store_does(tree):
+    tree.site(None)
+    out, marker = _run_gate(tree, [_row()], {"pqc_change_ref": "42"})
+    assert out.returncode == 0 and marker.exists()

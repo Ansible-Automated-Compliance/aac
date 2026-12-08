@@ -26,10 +26,12 @@
 #   snow_instance / snow_username / snow_password
 #                         the same variables notify_servicenow_violations.yml
 #                         uses; supply them from an AAP credential or the vault
-#                         snow_instance is a bare host name. It must match
-#                         <name>.service-now.com, or be listed in
-#                         snow_instance_allowlist in ansible/vars/site_config.yml
-#                         (read from that file only, never from extra vars).
+#                         snow_instance is a bare host name and must be listed
+#                         in snow_instance_allowlist in
+#                         ansible/vars/site_config.yml (read from that file
+#                         only, never from extra vars). There is no wildcard:
+#                         anyone can own a tenant under service-now.com. With no
+#                         list, the job stops.
 #                         It is checked before any request carries the password.
 #                         The instance certificate is always verified.
 #   pqc_cmdb_class        CMDB class to read (default: cmdb_ci_server)
@@ -108,8 +110,8 @@
           match keys from fqdn / name / serial_number / short_name.
 
     # Before any request carries the password. The allowlist is read from the
-    # profile file inside the expression, so a launch-time extra var cannot
-    # widen it; a variable of the same name is ignored.
+    # site configuration file inside the expression, so a launch-time extra
+    # var cannot widen it; a variable of the same name is ignored.
     - name: Refuse a ServiceNow instance that is not a plain, expected host name
       ansible.builtin.assert:
         that:
@@ -118,14 +120,14 @@
           - snow_instance is match('^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$')
           - snow_instance | regex_replace('[a-z0-9.-]', '') == ''
           - >-
-            snow_instance is match('^[a-z0-9-]+[.]service-now[.]com$')
-            or snow_instance in
+            snow_instance in
             ((lookup('ansible.builtin.file', playbook_dir ~ '/../vars/site_config.yml', errors='ignore')
-              | default('', true) | from_yaml | default({}, true)).snow_instance_allowlist | default([], true))
+              | default('', true) | from_yaml | default({}, true)).snow_instance_allowlist | default([], true) | list)
         fail_msg: >-
           snow_instance must be a bare lower-case host name (no scheme, path,
-          port, user, query or fragment) that matches <name>.service-now.com or
-          is listed in snow_instance_allowlist in ansible/vars/site_config.yml.
+          port, user, query or fragment) that is listed in
+          snow_instance_allowlist in ansible/vars/site_config.yml. The list is
+          read from that file only; when it is missing or empty the job stops.
           No request was sent.
 
     - name: Build the two report paths under the fixed report directory
