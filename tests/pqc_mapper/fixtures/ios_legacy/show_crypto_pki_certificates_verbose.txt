@@ -1,0 +1,46 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+Certificate
+  Status: Available
+  Version: 3
+  Certificate Serial Number (hex): 0A1B
+  Certificate Usage: General Purpose
+  Issuer:
+    cn=Example Issuing CA
+  Subject:
+    Name: rtr-01.example.net
+    cn=rtr-01.example.net
+  Validity Date:
+    start date: 00:00:00 UTC Jan 1 2026
+    end   date: 00:00:00 UTC Jan 1 2028
+  Subject Key Info:
+    Public Key Algorithm: rsaEncryption
+    RSA Public Key: (2048 bit)
+  Signature Algorithm: SHA256 with RSA Encryption
+  Fingerprint MD5: 00000000 00000000 00000000 00000000
+  Fingerprint SHA1: 00000000 00000000 00000000 00000000 00000000
+  X509v3 extensions:
+    X509v3 Key Usage: A0000000
+      Digital Signature
+      Key Encipherment
+  Associated Trustpoints: TP-EXAMPLE
+  Key Label: rtr-01.example.net
+
+CA Certificate
+  Status: Available
+  Version: 3
+  Certificate Serial Number (hex): 01
+  Certificate Usage: Signature
+  Issuer:
+    cn=Example Root CA
+  Subject:
+    cn=Example Root CA
+  Validity Date:
+    start date: 00:00:00 UTC Jan 1 2016
+    end   date: 00:00:00 UTC Jan 1 2036
+  Subject Key Info:
+    Public Key Algorithm: rsaEncryption
+    RSA Public Key: (2048 bit)
+  Signature Algorithm: SHA1 with RSA Encryption
+  Fingerprint MD5: 00000000 00000000 00000000 00000000
+  Fingerprint SHA1: 00000000 00000000 00000000 00000000 00000000
+  Associated Trustpoints: TP-EXAMPLE

@@ -1,0 +1,243 @@
+# collect_pqc_windows_facts.yml — the cryptographic inventory a Windows host
+# can state about itself, for the PQC Readiness policy (frameworks/federal/pqc).
+# The Windows sibling of collect_pqc_crypto_facts.yml: same line protocol, same
+# guards, same mapper (pqc_build_opa_input.yml).
+#
+# What is read (all read-only: Get-* cmdlets, registry reads, certificate
+# PUBLIC properties; nothing is written, no private key is opened or exported,
+# no certificate subject, issuer or name leaves the host):
+#   suite|<name>                  Get-TlsCipherSuite — the Schannel cipher suites
+#   curve|<name>                  Get-TlsEccCurve — the ECC curve preference order
+#   proto|<protocol>|<role>|<Enabled>|<DisabledByDefault>
+#                                 HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\
+#                                 SCHANNEL\Protocols (empty = value absent, OS default applies)
+#   os_build|<n>                  the build decides whether TLS 1.3 exists at all
+#   cert|<store>\<thumbprint>|<public key algorithm>|<bits>|<curve>|<signature algorithm>
+#                                 every certificate in Cert:\LocalMachine\My, plus the
+#                                 RDP listener certificate (rdp-listener:<thumbprint>) and
+#                                 each WinRM HTTPS listener certificate (winrm-https:<thumbprint>)
+#   kex|<algorithm>  sshcfg|<ciphers|macs|hostkeyalgorithms>|<algorithm>
+#   sshkey|<path>|<type>|<bits>   OpenSSH for Windows, when installed (sshd -T, ssh-keygen -lf)
+#   untrusted_path|sshd          sshd.exe is registered outside the system OpenSSH directories; it is not run
+#
+# EVIDENCE INTEGRITY — the Linux collector's contract:
+#   * Nm replaces any value holding '|' or a non-printable character with
+#     unsafe:<hash> and reports unsafe_name|<tag>.
+#   * a missing cmdlet is reported as missing_cmd|<name>; a cap as truncated|<tag>;
+#     a section that threw as section_error|<section>.
+#   * the script ends in end:ok only when it ran to the end AND the two Schannel
+#     reads and the certificate store read did not throw. Without end:ok the
+#     mapper emits NO crypto_inventory and the playbook refuses to store.
+#
+# The lines are turned into inventory rows on the controller by
+# aac.pqc.pqc_collector_lines('windows') (renames only; see the plugin).
+#
+# NOT RUN AGAINST A REAL WINDOWS HOST: the script was written from the
+# documented behaviour of the cmdlets it calls and the parser is tested against
+# documentation-derived fixtures (tests/pqc_mapper/).
+#
+# Registers pqc_win_raw; sets pqc_raw.
+
+- name: Gather the Windows cryptographic inventory (Schannel suites, curves and protocols, certificates, listeners, OpenSSH)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $out = New-Object 'System.Collections.Generic.List[string]'
+      $script:fatal = $false
+      $sha = [System.Security.Cryptography.SHA256]::Create()
+      function Nm([string]$v, [string]$tag) {
+        if ([string]::IsNullOrEmpty($v)) { return '' }
+        if ($v.Contains('|') -or $v -match '[^\x20-\x7E]') {
+          $out.Add("unsafe_name|$tag")
+          $h = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($v))
+          return 'unsafe:' + (-join ($h[0..7] | ForEach-Object { $_.ToString('x2') }))
+        }
+        return $v
+      }
+      function Have([string]$c) {
+        if (Get-Command $c -ErrorAction SilentlyContinue) { return $true }
+        $out.Add("missing_cmd|$c"); return $false
+      }
+      # public key algorithm, size, curve and signature algorithm of one certificate.
+      # Only public properties are read; HasPrivateKey / PrivateKey are never touched.
+      function CertLine($c, [string]$asset) {
+        try {
+          $oid = $c.PublicKey.Oid.Value
+          $alg = switch ($oid) {
+            '1.2.840.113549.1.1.1' { 'rsaEncryption' }
+            '1.2.840.10045.2.1'    { 'id-ecPublicKey' }
+            '1.2.840.10040.4.1'    { 'dsaEncryption' }
+            default { if ($c.PublicKey.Oid.FriendlyName) { $c.PublicKey.Oid.FriendlyName } else { $oid } }
+          }
+          $bits = ''; $curve = ''
+          if ($alg -eq 'rsaEncryption') {
+            $k = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($c)
+            if ($k) { $bits = [string]$k.KeySize }
+          } elseif ($alg -eq 'id-ecPublicKey') {
+            # the named curve is the DER object identifier in the key parameters
+            $curve = switch ([System.BitConverter]::ToString($c.PublicKey.EncodedParameters.RawData)) {
+              '06-08-2A-86-48-CE-3D-03-01-07' { 'P-256' }
+              '06-05-2B-81-04-00-22'          { 'P-384' }
+              '06-05-2B-81-04-00-23'          { 'P-521' }
+              default { '' }
+            }
+            if ($curve) { $bits = $curve.Substring(2) }
+          } elseif ($alg -eq 'dsaEncryption') {
+            $k = [System.Security.Cryptography.X509Certificates.DSACertificateExtensions]::GetDSAPublicKey($c)
+            if ($k) { $bits = [string]$k.KeySize }
+          }
+          $sig = $c.SignatureAlgorithm.FriendlyName
+          if (-not $sig) { $sig = $c.SignatureAlgorithm.Value }
+          $out.Add("cert|$(Nm $asset cert)|$(Nm $alg cert)|$bits|$curve|$(Nm $sig cert)")
+        } catch {
+          $out.Add("cert|$(Nm $asset cert)|unparsable|||")
+        }
+      }
+      function FindCert([string]$thumb) {
+        foreach ($store in 'My', 'Remote Desktop') {
+          $c = Get-ChildItem -Path "Cert:\LocalMachine\$store" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Thumbprint -eq $thumb } | Select-Object -First 1
+          if ($c) { return $c }
+        }
+        return $null
+      }
+
+      $out.Add("os_build|$([System.Environment]::OSVersion.Version.Build)")
+
+      # ── Schannel cipher suites and ECC curves ──
+      try {
+        if (Have 'Get-TlsCipherSuite') {
+          foreach ($s in @(Get-TlsCipherSuite)) { $out.Add("suite|$(Nm $s.Name suite)") }
+        } else { $script:fatal = $true }
+        if (Have 'Get-TlsEccCurve') {
+          foreach ($cv in @(Get-TlsEccCurve)) { $out.Add("curve|$(Nm ([string]$cv) curve)") }
+        }
+      } catch { $out.Add('section_error|schannel_suites'); $script:fatal = $true }
+
+      # ── Schannel protocol versions (registry; absent value = OS default) ──
+      try {
+        $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols'
+        foreach ($proto in 'SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1', 'TLS 1.2', 'TLS 1.3') {
+          foreach ($role in 'Server', 'Client') {
+            $e = ''; $d = ''
+            $key = Join-Path (Join-Path $base $proto) $role
+            if (Test-Path -LiteralPath $key) {
+              $p = Get-ItemProperty -LiteralPath $key
+              if ($null -ne $p.Enabled) { $e = [string][int]([bool]$p.Enabled) }
+              if ($null -ne $p.DisabledByDefault) { $d = [string][int]([bool]$p.DisabledByDefault) }
+            }
+            $out.Add("proto|$proto|$role|$e|$d")
+          }
+        }
+      } catch { $out.Add('section_error|schannel_protocols'); $script:fatal = $true }
+
+      # ── certificates in the machine store ──
+      try {
+        $n = 0
+        foreach ($c in @(Get-ChildItem -Path Cert:\LocalMachine\My)) {
+          $n++; if ($n -gt 500) { $out.Add('truncated|cert'); break }
+          CertLine $c ("Cert:\LocalMachine\My\" + $c.Thumbprint)
+        }
+      } catch { $out.Add('section_error|cert_store'); $script:fatal = $true }
+
+      # ── RDP listener certificate ──
+      try {
+        $ts = Get-CimInstance -Namespace 'root\cimv2\TerminalServices' -ClassName Win32_TSGeneralSetting -ErrorAction Stop
+        foreach ($t in @($ts)) {
+          if ($t.SSLCertificateSHA1Hash) {
+            $c = FindCert $t.SSLCertificateSHA1Hash
+            if ($c) { CertLine $c ("rdp-listener:" + $c.Thumbprint) }
+            else { $out.Add("cert|rdp-listener:$(Nm $t.SSLCertificateSHA1Hash cert)|unparsable|||") }
+          }
+        }
+      } catch { $out.Add('info|rdp_listener|not read') }
+
+      # ── WinRM HTTPS listener certificates ──
+      try {
+        foreach ($l in @(Get-ChildItem -Path WSMan:\localhost\Listener -ErrorAction Stop)) {
+          $keys = @($l.Keys)
+          if ($keys -contains 'Transport=HTTPS') {
+            $thumb = (Get-ChildItem -Path $l.PSPath | Where-Object { $_.Name -eq 'CertificateThumbprint' }).Value
+            if ($thumb) {
+              $thumb = ($thumb -replace '\s', '').ToUpper()
+              $c = FindCert $thumb
+              if ($c) { CertLine $c ("winrm-https:" + $c.Thumbprint) }
+              else { $out.Add("cert|winrm-https:$(Nm $thumb cert)|unparsable|||") }
+            }
+          }
+        }
+      } catch { $out.Add('info|winrm_listener|not read') }
+
+      # ── OpenSSH for Windows, when installed ──
+      try {
+        # sshd.exe is never looked up through PATH (a planted binary would run with this
+        # session's rights). It is taken from the registered service, or the fixed Windows
+        # location, and run only from a directory that standard users cannot write to.
+        $sshdPath = $null
+        $trusted = @(
+          (Join-Path $env:SystemRoot 'System32\OpenSSH'),
+          (Join-Path $env:ProgramFiles 'OpenSSH')
+        )
+        $candidates = @()
+        $svc = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\sshd' -Name ImagePath -ErrorAction SilentlyContinue
+        if ($svc -and $svc.ImagePath) {
+          $img = [Environment]::ExpandEnvironmentVariables([string]$svc.ImagePath).Trim()
+          if ($img.StartsWith('"')) { $img = $img.Substring(1).Split('"')[0] }
+          $candidates += $img
+        }
+        $candidates += (Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe')
+        $untrusted = $false
+        foreach ($c in $candidates) {
+          if (-not (Test-Path -LiteralPath $c -PathType Leaf)) { continue }
+          $full = (Get-Item -LiteralPath $c).FullName
+          $dir = Split-Path -Parent $full
+          if ((Split-Path -Leaf $full) -ieq 'sshd.exe' -and ($trusted | Where-Object { $_ -ieq $dir })) { $sshdPath = $full; break }
+          $untrusted = $true
+        }
+        if ($untrusted -and -not $sshdPath) { $out.Add('untrusted_path|sshd') }
+        if ($sshdPath) {
+          $ErrorActionPreference = 'Continue'
+          $t = & $sshdPath -T 2>$null
+          $ErrorActionPreference = 'Stop'
+          $got = $false
+          foreach ($line in @($t)) {
+            $kv = ([string]$line).Split(' ', 2)
+            if ($kv.Count -lt 2) { continue }
+            if ($kv[0] -eq 'kexalgorithms') {
+              $got = $true
+              foreach ($a in $kv[1].Split(',')) { if ($a) { $out.Add("kex|$(Nm $a kex)") } }
+            } elseif ($kv[0] -in 'ciphers', 'macs', 'hostkeyalgorithms') {
+              foreach ($a in $kv[1].Split(',')) { if ($a) { $out.Add("sshcfg|$($kv[0])|$(Nm $a sshcfg)") } }
+            }
+          }
+          if (-not $got) { $out.Add('sshd_t_unavailable|') }
+          $keygen = Join-Path (Split-Path -Parent $sshdPath) 'ssh-keygen.exe'
+          if (Test-Path -LiteralPath $keygen) {
+            foreach ($f in @(Get-ChildItem -Path (Join-Path $env:ProgramData 'ssh') -Filter 'ssh_host_*_key.pub' -ErrorAction SilentlyContinue)) {
+              $ErrorActionPreference = 'Continue'
+              $l = & $keygen -lf $f.FullName 2>$null
+              $ErrorActionPreference = 'Stop'
+              if ($LASTEXITCODE -ne 0 -or -not $l) { $out.Add("sshkey|$(Nm $f.FullName sshkey)|unparsable|"); continue }
+              $l = [string]@($l)[0]
+              $bits = $l.Split(' ')[0]; if ($bits -notmatch '^[0-9]+$') { $bits = '' }
+              $typ = ''
+              if ($l -match '\(([^()]+)\)\s*$') { $typ = $Matches[1] }
+              $out.Add("sshkey|$(Nm $f.FullName sshkey)|$(Nm $typ sshkey)|$bits")
+            }
+          } else { $out.Add('missing_cmd|ssh-keygen') }
+        } else {
+          $out.Add('info|openssh_server|not installed')
+        }
+      } catch { $out.Add('section_error|openssh') }
+
+      if ($script:fatal) { $out.Add('end:partial') } else { $out.Add('end:ok') }
+      $out
+  register: pqc_win_raw
+  changed_when: false
+  failed_when: false
+
+- name: Turn the Windows collector lines into inventory lines (renames only)
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: "{{ 1 if (pqc_win_raw.failed | default(false)) else 0 }}"
+      stdout_lines: "{{ (pqc_win_raw.output | default([])) | aac.pqc.pqc_collector_lines('windows') }}"

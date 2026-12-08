@@ -7,10 +7,51 @@
 #       every *.crt / *.pem in /etc/pki/tls/certs and in pqc_extra_cert_dirs
 #   sshkey|<path>|<type>|<bits>          /etc/ssh/ssh_host_*_key.pub (fingerprint
 #                                        metadata only; the key never leaves)
+#   sshkey|<authorized_keys file>|<type>|<bits>
+#                                        the keys authorised to log in: one line per distinct
+#                                        key type and size in each user's authorized_keys file
+#                                        (the files sshd's AuthorizedKeysFile names), read
+#                                        with the privileges of the user, not as root
+#   cert|<nss directory>#<nickname>|...  every certificate in an NSS database (/etc/pki/nssdb,
+#                                        /etc/ipsec.d, /var/lib/ipsec/nss, /etc/httpd/alias,
+#                                        /etc/ipa/nssdb, /etc/dirsrv/slapd-*, pqc_extra_nss_db_dirs),
+#                                        through certutil; listing needs no password
+#   cert|<key store>#<n>|...             every certificate that can be read WITHOUT the store
+#                                        password in the Java and PKCS#12 key stores under
+#                                        pqc_keystore_dirs (*.jks *.jceks *.p12 *.pfx *.keystore
+#                                        *.truststore): openssl for PKCS#12, keytool for the rest
+#   not_read|<nss|keystore>|<path>|<why> a store that exists and was not read (password needed,
+#                                        or the tool is not installed). Reported, never skipped
 #   kex|<algorithm>                      sshd's EFFECTIVE key-exchange list (sshd -T)
-#   tls|<port>|<group>|<protocol>        the key-exchange group a local TLS listener
-#                                        negotiates, for each port in pqc_tls_probe_ports
-#                                        that is actually listening (openssl s_client)
+#   sshcfg|<ciphers|macs|hostkeyalgorithms>|<algorithm>
+#                                        sshd's effective cipher, MAC and host-key
+#                                        algorithm lists, from the same sshd -T output
+#   tls|<port>|<group>|<protocol>|<pqc>  the key-exchange group a local TLS listener
+#                                        negotiates (openssl s_client), for each port in
+#                                        pqc_tls_probe_ports that is actually listening and,
+#                                        with pqc_tls_discover_listeners (default true), for
+#                                        every other listening TCP port that answers a TLS
+#                                        handshake (at most 40 are tried, 4 seconds each).
+#                                        The probe connects to loopback when the port is on
+#                                        a wildcard or loopback address, otherwise to the
+#                                        address the port is bound to.
+#                                        <pqc> is the result of a second probe that
+#                                        offers ONLY X25519MLKEM768:
+#                                          negotiated  the listener accepted it; <group>
+#                                                      is then the post-quantum group
+#                                          refused     the probe offered it and the
+#                                                      listener would not negotiate it
+#                                          no          this host's openssl cannot offer
+#                                                      the group, or the first probe got
+#                                                      no group, so nothing is proven
+#   tlssuite|<port>|<protocol>|<suite>   the cipher suite that same handshake negotiated,
+#                                        as openssl prints it (TLS_AES_256_GCM_SHA384,
+#                                        ECDHE-RSA-AES256-GCM-SHA384)
+#   cert|tls:<port>|...                  the certificate that listener serves without SNI
+#                                        (its default certificate), same fields as a file
+#   info|tls_discovery|...               whether discovery ran and what it found
+#   tls13|tls:<port>|yes/no/unknown      whether that listener completes a TLS 1.3
+#                                        handshake (openssl s_client -tls1_3)
 #   openssl|<version>  mlkem_available|yes/no  crypto_policy|<name>  fips|<0/1>
 #
 # EVIDENCE INTEGRITY — same contract as collect_linux_compliance_facts.yml:
@@ -23,17 +64,80 @@
 #     closed (evidence missing), never a clean result.
 #
 # Expects (set by the playbook): pqc_extra_cert_dirs (list), pqc_tls_probe_ports
-# (list of ints). Registers pqc_raw.
+# (list of ints), pqc_tls_discover_listeners (bool, default true), pqc_keystore_dirs
+# (list, default /etc /opt /srv /usr/local), pqc_extra_nss_db_dirs (list),
+# pqc_keystore_passwords (dict from the vault: store path or "*" -> password; default {}). Sets pqc_raw (rc, stdout_lines in the line protocol).
 
 - name: Gather the host cryptographic inventory (certificates, SSH host keys, sshd key exchange, TLS listeners)
-  shell: |
+  shell: &pqc_linux_collector |
     export LC_ALL=C
     exec 3>&1
-    ( sleep 90; kill -TERM $$ ) >/dev/null 2>&1 3>&- &
+    ( sleep 300; kill -TERM $$ ) >/dev/null 2>&1 3>&- &
     wd=$!
+    st=""
     nm() { case "$1" in *[![:print:]]*|*'|'*) echo "unsafe_name|$2" >&3; printf 'unsafe:%s' "$(printf '%s' "$1" | sha256sum | cut -c1-16)" ;; *) printf '%s' "$1" ;; esac; }
     need() { local r=0 c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || { echo "missing_cmd|$c"; r=1; }; done; return $r; }
     need openssl || { kill "$wd" 2>/dev/null; echo "end:skipped"; exit 0; }
+    # certline <where> <openssl x509 -text output>: one cert line
+    certline() {
+      local alg bits curve sig
+      alg=$(printf '%s\n' "$2" | awk -F': ' '/Public Key Algorithm:/{print $2; exit}')
+      bits=$(printf '%s\n' "$2" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p' | head -1)
+      case "$bits" in *[!0-9]*) bits="" ;; esac
+      curve=$(printf '%s\n' "$2" | sed -n 's/.*NIST CURVE: \([A-Za-z0-9-]*\).*/\1/p; s/.*ASN1 OID: \([A-Za-z0-9-]*\).*/\1/p' | head -1)
+      sig=$(printf '%s\n' "$2" | awk -F': ' '/Signature Algorithm:/{print $2; exit}')
+      echo "cert|$1|$(nm "$alg" cert)|$bits|$(nm "$curve" cert)|$(nm "$sig" cert)"
+    }
+    # pemcerts <where>: stdin is PEM text; one cert line per certificate in it
+    pemcerts() {
+      local i=0 c="" line t
+      while IFS= read -r line; do
+        case "$line" in
+          *"BEGIN CERTIFICATE"*) c="$line" ;;
+          *"END CERTIFICATE"*)
+            [ -n "$c" ] || continue
+            i=$((i + 1)); if [ "$i" -gt 100 ]; then echo "truncated|keystore_entries"; break; fi
+            t=$(printf '%s\n%s\n' "$c" "$line" | openssl x509 -noout -text 2>/dev/null)
+            if [ -n "$t" ]; then certline "$1#$i" "$t"; else echo "cert|$1#$i|unparsable|||"; fi
+            c="" ;;
+          *) if [ -n "$c" ]; then c=$(printf '%s\n%s' "$c" "$line"); fi ;;
+        esac
+      done
+    }
+    # p12 <file> <password>: the certificates of a PKCS#12 store; the second try loads the
+    # legacy provider, which OpenSSL 3 needs for stores written with RC2 or 3DES
+    p12() {
+      local o
+      o=$(printf '%s\n' "$2" | timeout 10 openssl pkcs12 -in "$1" -nokeys -passin stdin 2>/dev/null)
+      printf '%s\n' "$o" | grep -q "BEGIN CERTIFICATE" ||
+        o=$(printf '%s\n' "$2" | timeout 10 openssl pkcs12 -in "$1" -nokeys -legacy -passin stdin 2>/dev/null)
+      printf '%s\n' "$o"
+    }
+    # ── second pass (PQC_KEYSTORE_PASS=1): ONLY the key stores the first pass could not open ──
+    # The controller sends, on standard input, one path line and one password line per store
+    # that stayed closed on THIS host and has a password in pqc_keystore_passwords. A password
+    # is never in the environment or on a command line; openssl and keytool get it on a pipe.
+    if [ "$PQC_KEYSTORE_PASS" = 1 ]; then
+      PWS=$(timeout 10 cat 2>/dev/null)
+      nk=0; nkp=0
+      while IFS= read -r f && IFS= read -r pw; do
+        nk=$((nk + 1))
+        sf=$(nm "$f" keystore)
+        pem=""
+        if [ -f "$f" ]; then
+          pem=$(p12 "$f" "$pw")
+          if ! printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE" && command -v keytool >/dev/null 2>&1; then
+            pem=$(printf '%s\n' "$pw" | timeout 30 keytool -list -rfc -keystore "$f" 2>/dev/null)
+          fi
+        fi
+        pw=""
+        if printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then nkp=$((nkp + 1)); printf '%s\n' "$pem" | pemcerts "$sf"
+        else echo "not_read|keystore|$sf|the supplied store password did not open it"; fi
+      done < <(printf '%s\n' "$PWS")
+      PWS=""
+      echo "info|keystore_passwords|sent for $nk stores that did not open without one, $nkp opened"
+      kill "$wd" 2>/dev/null; echo "end:ok"; exit 0
+    fi
     echo "openssl|$(nm "$(openssl version 2>/dev/null | awk '{print $2}')" openssl)"
     if openssl list -kem-algorithms 2>/dev/null | grep -qi 'ML-KEM'; then echo "mlkem_available|yes"; else echo "mlkem_available|no"; fi
     cp=$(update-crypto-policies --show 2>/dev/null) && echo "crypto_policy|$(nm "$cp" crypto_policy)"
@@ -47,12 +151,7 @@
           n=$((n + 1)); if [ "$n" -gt 200 ]; then echo "truncated|cert"; break 2; fi
           sf=$(nm "$f" cert)
           t=$(timeout 10 openssl x509 -in "$f" -noout -text 2>/dev/null) || { echo "cert|$sf|unparsable|||"; continue; }
-          alg=$(printf '%s\n' "$t" | awk -F': ' '/Public Key Algorithm:/{print $2; exit}')
-          bits=$(printf '%s\n' "$t" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p' | head -1)
-          case "$bits" in *[!0-9]*) bits="" ;; esac
-          curve=$(printf '%s\n' "$t" | sed -n 's/.*NIST CURVE: \([A-Za-z0-9-]*\).*/\1/p; s/.*ASN1 OID: \([A-Za-z0-9-]*\).*/\1/p' | head -1)
-          sig=$(printf '%s\n' "$t" | awk -F': ' '/Signature Algorithm:/{print $2; exit}')
-          echo "cert|$sf|$(nm "$alg" cert)|$bits|$(nm "$curve" cert)|$(nm "$sig" cert)"
+          certline "$sf" "$t"
         done < <(find "$d" -maxdepth 1 -type f \( -name '*.crt' -o -name '*.pem' \) -print0 2>/dev/null)
       done
     fi
@@ -69,34 +168,251 @@
     fi
     # ── sshd effective key exchange (what a client can actually negotiate) ──
     if command -v sshd >/dev/null 2>&1; then
-      k=$(sshd -T 2>/dev/null | awk '$1=="kexalgorithms"{print $2; exit}')
+      st=$(sshd -T 2>/dev/null)
+      k=$(printf '%s\n' "$st" | awk '$1=="kexalgorithms"{print $2; exit}')
       if [ -n "$k" ]; then
         printf '%s\n' "$k" | tr ',' '\n' | while IFS= read -r a; do [ -n "$a" ] && echo "kex|$(nm "$a" kex)"; done
+        # the cipher, MAC and host-key algorithm lists sshd would negotiate from
+        for key in ciphers macs hostkeyalgorithms; do
+          v=$(printf '%s\n' "$st" | awk -v k="$key" '$1==k{print $2; exit}')
+          if [ -n "$v" ]; then
+            printf '%s\n' "$v" | tr ',' '\n' | while IFS= read -r a; do [ -n "$a" ] && echo "sshcfg|$key|$(nm "$a" sshcfg)"; done
+          else
+            echo "not_printed|sshd -T|$key"
+          fi
+        done
       else
         echo "sshd_t_unavailable|"
       fi
     else
       echo "missing_cmd|sshd"
     fi
-    # ── local TLS listeners: the negotiated key-exchange group ──
+    # ── SSH keys authorised to log in: the type and size of the keys in each authorized_keys file ──
+    if command -v ssh-keygen >/dev/null 2>&1 && command -v getent >/dev/null 2>&1; then
+      akp=$(printf '%s\n' "$st" | awk '$1=="authorizedkeysfile"{$1=""; print; exit}')
+      [ -n "$akp" ] || akp=".ssh/authorized_keys"
+      nu=0; nf=0; akseen="|"
+      while IFS=: read -r u _ _ _ _ h _; do
+        [ -n "$h" ] && [ -d "$h" ] || continue
+        nu=$((nu + 1)); if [ "$nu" -gt 2000 ]; then echo "truncated|authorized_keys_users"; break; fi
+        for pat in $akp; do
+          f=${pat//%h/$h}; f=${f//%u/$u}; f=${f//%%/%}
+          case "$f" in /*) ;; *) f="$h/$f" ;; esac
+          case "$akseen" in *"|$f|"*) continue ;; esac
+          akseen="$akseen$f|"
+          [ -f "$f" ] && [ -s "$f" ] || continue
+          nf=$((nf + 1)); if [ "$nf" -gt 200 ]; then echo "truncated|authorized_keys"; break 2; fi
+          sf=$(nm "$f" sshkey)
+          # The file is under the control of its user and this block runs as root, so it is
+          # read with the privileges of that user (a link to a file only root can read gives
+          # nothing), with a size cap and a time limit. A file that cannot be read that way,
+          # or that holds no key ssh-keygen accepts, is reported as unparsable, never skipped.
+          if [ "$(stat -Lc %s "$f" 2>/dev/null || echo 9999999)" -gt 1048576 ]; then echo "not_read|authorized_keys|$sf|larger than 1 MB"; continue; fi
+          if command -v runuser >/dev/null 2>&1; then
+            kl=$(timeout 10 runuser -u "$u" -- ssh-keygen -lf "$f" </dev/null 2>/dev/null)
+          elif [ ! -L "$f" ] && [ "$(stat -c %U "$f" 2>/dev/null)" = "$u" ]; then
+            kl=$(timeout 10 ssh-keygen -lf "$f" </dev/null 2>/dev/null)
+          else
+            echo "not_read|authorized_keys|$sf|runuser is not installed and the file is a link or is not owned by its user"; continue
+          fi
+          # one line per distinct key type and size in the file, not one per key
+          kt=$(printf '%s\n' "$kl" | while IFS= read -r l; do
+            bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
+            # patterns open with a parenthesis: bash before 4.0 cannot parse a bare one inside $( )
+            case "$bits" in (""|*[!0-9]*) continue ;; esac
+            case "$typ" in (""|*[!A-Za-z0-9-]*) continue ;; esac
+            echo "$typ $bits"
+          done | sort -u)
+          if [ -z "$kt" ]; then echo "sshkey|$sf|unparsable|"; continue; fi
+          printf '%s\n' "$kt" | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
+        done
+      done < <(getent passwd)
+    fi
+    # ── NSS certificate databases: the certificates (listing them needs no password) ──
+    nn=0; nssnote=0
+    for d in /etc/pki/nssdb /etc/ipsec.d /var/lib/ipsec/nss /etc/httpd/alias /etc/ipa/nssdb /etc/dirsrv/slapd-* $PQC_NSS_DB_DIRS; do
+      if [ -f "$d/cert9.db" ]; then db="sql:$d"; elif [ -f "$d/cert8.db" ]; then db="dbm:$d"; else continue; fi
+      sd=$(nm "$d" nss)
+      if ! command -v certutil >/dev/null 2>&1; then
+        # Without certutil the certificates cannot be listed. The system database ships empty
+        # with the nss package, so an empty one is not worth a note: count its objects.
+        objs=$(timeout 10 python3 -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1], uri=True).execute(sys.argv[2]).fetchone()[0])" "file:$d/cert9.db?mode=ro" "select count(*) from nssPublic" 2>/dev/null)
+        [ "$objs" = 0 ] || echo "not_read|nss|$sd|certutil is not installed"
+        continue
+      fi
+      lst=$(timeout 20 certutil -L -d "$db" </dev/null 2>/dev/null) || { echo "not_read|nss|$sd|certutil could not list the database"; continue; }
+      while IFS= read -r nick; do
+        [ -n "$nick" ] || continue
+        nn=$((nn + 1)); if [ "$nn" -gt 200 ]; then echo "truncated|nss"; break 2; fi
+        t=$(timeout 10 certutil -L -d "$db" -n "$nick" -a </dev/null 2>/dev/null | openssl x509 -noout -text 2>/dev/null)
+        if [ -n "$t" ]; then certline "$sd#$(nm "$nick" nss)" "$t"; else echo "cert|$sd#$(nm "$nick" nss)|unparsable|||"; fi
+      done < <(printf '%s\n' "$lst" | sed -e '1,/SSL,S\/MIME/d' -e 's/[[:space:]]\{2,\}[^[:space:]]*,[^[:space:]]*,[^[:space:]]*[[:space:]]*$//')
+    done
+    # ── Java and PKCS#12 key stores: the certificates that can be read WITHOUT the store password ──
+    if [ -n "$PQC_KEYSTORE_DIRS" ] && need find; then
+      nk=0
+      while IFS= read -r -d '' f; do
+        nk=$((nk + 1)); if [ "$nk" -gt 50 ]; then echo "truncated|keystore"; break; fi
+        sf=$(nm "$f" keystore)
+        why="no certificate can be read without the store password"
+        pem=$(p12 "$f" "")
+        if ! printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then
+          if command -v keytool >/dev/null 2>&1; then
+            pem=$(timeout 30 keytool -list -rfc -keystore "$f" </dev/null 2>/dev/null)
+          else
+            why="not a PKCS#12 store readable without a password, and keytool is not installed"
+          fi
+        fi
+        if printf '%s\n' "$pem" | grep -q "BEGIN CERTIFICATE"; then printf '%s\n' "$pem" | pemcerts "$sf"
+        else echo "not_read|keystore|$sf|$why"; fi
+      done < <(timeout 30 find $PQC_KEYSTORE_DIRS -xdev -type f \( -name '*.jks' -o -name '*.jceks' -o -name '*.p12' -o -name '*.pfx' -o -name '*.keystore' -o -name '*.truststore' \) -size -20M -print0 2>/dev/null)
+    fi
+    # ── local TLS listeners: negotiated group, cipher suite, TLS 1.3, served certificate ──
     if need ss; then
+      lsn=$(ss -ltnH 2>/dev/null | awk '{print $4}')
+      tlsn=0
+      # target <port>: where to connect. Loopback when the port listens on a wildcard or
+      # loopback address, otherwise the address it is bound to. Fails when nothing listens.
+      target() {
+        local a
+        a=$(printf '%s\n' "$lsn" | grep -E "[:.]${1}\$" | sed -e "s/[:.]${1}\$//" -e 's/%[^]]*//')
+        [ -n "$a" ] || return 1
+        if printf '%s\n' "$a" | grep -qxE '0\.0\.0\.0|\*|127\.0\.0\.1'; then echo "127.0.0.1"
+        elif printf '%s\n' "$a" | grep -qxE '\[::\]|\[::1\]'; then echo "[::1]"
+        else printf '%s\n' "$a" | head -1; fi
+      }
+      # probe <port> <target> <cfg|found> <seconds for the first handshake>
+      # $xtra: extra s_client arguments (a STARTTLS protocol); empty for the local listeners.
+      # This function is shared, byte for byte, with collect_pqc_endpoint_facts.yml.
+      probe() {
+        local p=$1 t=$2 out grp tk ver pq pout pg cs o13 ct
+        out=$(timeout "$4" openssl s_client -connect "${t}:${p}" $xtra -brief </dev/null 2>&1)
+        ver=$(printf '%s\n' "$out" | sed -n 's/^Protocol version: \(.*\)$/\1/p' | head -1)
+        # a discovered port that does not answer TLS is not a TLS listener: no line
+        if [ "$3" = found ] && [ -z "$ver" ]; then return 0; fi
+        tlsn=$((tlsn + 1))
+        grp=$(printf '%s\n' "$out" | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
+        if [ -z "$grp" ]; then
+          # OpenSSL prints the ephemeral key as "<type>, <curve>, <bits> bits"
+          # (ECDH), "<curve>, <bits> bits" (X25519, X448) or "DH, <bits> bits",
+          # under "Server Temp Key" up to 3.4 and "Peer Temp Key" from 3.5. The
+          # group is the curve, not the key type.
+          tk=$(printf '%s\n' "$out" | sed -n 's/^\(Server\|Peer\) Temp Key: \(.*\)$/\2/p' | head -1)
+          case "$tk" in
+            ECDH,*) grp=$(printf '%s' "$tk" | awk -F', ' '{print $2}') ;;
+            DH,*)   grp="ffdhe$(printf '%s' "$tk" | sed -n 's/^DH, \([0-9]*\) bits.*/\1/p')" ;;
+            ?*)     grp=$(printf '%s' "$tk" | awk -F', ' '{print $1}') ;;
+          esac
+        fi
+        if [ -z "$grp" ]; then
+          # A KEM-based group (an ML-KEM hybrid) has no temp key line; the full
+          # output names the negotiated group.
+          grp=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra </dev/null 2>&1 | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
+        fi
+        # Second probe, offering only the ML-KEM hybrid. A configuration error
+        # means this openssl cannot offer the group (no evidence about the
+        # listener); otherwise the listener either negotiates it or refuses it.
+        pq="no"
+        case "$grp" in
+          *[Mm][Ll][Kk][Ee][Mm]*) pq="negotiated" ;;
+          ?*)
+            pout=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra -groups X25519MLKEM768 </dev/null 2>&1)
+            if printf '%s\n' "$pout" | grep -qE 'SSL_CONF_cmd\(-groups|Failed to set groups'; then
+              pq="no"
+            else
+              pg=$(printf '%s\n' "$pout" | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
+              case "$pg" in
+                *[Mm][Ll][Kk][Ee][Mm]*) pq="negotiated"; grp="$pg" ;;
+                *) pq="refused" ;;
+              esac
+            fi ;;
+        esac
+        echo "tls|$p|$(nm "${grp:-unknown}" tls)|$(nm "${ver:-unknown}" tls)|$pq"
+        # the cipher suite of the first handshake (the one that gave <group> unless the
+        # second probe replaced it; the cipher and hash of a suite do not depend on the group).
+        # No apostrophe in this block: Ansible splits a free-form shell string on quotes.
+        cs=$(printf '%s\n' "$out" | sed -n 's/^Ciphersuite: \(.*\)$/\1/p' | head -1)
+        [ -n "$cs" ] && echo "tlssuite|$p|$(nm "${ver:-unknown}" tls)|$(nm "$cs" tls)"
+        # TLS 1.3 support, measured (OMB M-26-15 section 4): ask the listener for TLS 1.3 only.
+        # yes = it completed a TLS 1.3 handshake; no = it answered the probe above at another
+        # version but not this one; unknown = this openssl has no -tls1_3, or the listener
+        # answered neither probe.
+        if openssl s_client -help 2>&1 | grep -q -- '-tls1_3'; then
+          o13=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra -tls1_3 -brief </dev/null 2>&1)
+          if printf '%s\n' "$o13" | grep -q '^Protocol version: TLSv1.3'; then echo "tls13|tls:$p|yes"
+          elif [ -n "$ver" ]; then echo "tls13|tls:$p|no"
+          else echo "tls13|tls:$p|unknown"; fi
+        else
+          echo "tls13|tls:$p|unknown"
+        fi
+        # the certificate the listener serves (no SNI: its default certificate), filed on
+        # the listener itself; only the algorithm names and sizes are kept
+        if [ -n "$ver" ]; then
+          ct=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra </dev/null 2>/dev/null | openssl x509 -noout -text 2>/dev/null)
+          if [ -n "$ct" ]; then certline "tls:$p" "$ct"; else echo "not_printed|tls:$p|certificate"; fi
+        fi
+      }
+      seen=" "; xtra=""
       for p in $PQC_TLS_PROBE_PORTS; do
         case "$p" in ''|*[!0-9]*) continue ;; esac
-        ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}\$" || continue
-        out=$(timeout 10 openssl s_client -connect "127.0.0.1:${p}" -brief </dev/null 2>&1)
-        grp=$(printf '%s\n' "$out" | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-]*\).*/\1/p' | head -1)
-        [ -z "$grp" ] && grp=$(printf '%s\n' "$out" | sed -n 's/^Server Temp Key: \([A-Za-z0-9_-]*\).*/\1/p' | head -1)
-        ver=$(printf '%s\n' "$out" | sed -n 's/^Protocol version: \(.*\)$/\1/p' | head -1)
-        echo "tls|$p|$(nm "${grp:-unknown}" tls)|$(nm "${ver:-unknown}" tls)"
+        t=$(target "$p") || continue
+        seen="$seen$p "
+        probe "$p" "$t" cfg 10
       done
+      # Discovery: every other listening TCP port is offered one TLS handshake, and the
+      # ones that answer are read like the listed ports. A listed port is always reported,
+      # even when its handshake fails; a discovered port only when it answers TLS.
+      if [ "$PQC_TLS_DISCOVER" = 1 ]; then
+        n=0
+        for p in $(printf '%s\n' "$lsn" | sed -n 's/.*[:.]\([0-9][0-9]*\)$/\1/p' | sort -un); do
+          case "$seen" in *" $p "*) continue ;; esac
+          n=$((n + 1)); if [ "$n" -gt 40 ]; then echo "truncated|tls_discovery"; break; fi
+          t=$(target "$p") || continue
+          probe "$p" "$t" found 4
+        done
+        echo "info|tls_discovery|on, $(printf '%s\n' "$lsn" | sed -n 's/.*[:.]\([0-9][0-9]*\)$/\1/p' | sort -un | wc -l | tr -d ' ') listening TCP ports, $tlsn answered TLS or were listed"
+      else
+        echo "info|tls_discovery|off, listed ports only"
+      fi
     fi
     kill "$wd" 2>/dev/null; echo "end:ok"
   args:
     executable: /bin/bash
   environment:
     PQC_EXTRA_CERT_DIRS: "{{ pqc_extra_cert_dirs | default([]) | join(' ') }}"
+    PQC_NSS_DB_DIRS: "{{ pqc_extra_nss_db_dirs | default([]) | join(' ') }}"
+    PQC_KEYSTORE_DIRS: "{{ pqc_keystore_dirs | default(['/etc', '/opt', '/srv', '/usr/local']) | join(' ') }}"
     PQC_TLS_PROBE_PORTS: "{{ pqc_tls_probe_ports | default([]) | map('string') | join(' ') }}"
-  timeout: 150
-  register: pqc_raw
+    PQC_TLS_DISCOVER: "{{ '1' if (pqc_tls_discover_listeners | default(true) | bool) else '0' }}"
+  timeout: 330
+  register: pqc_linux_raw
   changed_when: false
   failed_when: false
+
+# Second pass, only when pqc_keystore_passwords is set AND a store stayed closed on this host:
+# the same block, told to open just those stores. The host is sent the password of each of its
+# own closed stores (its path entry, else the "*" entry) and nothing else from the dict.
+- name: Open the key stores that need a password (only the ones closed on this host)
+  shell: *pqc_linux_collector
+  args:
+    executable: /bin/bash
+    stdin: "{% for kv in _pqc_ks_send %}{{ kv[0] }}\n{{ kv[1] }}\n{% endfor %}"
+    stdin_add_newline: false
+  environment:
+    PQC_KEYSTORE_PASS: "1"
+  vars:
+    _pqc_ks_send: "{{ (pqc_linux_raw.stdout_lines | default([])) | aac.pqc.pqc_keystore_send(pqc_keystore_passwords | default({})) }}"
+  when: (pqc_keystore_passwords | default({}) | length > 0) and (_pqc_ks_send | length > 0)
+  no_log: true
+  timeout: 330
+  register: pqc_linux_pw_raw
+  changed_when: false
+  failed_when: false
+
+# sshcfg and tlssuite lines are renamed on the controller by the same parser the
+# Windows and Cisco collectors use; every other line is copied unchanged.
+- name: Turn the sshd and TLS suite lines into inventory lines (renames only)
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: "{{ pqc_linux_raw.rc | default(1) }}"
+      stdout_lines: "{{ (pqc_linux_raw.stdout_lines | default([])) | aac.pqc.pqc_keystore_merge(pqc_linux_pw_raw.stdout_lines | default([])) | aac.pqc.pqc_collector_lines('linux') }}"

@@ -1,0 +1,21 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+
+Global IKE policy
+Protection suite of priority 10
+        encryption algorithm:   AES - Advanced Encryption Standard (128 bit keys).
+        hash algorithm:         Secure Hash Standard 2 (256 bit)
+        authentication method:  Rivest-Shamir-Adleman Signature
+        Diffie-Hellman group:   #14 (2048 bit)
+        lifetime:               86400 seconds, no volume limit
+Protection suite of priority 20
+        encryption algorithm:   Three key triple DES
+        hash algorithm:         Secure Hash Standard
+        authentication method:  Pre-Shared Key
+        Diffie-Hellman group:   #2 (1024 bit)
+        lifetime:               86400 seconds, no volume limit
+Protection suite of priority 30
+        encryption algorithm:   DES - Data Encryption Standard (56 bit keys).
+        hash algorithm:         Message Digest 5
+        authentication method:  Pre-Shared Key
+        Diffie-Hellman group:   #1 (768 bit)
+        lifetime:               86400 seconds, no volume limit

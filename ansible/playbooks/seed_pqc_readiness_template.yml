@@ -13,6 +13,18 @@
 # (ask_limit_on_launch): the assessment is host-reaching and would otherwise
 # run on the whole inventory.
 #
+# Platforms: the playbook reads Linux hosts, Windows hosts and Cisco IOS /
+# IOS-XE devices and picks the collector from the inventory. The template is
+# seeded with the Linux machine credential; for a Windows or IOS LIMIT pick
+# that platform's machine / network credential at launch
+# (ask_credential_on_launch). The IOS collector needs the cisco.ios collection
+# in the execution environment (aac-compliance-ee/requirements.yml carries it;
+# an image built before that line was added must be rebuilt).
+#
+# The survey asks for the profile (general / federal / nss) with no default:
+# the policy requires input.pqc.profile and the playbook refuses to run
+# without it.
+#
 # TLS: controller certificates are verified by default; a lab with a self-signed
 # route sets aac_validate_certs: false in site_config.yml (never in the tree).
 #
@@ -42,14 +54,20 @@
 
     pqc_survey:
       name: "PQC Readiness Assessment"
-      description: "What to read on the host; the program attestations come from ansible/vars/pqc_attestations.yml or extra_vars"
+      description: "Which obligations apply and what to read on the target; the program attestations come from ansible/vars/pqc_attestations.yml or extra_vars"
       spec:
-        - question_name: "Local TLS ports to probe for the negotiated key-exchange group (space-separated; only ports that are listening are probed)"
+        - question_name: "Profile: general = inventory, algorithm and agility checks; federal = + EO 14412 / OMB M-26-15 / NIST IR 8547; nss = + CNSA 2.0"
+          variable: "pqc_profile"
+          type: "multiplechoice"
+          choices: ["general", "federal", "nss"]
+          required: true
+          default: ""
+        - question_name: "Linux: local TLS ports to probe for the negotiated key-exchange group and TLS 1.3 (space-separated; only ports that are listening are probed)"
           variable: "pqc_tls_probe_ports_csv"
           type: "text"
           required: false
           default: "443 636 6443 8443 9443"
-        - question_name: "Extra certificate directories to read (space-separated; /etc/pki/tls/certs is always read)"
+        - question_name: "Linux: extra certificate directories to read (space-separated; /etc/pki/tls/certs is always read)"
           variable: "pqc_extra_cert_dirs_csv"
           type: "text"
           required: false
@@ -132,6 +150,7 @@
           execution_environment: "{{ dep_ids.ee | int }}"
           ask_variables_on_launch: true
           ask_limit_on_launch: true
+          ask_credential_on_launch: true
           become_enabled: true
           verbosity: 1
           # the survey's space-separated strings become the lists the playbook reads
@@ -186,4 +205,4 @@
 
     - name: Seeded
       ansible.builtin.debug:
-        msg: "'{{ pqc_template.name }}' is job template {{ jt_id }}. Launch it with a LIMIT of the Linux hosts to assess; copy ansible/vars/pqc_attestations.yml.example to pqc_attestations.yml (or pass its keys as extra_vars) for the program attestations."
+        msg: "'{{ pqc_template.name }}' is job template {{ jt_id }}. Launch it with a LIMIT of the Linux hosts, Windows hosts or Cisco IOS / IOS-XE devices to assess, the credential for that platform, and the profile (general, federal or nss); copy ansible/vars/pqc_attestations.yml.example to pqc_attestations.yml (or pass its keys as extra_vars) for the program attestations."

@@ -1,0 +1,214 @@
+---
+# PQC Readiness: the cryptography an endpoint shows on the network, read without a login.
+#
+# For anything that answers TLS or SSH and has no collector of its own: an appliance, a
+# mainframe, a SaaS service, a load balancer, a device nobody may log in to. The handshakes
+# are the standard ones, so one reader covers every technology. It runs in the execution
+# environment (delegate_to: localhost) and connects to the inventory host; nothing is run on
+# the target and no credential is used.
+#
+# Selected with pqc_platform: endpoint on the host or group. Reads, per endpoint:
+#   TLS (each entry of pqc_endpoint_tls_ports: a port, or port/protocol for STARTTLS):
+#     tls|<port>|<group>|<protocol>|<pq>   the key-exchange group negotiated, and whether the
+#                                          endpoint negotiates the ML-KEM hybrid when offered
+#     tlssuite|<port>|<protocol>|<suite>   the cipher suite negotiated
+#     tls13|tls:<port>|yes/no/unknown      TLS 1.3, measured
+#     cert|tls:<port>|...                  the certificate served
+#   SSH (pqc_endpoint_ssh_port, when set): what the server OFFERS in its key-exchange message
+#     kex|<alg>, sshcfg|ciphers/macs/hostkeyalgorithms|<alg>, sshkey|ssh:<port>:hostkey:<type>|...
+#     Read with one connection that asks for no authentication method (user
+#     pqc-readiness-probe); the server logs one closed pre-authentication connection.
+#   not_read|endpoint|<what>|<why>         a listed port with no TCP connection from here
+# The same line protocol and the same mapper as every other platform. When NO listed port
+# accepts a connection the block ends in end:unreachable, and the playbook refuses to store a
+# result (no evidence is never a clean result).
+#
+# What a handshake shows is what was negotiated with this client, plus the lists an SSH server
+# sends. It does not show certificates and keys at rest, or every TLS group an endpoint would
+# accept; a target with a platform collector (Linux, Windows, IOS) is read more fully by it.
+#
+# Expects: pqc_endpoint_host (default ansible_host, else inventory_hostname),
+# pqc_endpoint_tls_ports (default [443]), pqc_endpoint_ssh_port (default 0 = none).
+# Sets pqc_raw (rc, stdout_lines in the line protocol).
+
+- name: Refuse an endpoint setting that is not a plain host name, address or port
+  ansible.builtin.assert:
+    that:
+      - _pqc_ep_host is match('^(\\[[0-9A-Fa-f:]{2,39}\\]|[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)$')
+      - _pqc_ep_tls | map('regex_search', '^[0-9]{1,5}(/(smtp|lmtp|pop3|imap|ftp|xmpp|xmpp-server|irc|nntp|sieve|ldap|postgres|mysql))?$') | select('none') | list | length == 0
+      - _pqc_ep_ssh is match('^[0-9]{1,5}$')
+    fail_msg: >-
+      {{ inventory_hostname }}: pqc_endpoint_host must be a host name, an IPv4 address or an
+      IPv6 address in brackets; pqc_endpoint_tls_ports a list of ports or port/protocol
+      entries (STARTTLS protocols: smtp lmtp pop3 imap ftp xmpp xmpp-server irc nntp sieve
+      ldap postgres mysql); pqc_endpoint_ssh_port one port number (0 = none).
+    quiet: true
+  vars: &pqc_ep_vars
+    _pqc_ep_host: "{{ pqc_endpoint_host | default(ansible_host | default(inventory_hostname, true), true) | string }}"
+    _pqc_ep_tls: "{{ pqc_endpoint_tls_ports | default([443]) | map('string') | list }}"
+    _pqc_ep_ssh: "{{ pqc_endpoint_ssh_port | default(0) | string }}"
+
+- name: Read the cryptography the endpoint shows on the network (TLS and SSH handshakes, no login)
+  shell: |
+    export LC_ALL=C
+    exec 3>&1
+    ( sleep 280; kill -TERM $$ ) >/dev/null 2>&1 3>&- &
+    wd=$!
+    nm() { case "$1" in *[![:print:]]*|*'|'*) echo "unsafe_name|$2" >&3; printf 'unsafe:%s' "$(printf '%s' "$1" | sha256sum | cut -c1-16)" ;; *) printf '%s' "$1" ;; esac; }
+    need() { local r=0 c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || { echo "missing_cmd|$c"; r=1; }; done; return $r; }
+    need openssl timeout || { kill "$wd" 2>/dev/null; echo "end:skipped"; exit 0; }
+    # certline <where> <openssl x509 -text output>: one cert line
+    certline() {
+      local alg bits curve sig
+      alg=$(printf '%s\n' "$2" | awk -F': ' '/Public Key Algorithm:/{print $2; exit}')
+      bits=$(printf '%s\n' "$2" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p' | head -1)
+      case "$bits" in *[!0-9]*) bits="" ;; esac
+      curve=$(printf '%s\n' "$2" | sed -n 's/.*NIST CURVE: \([A-Za-z0-9-]*\).*/\1/p; s/.*ASN1 OID: \([A-Za-z0-9-]*\).*/\1/p' | head -1)
+      sig=$(printf '%s\n' "$2" | awk -F': ' '/Signature Algorithm:/{print $2; exit}')
+      echo "cert|$1|$(nm "$alg" cert)|$bits|$(nm "$curve" cert)|$(nm "$sig" cert)"
+    }
+    echo "info|platform|endpoint"
+    echo "info|probed_from|the execution environment, OpenSSL $(nm "$(openssl version 2>/dev/null | awk '{print $2}')" openssl)"
+    h="$PQC_EP_HOST"
+    # the bare address, for the TCP check and for ssh (an IPv6 address arrives in brackets)
+    hb=${h#[}; hb=${hb%]}
+    reach=0; tlsn=0; xtra=""
+    # open <port>: does a TCP connection from here succeed
+    open() { timeout 6 bash -c "exec 9<>/dev/tcp/$hb/$1" >/dev/null 2>&1; }
+    # probe <port> <target> <cfg|found> <seconds for the first handshake>
+    # $xtra: extra s_client arguments (a STARTTLS protocol); empty for the local listeners.
+    # This function is shared, byte for byte, with collect_pqc_endpoint_facts.yml.
+    probe() {
+      local p=$1 t=$2 out grp tk ver pq pout pg cs o13 ct
+      out=$(timeout "$4" openssl s_client -connect "${t}:${p}" $xtra -brief </dev/null 2>&1)
+      ver=$(printf '%s\n' "$out" | sed -n 's/^Protocol version: \(.*\)$/\1/p' | head -1)
+      # a discovered port that does not answer TLS is not a TLS listener: no line
+      if [ "$3" = found ] && [ -z "$ver" ]; then return 0; fi
+      tlsn=$((tlsn + 1))
+      grp=$(printf '%s\n' "$out" | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
+      if [ -z "$grp" ]; then
+        # OpenSSL prints the ephemeral key as "<type>, <curve>, <bits> bits"
+        # (ECDH), "<curve>, <bits> bits" (X25519, X448) or "DH, <bits> bits",
+        # under "Server Temp Key" up to 3.4 and "Peer Temp Key" from 3.5. The
+        # group is the curve, not the key type.
+        tk=$(printf '%s\n' "$out" | sed -n 's/^\(Server\|Peer\) Temp Key: \(.*\)$/\2/p' | head -1)
+        case "$tk" in
+          ECDH,*) grp=$(printf '%s' "$tk" | awk -F', ' '{print $2}') ;;
+          DH,*)   grp="ffdhe$(printf '%s' "$tk" | sed -n 's/^DH, \([0-9]*\) bits.*/\1/p')" ;;
+          ?*)     grp=$(printf '%s' "$tk" | awk -F', ' '{print $1}') ;;
+        esac
+      fi
+      if [ -z "$grp" ]; then
+        # A KEM-based group (an ML-KEM hybrid) has no temp key line; the full
+        # output names the negotiated group.
+        grp=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra </dev/null 2>&1 | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
+      fi
+      # Second probe, offering only the ML-KEM hybrid. A configuration error
+      # means this openssl cannot offer the group (no evidence about the
+      # listener); otherwise the listener either negotiates it or refuses it.
+      pq="no"
+      case "$grp" in
+        *[Mm][Ll][Kk][Ee][Mm]*) pq="negotiated" ;;
+        ?*)
+          pout=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra -groups X25519MLKEM768 </dev/null 2>&1)
+          if printf '%s\n' "$pout" | grep -qE 'SSL_CONF_cmd\(-groups|Failed to set groups'; then
+            pq="no"
+          else
+            pg=$(printf '%s\n' "$pout" | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-][A-Za-z0-9_-]*\).*/\1/p' | head -1)
+            case "$pg" in
+              *[Mm][Ll][Kk][Ee][Mm]*) pq="negotiated"; grp="$pg" ;;
+              *) pq="refused" ;;
+            esac
+          fi ;;
+      esac
+      echo "tls|$p|$(nm "${grp:-unknown}" tls)|$(nm "${ver:-unknown}" tls)|$pq"
+      # the cipher suite of the first handshake (the one that gave <group> unless the
+      # second probe replaced it; the cipher and hash of a suite do not depend on the group).
+      # No apostrophe in this block: Ansible splits a free-form shell string on quotes.
+      cs=$(printf '%s\n' "$out" | sed -n 's/^Ciphersuite: \(.*\)$/\1/p' | head -1)
+      [ -n "$cs" ] && echo "tlssuite|$p|$(nm "${ver:-unknown}" tls)|$(nm "$cs" tls)"
+      # TLS 1.3 support, measured (OMB M-26-15 section 4): ask the listener for TLS 1.3 only.
+      # yes = it completed a TLS 1.3 handshake; no = it answered the probe above at another
+      # version but not this one; unknown = this openssl has no -tls1_3, or the listener
+      # answered neither probe.
+      if openssl s_client -help 2>&1 | grep -q -- '-tls1_3'; then
+        o13=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra -tls1_3 -brief </dev/null 2>&1)
+        if printf '%s\n' "$o13" | grep -q '^Protocol version: TLSv1.3'; then echo "tls13|tls:$p|yes"
+        elif [ -n "$ver" ]; then echo "tls13|tls:$p|no"
+        else echo "tls13|tls:$p|unknown"; fi
+      else
+        echo "tls13|tls:$p|unknown"
+      fi
+      # the certificate the listener serves (no SNI: its default certificate), filed on
+      # the listener itself; only the algorithm names and sizes are kept
+      if [ -n "$ver" ]; then
+        ct=$(timeout 10 openssl s_client -connect "${t}:${p}" $xtra </dev/null 2>/dev/null | openssl x509 -noout -text 2>/dev/null)
+        if [ -n "$ct" ]; then certline "tls:$p" "$ct"; else echo "not_printed|tls:$p|certificate"; fi
+      fi
+    }
+    # ── TLS and STARTTLS endpoints ──
+    for spec in $PQC_EP_TLS; do
+      p=${spec%%/*}; xtra=""
+      case "$spec" in (*/*) xtra="-starttls ${spec#*/}" ;; esac
+      if open "$p"; then
+        reach=$((reach + 1))
+        probe "$p" "$h" cfg 10
+      else
+        echo "not_read|endpoint|tls:$p|no TCP connection from the execution environment"
+      fi
+    done
+    xtra=""
+    # ── SSH: the algorithm lists the server sends before any authentication ──
+    sp="$PQC_EP_SSH"
+    if [ "$sp" != 0 ]; then
+      if ! open "$sp"; then
+        echo "not_read|endpoint|ssh:$sp|no TCP connection from the execution environment"
+      elif need ssh ssh-keyscan ssh-keygen; then
+        reach=$((reach + 1))
+        so=$(timeout 20 ssh -vv -F /dev/null -p "$sp" -l pqc-readiness-probe -o BatchMode=yes -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=8 "$hb" true </dev/null 2>&1)
+        peer=$(printf '%s\n' "$so" | sed -n '/peer server KEXINIT proposal/,/first_kex_follows/p')
+        # sshlist <field> [<field>]: the names in those fields of the server message, once each
+        sshlist() {
+          local fld
+          for fld in "$@"; do printf '%s\n' "$peer" | sed -n "s/^debug2: $fld: //p" | head -1 | tr -d '\r' | tr ',' '\n'; done | awk 'NF && !seen[$0]++'
+        }
+        if [ -n "$peer" ]; then
+          # kex-strict-* and ext-info-* are protocol markers in the list, not algorithms
+          sshlist "KEX algorithms" | grep -vE '^(kex-strict-|ext-info-)' | while IFS= read -r a; do echo "kex|$(nm "$a" kex)"; done
+          sshlist "ciphers ctos" "ciphers stoc" | while IFS= read -r a; do echo "sshcfg|ciphers|$(nm "$a" sshcfg)"; done
+          sshlist "MACs ctos" "MACs stoc" | while IFS= read -r a; do echo "sshcfg|macs|$(nm "$a" sshcfg)"; done
+          sshlist "host key algorithms" | while IFS= read -r a; do echo "sshcfg|hostkeyalgorithms|$(nm "$a" sshcfg)"; done
+        else
+          echo "not_read|endpoint|ssh:$sp|the port is open and sent no SSH key-exchange message"
+        fi
+        # the host keys themselves: type and size
+        timeout 20 ssh-keyscan -T 8 -p "$sp" "$hb" 2>/dev/null | ssh-keygen -lf - 2>/dev/null | while IFS= read -r l; do
+          bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
+          case "$bits" in (*[!0-9]*) bits="" ;; esac
+          echo "sshkey|ssh:$sp:hostkey:$(nm "$typ" sshkey)|$(nm "$typ" sshkey)|$bits"
+        done
+      fi
+    fi
+    echo "info|endpoint|$(nm "$h" endpoint), $reach listed ports accepted a connection"
+    kill "$wd" 2>/dev/null
+    if [ "$reach" -gt 0 ]; then echo "end:ok"; else echo "end:unreachable"; fi
+  args:
+    executable: /bin/bash
+  environment:
+    PQC_EP_HOST: "{{ _pqc_ep_host }}"
+    PQC_EP_TLS: "{{ _pqc_ep_tls | join(' ') }}"
+    PQC_EP_SSH: "{{ _pqc_ep_ssh }}"
+  vars: *pqc_ep_vars
+  delegate_to: localhost
+  become: false
+  timeout: 310
+  register: pqc_endpoint_raw
+  changed_when: false
+  failed_when: false
+
+# The lines are the kinds the Linux collector emits, so the same parser renames them.
+- name: Turn the SSH list and TLS suite lines into inventory lines (renames only)
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: "{{ pqc_endpoint_raw.rc | default(1) }}"
+      stdout_lines: "{{ (pqc_endpoint_raw.stdout_lines | default([])) | aac.pqc.pqc_collector_lines('endpoint') }}"

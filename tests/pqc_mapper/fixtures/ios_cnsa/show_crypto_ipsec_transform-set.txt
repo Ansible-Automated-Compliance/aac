@@ -1,0 +1,6 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+Transform set TS-GCM256: { esp-gcm 256  }
+   will negotiate = { Tunnel,  },
+
+Transform set TS-AES256: { esp-aes 256 esp-sha384-hmac  }
+   will negotiate = { Tunnel,  },
