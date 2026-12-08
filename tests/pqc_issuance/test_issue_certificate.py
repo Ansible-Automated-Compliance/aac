@@ -418,9 +418,9 @@ def test_no_environment_values_in_the_role_or_playbook():
 
 def _need_run():
     if not HAS_OPENSSL3:
-        pytest.skip("OpenSSL 3 is not shipped in this repository and is not on PATH; set OPENSSL")
+        pytest.skip("OpenSSL 3 is not installed on this runner (or set OPENSSL)")
     if importlib.util.find_spec("ansible") is None:
-        pytest.skip("ansible-core is not shipped in this repository and is not installed here")
+        pytest.skip("ansible-core is not installed on this runner")
 
 
 def _free_port():
@@ -569,7 +569,7 @@ def test_run_ml_dsa_ca_signs_an_ml_dsa_csr_and_the_listener_serves_it(site_facto
     """The exact local_ca commands: an ML-DSA-65 CA signs an ML-DSA-65 CSR made on the 'host'."""
     _need_run()
     if not HAS_ML_DSA:
-        pytest.skip("OpenSSL 3.5 or later (ML-DSA) is not shipped in this repository and is not on PATH; set OPENSSL")
+        pytest.skip("OpenSSL 3.5 or later with ML-DSA is not installed on this runner (or set OPENSSL)")
     site = site_factory("ML-DSA-65")
     r, rec = site.run()
     _replaced(site, r, rec, "ML-DSA-65", "ML-DSA-65")
@@ -578,7 +578,7 @@ def test_run_ml_dsa_ca_signs_an_ml_dsa_csr_and_the_listener_serves_it(site_facto
 def test_run_ml_dsa_87_key_under_a_classical_ca_with_a_passphrase_on_stdin(site_factory):
     _need_run()
     if not HAS_ML_DSA:
-        pytest.skip("OpenSSL 3.5 or later (ML-DSA) is not shipped in this repository and is not on PATH; set OPENSSL")
+        pytest.skip("OpenSSL 3.5 or later with ML-DSA is not installed on this runner (or set OPENSSL)")
     site = site_factory("ECDSA-P384")
     plain = site.ca_key.read_text()
     r = _openssl("pkey", "-in", str(site.ca_key), "-aes256", "-passout", "stdin", "-out", str(site.ca_key) + ".enc",

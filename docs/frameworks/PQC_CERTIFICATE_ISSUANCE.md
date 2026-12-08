@@ -269,8 +269,11 @@ records is the follow-up that would let this record be stored directly.
   without ML-DSA (stops, no substitute). The private key and the passphrase are searched for in the
   `-vvv` job output and are absent.
 
-The ML-DSA runs need OpenSSL 3.5 or later where the tests run and are skipped with that reason
-otherwise; the classical runs need OpenSSL 3.
+The ML-DSA runs need OpenSSL 3.5 or later where the tests run. Without it they skip with the
+reason "OpenSSL 3.5 or later with ML-DSA is not installed on this runner"; the classical runs need
+OpenSSL 3 and still execute. That reason is not on the allowed-skip list of
+`.github/workflows/python-tests.yml`, so on such a runner the workflow's unexpected-skip check
+fails until a maintainer adds it (the workflow is a protected path).
 
 ## Known limits (v1.0)
 
