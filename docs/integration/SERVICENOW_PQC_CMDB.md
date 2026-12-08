@@ -1,6 +1,6 @@
 # ServiceNow and the PQC path: CMDB join and change gate
 
-**Version:** v1.3
+**Version:** v1.4
 **Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -171,10 +171,12 @@ keeps it so). It works for `patch_change` and `pqc_change`.
   record and stops if a variable was passed in to stand in for what it reads.
 - **Source `aap_workflow` (implemented).** The job runs as a workflow node after a workflow
   approval node.
-  1. The workflow job id comes from `awx_workflow_job_id` and this job's id from `awx_job_id`. The
-     controller sets both for a job that runs in a workflow, and they override same-named launch
-     variables (AWX `awx/main/tasks/jobs.py`, `build_extra_vars_file`; `awx/main/models/unified_jobs.py`,
-     `awx_meta_vars`).
+  1. This job's identity is not taken from a variable. The job id is `JOB_ID` in the job
+     environment (AWX `awx/main/tasks/jobs.py`, `env['JOB_ID']`). `GET /api/controller/v2/jobs/<id>/`
+     must return that job with `status: running`, and the workflow job is the one the job's own
+     record names, `summary_fields.source_workflow_job.id` (AWX `awx/api/serializers.py`,
+     `UnifiedJobSerializer.get_summary_fields`). If `awx_job_id` or `awx_workflow_job_id` are
+     present and disagree with the record, the step fails.
   2. `GET /api/controller/v2/workflow_jobs/<id>/workflow_nodes/` lists the nodes: `id`, `job`,
      `do_not_run`, `success_nodes`, `failure_nodes`, `always_nodes`, `summary_fields.job.type`
      (AWX `awx/api/serializers.py`, `WorkflowJobNodeSerializer`; `awx/api/urls/workflow_job.py`).
@@ -187,8 +189,17 @@ keeps it so). It works for `patch_change` and `pqc_change`.
      `WorkflowApproval.approve` / `deny`; `awx/api/urls/workflow_approval.py`).
   5. Only when every gating approval is approved does the step write `phase = 'approved'`,
      `approved_by` (the user names), `approved_at` (the latest `finished`), `approval_source`
-     (`aap_workflow`) and `approval_ref` (the workflow job and approval ids) on the open record.
+     (`aap_workflow`), `approval_ref` and `approval_ids` (the workflow job and approval ids).
      Denied, timed out, pending, canceled or missing records nothing and fails the node.
+- **Bound to the record the workflow opened.** The open step stores the workflow job id on the
+  record (`workflow_job_id`) and publishes the record id as `patch_ticket_id`. The approve step
+  requires that numeric id and updates only that record, and only if it is for this host and kind,
+  still `open` and in phase `opened`, and was opened by the same workflow job whose approval was
+  read. Nothing is chosen by "latest open record". No matching row fails the node.
+- **One approval, one record.** The same statement refuses an approval id that any other record
+  already carries, and a unique index on (`approval_source`, `approval_ref`) backs it. An approval
+  from another workflow job, or one already used, cannot be replayed onto a second record. A
+  workflow therefore needs one approval node per change record.
 - **Controller access.** GET only. The address is the job environment's (`CONTROLLER_HOST` /
   `AWX_HOST`), or `aap_url` when it equals `aap_url` in `site_config.yml`; it must be `https://`.
   The token is `aap_token` from the "AAP Token (extra_vars)" credential and its tasks are `no_log`.
@@ -196,7 +207,7 @@ keeps it so). It works for `patch_change` and `pqc_change`.
   itself.
 - **Source `orchestrator` (not implemented).** Declared and refused when selected, like the
   `servicenow` provider.
-- **Columns.** `approved_by`, `approved_at`, `approval_source`, `approval_ref` are added to
+- **Columns.** `approved_by`, `approved_at`, `approval_source`, `approval_ref`, `approval_ids`, `workflow_job_id` and the unique index are added to
   `helpdesk_tickets` by `ansible/files/patch_change_schema.sql` (`ADD COLUMN IF NOT EXISTS`, applied
   on every run of the playbook).
 
@@ -227,6 +238,6 @@ selected, so a ServiceNow change request is not opened or polled by this release
 | CMDB read against a ServiceNow instance | Not run. The fixtures are constructed from the documented record shape, not captured from an instance |
 | Read of stored PQC rows from PostgreSQL | Not run against a database |
 | `patch_change_record.yml` with `kind: pqc_change`, `action: open` | Run in the test suite on localhost with the database stand-in. Not run as an AAP job |
-| `patch_change_record.yml`, `action: approve` | Run in the test suite on localhost against a constructed controller API (HTTPS on 127.0.0.1, self-signed) and the database stand-in: approved is recorded with the approver the controller names; denied, timed out, pending and canceled record nothing; launch variables naming an approver are ignored or stop the job; a self-signed controller is refused while verification is on. The node walk is tested in `tests/test_workflow_approval.py` on constructed node lists. **Not run as an AAP job, and not run against a real controller** |
+| `patch_change_record.yml`, `action: approve` | Run in the test suite on localhost against a constructed controller API (HTTPS on 127.0.0.1, self-signed) and the database stand-in: approved is recorded with the approver the controller names; denied, timed out, pending and canceled record nothing; launch variables naming an approver are ignored or stop the job; a self-signed controller is refused while verification is on; an approval from a different workflow job, a record opened by a different workflow, an approval already recorded on another record, `awx_*` variables that disagree with the controller, and a job that is not running all record nothing. The node walk is tested in `tests/test_workflow_approval.py` on constructed node lists. **Not run as an AAP job, and not run against a real controller** |
 | Gate after a real approval | Not run end to end: the gate is tested against constructed records in the state the approve step writes |
 | Execution environment with `servicenow.itsm` | Not built |

@@ -24,6 +24,15 @@ ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approved_by     varchar(25
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approved_at     timestamptz;
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_source varchar(40);
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_ref    varchar(255);
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_ids    bigint[];
+-- The workflow job the record was opened in. An approval is only recorded on a
+-- record opened by the workflow job whose approval was read.
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS workflow_job_id bigint;
+
+-- One approval is recorded on at most one change record. The approve statement
+-- also refuses an approval id that any other record already carries.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tickets_approval_ref
+    ON helpdesk_tickets (approval_source, approval_ref) WHERE approval_ref IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_tickets_cve
     ON helpdesk_tickets (cve_id) WHERE cve_id IS NOT NULL;

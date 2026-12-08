@@ -8,16 +8,23 @@ runs in, and the workflow approval record(s) that gate this job.
 
 Pure Python, standard library only, no network (tests/test_workflow_approval.py).
 
+    workflow_approval.py identity < {"job": {...}, "job_id": N,
+                                     "claimed_job_id": .., "claimed_workflow_job_id": ..}
+        -> {"job_id": N, "workflow_job_id": W}   from the job's own record
     workflow_approval.py walk     < {"nodes": [...], "job_id": N}
         -> {"approval_job_ids": [...]}       the approvals that gate job N
     workflow_approval.py verdict  < {"nodes": [...], "job_id": N,
                                      "workflow_job_id": W, "approvals": [...]}
-        -> {"approved_by", "approved_at", "approval_ref"}
+        -> {"approved_by", "approved_at", "approval_ref", "approval_ids",
+            "workflow_job_id"}
 
 Exit 2 with the reason on stderr when there is no valid approval. Nothing is
 then recorded.
 
 API shapes (AWX source, awx/api/serializers.py and awx/main/models/workflow.py):
+  GET /api/controller/v2/jobs/<id>/
+      id, status, summary_fields.source_workflow_job.id (UnifiedJobSerializer:
+      present when a workflow job owns the job)
   GET /api/controller/v2/workflow_jobs/<id>/workflow_nodes/
       results[]: id, job, do_not_run, success_nodes, failure_nodes,
                  always_nodes, summary_fields.job.{type,status}
@@ -76,6 +83,29 @@ def _int(value, what):
     if isinstance(value, bool) or not str(value).strip().isdigit():
         raise ApprovalError("%s is not a number" % what)
     return int(str(value).strip())
+
+
+def identity(job, job_id, claimed_job_id=None, claimed_workflow_job_id=None):
+    """This job and the workflow job that owns it, from the controller's record.
+
+    `job_id` is the JOB_ID of the job environment. The awx_* variables are not
+    trusted for identity; when present they must agree with the record.
+    """
+    job_id = _int(job_id, "the job id of the job environment")
+    if not isinstance(job, dict) or isinstance(job.get("id"), bool) or job.get("id") != job_id:
+        raise ApprovalError("the controller did not return the record of job %s" % job_id)
+    if job.get("status") != "running":
+        raise ApprovalError("job %s is %r on the controller, not running" % (job_id, job.get("status")))
+    summary = job.get("summary_fields")
+    source = summary.get("source_workflow_job") if isinstance(summary, dict) else None
+    workflow = source.get("id") if isinstance(source, dict) else None
+    if isinstance(workflow, bool) or not isinstance(workflow, int):
+        raise ApprovalError("job %s is not owned by a workflow job, so there is no approval to read" % job_id)
+    for claimed, actual, what in ((claimed_job_id, job_id, "awx_job_id"),
+                                  (claimed_workflow_job_id, workflow, "awx_workflow_job_id")):
+        if claimed is not None and str(claimed).strip() != str(actual):
+            raise ApprovalError("%s (%s) disagrees with the controller's record (%s)" % (what, claimed, actual))
+    return {"job_id": job_id, "workflow_job_id": workflow}
 
 
 def gating_approvals(nodes, job_id):
@@ -176,18 +206,23 @@ def verdict(nodes, job_id, workflow_job_id, approvals):
         "approved_at": max(finished),
         "approval_ref": "workflow_job %d; workflow_approval %s"
         % (workflow_job_id, ", ".join(str(i) for i in wanted)),
+        "approval_ids": wanted,
+        "workflow_job_id": workflow_job_id,
     }
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=("walk", "verdict"))
+    parser.add_argument("mode", choices=("identity", "walk", "verdict"))
     args = parser.parse_args(argv)
     try:
         payload = json.load(sys.stdin)
         if not isinstance(payload, dict):
             raise ApprovalError("input must be a JSON object")
-        if args.mode == "walk":
+        if args.mode == "identity":
+            result = identity(payload.get("job"), payload.get("job_id"), payload.get("claimed_job_id"),
+                              payload.get("claimed_workflow_job_id"))
+        elif args.mode == "walk":
             result = walk(payload.get("nodes"), payload.get("job_id"))
         else:
             result = verdict(

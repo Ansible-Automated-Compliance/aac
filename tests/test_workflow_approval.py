@@ -61,7 +61,8 @@ def test_approved():
     assert wa.walk(nodes, ME) == {"approval_job_ids": [102]}
     assert wa.verdict(nodes, ME, WF, [approval(102)]) == {
         "approved_by": "approver.one", "approved_at": "2026-12-07T10:00:00.000000Z",
-        "approval_ref": "workflow_job 900; workflow_approval 102"}
+        "approval_ref": "workflow_job 900; workflow_approval 102",
+        "approval_ids": [102], "workflow_job_id": 900}
 
 
 @pytest.mark.parametrize("record,word", [
@@ -138,6 +139,7 @@ def test_two_approvals_in_parallel_must_both_be_approved():
     assert both["approved_by"] == "a.first, b.second"
     assert both["approved_at"] == "2026-12-07T10:05:00Z"
     assert both["approval_ref"] == "workflow_job 900; workflow_approval 102, 106"
+    assert both["approval_ids"] == [102, 106]
     with pytest.raises(wa.ApprovalError, match="106 is denied"):
         wa.verdict(nodes, ME, WF, [approval(102), approval(106, status="failed")])
     with pytest.raises(wa.ApprovalError):
@@ -209,6 +211,39 @@ def test_cycle_in_the_node_list_terminates():
         wa.walk(nodes, ME)
 
 
+def job_record(job_id=ME, status="running", workflow=WF):
+    """GET /jobs/<id>/ (constructed)."""
+    record = {"id": job_id, "type": "job", "status": status, "summary_fields": {}}
+    if workflow is not None:
+        record["summary_fields"]["source_workflow_job"] = {"id": workflow, "name": "constructed", "status": "running"}
+    return record
+
+
+def test_identity_comes_from_the_jobs_own_record():
+    assert wa.identity(job_record(), str(ME)) == {"job_id": ME, "workflow_job_id": WF}
+    # the awx_* variables may be present when they agree
+    assert wa.identity(job_record(), ME, claimed_job_id=str(ME), claimed_workflow_job_id=WF)["workflow_job_id"] == WF
+
+
+@pytest.mark.parametrize("job,job_id,claimed_job,claimed_wf,word", [
+    (job_record(), ME, None, 901, "awx_workflow_job_id"),          # variable names another workflow
+    (job_record(), ME, 555, None, "awx_job_id"),
+    (job_record(workflow=901), ME, None, WF, "awx_workflow_job_id"),
+    (job_record(status="successful"), ME, None, None, "not running"),
+    (job_record(status="pending"), ME, None, None, "not running"),
+    (job_record(status="failed"), ME, None, None, "not running"),
+    (job_record(workflow=None), ME, None, None, "not owned by a workflow"),
+    (job_record(workflow="900"), ME, None, None, "not owned by a workflow"),
+    (job_record(job_id=104), ME, None, None, "did not return the record"),
+    ({}, ME, None, None, "did not return the record"),
+    (None, ME, None, None, "did not return the record"),
+    (job_record(), "", None, None, "not a number"),
+])
+def test_identity_fails_on_disagreement_or_a_job_that_is_not_a_running_workflow_node(job, job_id, claimed_job, claimed_wf, word):
+    with pytest.raises(wa.ApprovalError, match=word):
+        wa.identity(job, job_id, claimed_job, claimed_wf)
+
+
 def _cli(mode, payload):
     return subprocess.run([sys.executable, str(SCRIPT), mode], input=json.dumps(payload),
                           capture_output=True, text=True, check=False)
@@ -219,6 +254,8 @@ def test_cli_walk_and_verdict():
     assert out.returncode == 0 and json.loads(out.stdout) == {"approval_job_ids": [102]}
     out = _cli("verdict", {"nodes": linear(), "job_id": ME, "workflow_job_id": WF, "approvals": [approval(102)]})
     assert out.returncode == 0 and json.loads(out.stdout)["approved_by"] == "approver.one"
+    out = _cli("identity", {"job": job_record(), "job_id": "103", "claimed_job_id": None, "claimed_workflow_job_id": None})
+    assert out.returncode == 0 and json.loads(out.stdout) == {"job_id": 103, "workflow_job_id": 900}
 
 
 @pytest.mark.parametrize("mode,payload", [
@@ -226,6 +263,8 @@ def test_cli_walk_and_verdict():
     ("verdict", {"nodes": linear(), "job_id": ME, "workflow_job_id": WF, "approvals": [approval(102, status="failed")]}),
     ("verdict", {"nodes": linear(), "job_id": ME, "approvals": [approval(102)]}),
     ("verdict", []),
+    ("identity", {"job": job_record(status="successful"), "job_id": 103}),
+    ("identity", {"job": job_record(), "job_id": 103, "claimed_workflow_job_id": 901}),
 ])
 def test_cli_exits_2_and_prints_nothing_to_stdout_without_an_approval(mode, payload):
     out = _cli(mode, payload)

@@ -141,10 +141,12 @@
         query: |
           INSERT INTO helpdesk_tickets
             (hostname, incident_type, severity, description, triggered_by,
-             aap_job_id, status, cve_id, change_provider, external_ref, phase)
+             aap_job_id, status, cve_id, change_provider, external_ref, phase,
+             workflow_job_id)
           VALUES
             (%(host)s, %(kind)s, %(sev)s, %(desc)s, %(by)s,
-             %(job)s, 'open', NULLIF(%(cve)s, ''), %(prov)s, NULL, 'opened')
+             %(job)s, 'open', NULLIF(%(cve)s, ''), %(prov)s, NULL, 'opened',
+             NULLIF(%(wf)s, '0')::bigint)
           RETURNING id, created_at
         named_args:
           host: "{{ target_host }}"
@@ -162,6 +164,10 @@
           job: "{{ aap_job | int }}"
           cve: "{{ cve_id }}"
           prov: "{{ change_provider }}"
+          # The workflow job this record was opened in (0 outside a workflow).
+          # The approve step only approves a record opened by the workflow job
+          # whose approval it read.
+          wf: "{{ (awx_workflow_job_id | default(0, true) | string) if (awx_workflow_job_id | default(0, true) | string) is match('^[0-9]{1,18}$') else '0' }}"
       register: opened
 
     - name: Publish the ticket id to downstream workflow nodes
@@ -215,6 +221,8 @@
             that:
               - _chg_controller is not defined
               - _chg_verify is not defined
+              - _chg_job is not defined
+              - _chg_identity is not defined
               - _chg_nodes is not defined
               - _chg_walk is not defined
               - _chg_approvals is not defined
@@ -224,22 +232,23 @@
               A variable reserved for the approval read was passed in. The
               approval is read from the controller, never supplied.
 
-        # awx_workflow_job_id and awx_job_id are set by the controller for a
-        # job that runs as a workflow node and override same-named launch
-        # variables (AWX: awx/main/tasks/jobs.py, awx_meta_vars).
-        - name: Require the workflow context the controller injects
+        # This job's identity is the JOB_ID the controller puts in the job
+        # environment (AWX: awx/main/tasks/jobs.py, env['JOB_ID']), not a
+        # variable. The ticket is the one the open step published.
+        - name: Require the job environment, the token and the ticket to approve
           ansible.builtin.assert:
             that:
-              - awx_workflow_job_id is defined
-              - awx_job_id is defined
-              - awx_workflow_job_id | string is match('^[0-9]{1,18}$')
-              - awx_job_id | string is match('^[0-9]{1,18}$')
+              - lookup('env', 'JOB_ID') is match('^[0-9]{1,18}$')
+              - lookup('env', 'JOB_ID') | regex_replace('[0-9]', '') == ''
               - (aap_token | default('', true)) | length > 0
+              - patch_ticket_id is defined
+              - patch_ticket_id | string is match('^[0-9]{1,18}$')
+              - patch_ticket_id | string | regex_replace('[0-9]', '') == ''
             fail_msg: >-
-              action 'approve' must run as a node of an AAP workflow, after its
-              approval node, with the "AAP Token (extra_vars)" credential. No
-              workflow job id means there is no approval to read; nothing was
-              recorded.
+              action 'approve' must run as an AAP job, as the workflow node
+              after the approval node, with the "AAP Token (extra_vars)"
+              credential and the numeric patch_ticket_id the open step
+              published. Nothing was recorded.
 
         # The controller address is the job environment's, or aap_url when it
         # equals the value in site_config.yml. A launch variable cannot send
@@ -269,10 +278,41 @@
               from aap_url when that equals aap_url in site_config.yml. Nothing
               was sent and nothing was recorded.
 
+        - name: Read this job's own record from the controller (GET)
+          ansible.builtin.uri:
+            use_proxy: false
+            url: "{{ _chg_controller }}/api/controller/v2/jobs/{{ lookup('env', 'JOB_ID') | int }}/"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ aap_token }}"
+            validate_certs: "{{ _chg_verify | bool }}"
+            follow_redirects: none
+            status_code: 200
+          register: _chg_job
+          no_log: true
+
+        # The job must be this one, running, and owned by a workflow job. The
+        # workflow job is taken from the job's record
+        # (summary_fields.source_workflow_job), never from awx_workflow_job_id;
+        # if the awx_* variables are present and disagree, this fails.
+        - name: Establish this job's workflow from the controller's record
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ playbook_dir }}/../../scripts/workflow_approval.py"
+              - identity
+            stdin: >-
+              {{ {'job': _chg_job.json,
+                  'job_id': lookup('env', 'JOB_ID'),
+                  'claimed_job_id': awx_job_id | default(none),
+                  'claimed_workflow_job_id': awx_workflow_job_id | default(none)} | to_json }}
+          register: _chg_identity
+          changed_when: false
+
         - name: Read the nodes of this workflow job (GET)
           ansible.builtin.uri:
             use_proxy: false
-            url: "{{ _chg_controller }}/api/controller/v2/workflow_jobs/{{ awx_workflow_job_id | int }}/workflow_nodes/?page_size=200"
+            url: "{{ _chg_controller }}/api/controller/v2/workflow_jobs/{{ (_chg_identity.stdout | from_json).workflow_job_id | int }}/workflow_nodes/?page_size=200"
             method: GET
             headers:
               Authorization: "Bearer {{ aap_token }}"
@@ -295,7 +335,7 @@
               - python3
               - "{{ playbook_dir }}/../../scripts/workflow_approval.py"
               - walk
-            stdin: "{{ {'nodes': _chg_nodes.json.results, 'job_id': awx_job_id | int} | to_json }}"
+            stdin: "{{ {'nodes': _chg_nodes.json.results, 'job_id': (_chg_identity.stdout | from_json).job_id} | to_json }}"
           register: _chg_walk
           changed_when: false
 
@@ -323,13 +363,18 @@
               - verdict
             stdin: >-
               {{ {'nodes': _chg_nodes.json.results,
-                  'job_id': awx_job_id | int,
-                  'workflow_job_id': awx_workflow_job_id | int,
+                  'job_id': (_chg_identity.stdout | from_json).job_id,
+                  'workflow_job_id': (_chg_identity.stdout | from_json).workflow_job_id,
                   'approvals': _chg_approvals.results | map(attribute='json') | list} | to_json }}
           register: _chg_verdict
           changed_when: false
 
-        - name: Record the approval on the open change record
+        # Bound to the ticket this workflow opened: the id the open step
+        # published, this host and kind, still open and unapproved, and opened
+        # by the same workflow job whose approval was read. An approval already
+        # recorded on another ticket is refused in the same statement (and by
+        # the unique index on approval_source, approval_ref).
+        - name: Record the approval on the change record this workflow opened
           community.postgresql.postgresql_query:
             login_host: "{{ pg_host }}"
             login_port: "{{ pg_port }}"
@@ -342,19 +387,29 @@
                      approved_by     = %(by)s,
                      approved_at     = %(at)s::timestamptz,
                      approval_source = 'aap_workflow',
-                     approval_ref    = %(ref)s
-               WHERE id = (
-                     SELECT id FROM helpdesk_tickets
-                      WHERE hostname = %(host)s AND status = 'open'
-                        AND incident_type = %(kind)s AND phase = 'opened'
-                      ORDER BY created_at DESC LIMIT 1)
+                     approval_ref    = %(ref)s,
+                     approval_ids    = string_to_array(%(ids)s::text, ',')::bigint[]
+               WHERE id = %(id)s
+                 AND hostname = %(host)s
+                 AND incident_type = %(kind)s
+                 AND status = 'open'
+                 AND phase = 'opened'
+                 AND workflow_job_id = %(wf)s
+                 AND NOT EXISTS (
+                     SELECT 1 FROM helpdesk_tickets used
+                      WHERE used.approval_source = 'aap_workflow'
+                        AND used.approval_ids && string_to_array(%(ids)s::text, ',')::bigint[])
               RETURNING id, approved_by, approved_at, approval_ref
             named_args:
+              id: "{{ patch_ticket_id | int }}"
               host: "{{ target_host }}"
               kind: "{{ change_kind }}"
+              wf: "{{ (_chg_verdict.stdout | from_json).workflow_job_id | int }}"
               by: "{{ (_chg_verdict.stdout | from_json).approved_by }}"
               at: "{{ (_chg_verdict.stdout | from_json).approved_at }}"
               ref: "{{ (_chg_verdict.stdout | from_json).approval_ref }}"
+              # comma-separated; a '{..}' array literal would be read back as a set by the templating
+              ids: "{{ (_chg_verdict.stdout | from_json).approval_ids | join(',') }}"
           register: _chg_approved
           failed_when: (_chg_approved.query_result | default([])) | length != 1
 
