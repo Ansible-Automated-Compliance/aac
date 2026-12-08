@@ -242,7 +242,9 @@ cd policies && git ls-tree -r "$PINNED" --name-only \
   | grep '\.rego$' | grep -vcE '(^|/)(test_|.*_test\.rego$)'
 ```
 
-> The policy library has its own CI (OPA unit tests, Scorecard badge, OpenSSF Best Practices).
+> The policy library has its own CI (unit tests on two OPA versions, strict compile, Regal lint and a
+> bad-input harness); what each gate proves is in its
+> [docs/ASSURANCE.md](https://github.com/ynotbhatc/rego_policy_libraries/blob/main/docs/ASSURANCE.md).
 > PRs to policies go to `ynotbhatc/rego_policy_libraries`; this repo tracks the submodule pointer.
 
 ### CIS coverage and the assessment contract
