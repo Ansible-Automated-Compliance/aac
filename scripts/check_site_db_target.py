@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that a database host and port are the ones in the site configuration.
+"""Check that a database target is the one in the site configuration.
 
 A task that trusts what it reads from the evidence database must not be pointed
 at another database by a launch-time variable. ansible/tasks/pqc_change_gate.yml
@@ -7,11 +7,22 @@ runs this before it connects; the task fails on a non-zero exit, which no
 variable can override.
 
     check_site_db_target.py --site-config <path> --host <pg_host> --port <pg_port>
+                            --db <pg_db> --user <pg_user>
 
-Exit 0  the file does not exist (nothing to compare against), or host and
-        port equal the file's pg_host and pg_port (port defaults to 5432).
-Exit 2  they differ, or the file exists and the values cannot be read from
-        it. A pg_host written as a reference to another key of the same file
+Every field that selects the data source is compared: host, port, database
+and user.
+
+Exit 0  host, port, database and user equal the file's pg_host, pg_port
+        (default 5432), pg_db (default compliance) and pg_user (default
+        postgres), the defaults the evidence store uses.
+Exit 0  the file does not exist. site_config.yml is git-ignored and absent
+        from an AAP project checkout, so there is nothing to compare against.
+        The caller then trusts the job's own connection settings exactly as
+        the evidence writers do. Those settings must come from an AAP
+        credential or the inventory, and the job template must not prompt for
+        variables on launch. The message printed says so.
+Exit 2  a field differs, or the file exists and a value cannot be read from
+        it. A value written as a reference to another key of the same file
         ("{{ aac_host }}") is followed; a reference the file cannot resolve
         fails, because the target cannot be verified.
 """
@@ -48,10 +59,18 @@ def resolve(config, key, default=None):
     return value
 
 
-def check(site_config, host, port):
+NO_SITE_FILE = (
+    "no site configuration file, so there is nothing to compare against: this job's own "
+    "connection settings are trusted exactly as the evidence writers trust them. They must "
+    "come from an AAP credential or the inventory, and the job template must not prompt for "
+    "variables on launch."
+)
+
+
+def check(site_config, host, port, db, user):
     path = pathlib.Path(site_config)
     if not path.exists():
-        return "no site configuration file; nothing to compare against"
+        return NO_SITE_FILE
     try:
         config = yaml.safe_load(path.read_text())
     except (OSError, yaml.YAMLError) as exc:
@@ -65,10 +84,14 @@ def check(site_config, host, port):
     except ValueError:
         raise SiteTargetError("the database port is not a number")
     got_host = str(host).strip().lower().rstrip(".")
-    if got_host != want_host or got_port != want_port:
+    want_db = str(resolve(config, "pg_db", "compliance")).strip()
+    want_user = str(resolve(config, "pg_user", "postgres")).strip()
+    got = (got_host, got_port, str(db).strip(), str(user).strip())
+    want = (want_host, want_port, want_db, want_user)
+    if got != want:
         raise SiteTargetError(
-            "the database target %s:%s is not the one in the site configuration (%s:%s)"
-            % (got_host, got_port, want_host, want_port)
+            "the database target %s:%s/%s as %s is not the one in the site configuration (%s:%s/%s as %s)"
+            % (got + want)
         )
     return "database target matches the site configuration"
 
@@ -78,9 +101,11 @@ def main(argv=None):
     parser.add_argument("--site-config", required=True)
     parser.add_argument("--host", required=True)
     parser.add_argument("--port", required=True)
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--user", required=True)
     args = parser.parse_args(argv)
     try:
-        print(check(args.site_config, args.host, args.port))
+        print(check(args.site_config, args.host, args.port, args.db, args.user))
     except SiteTargetError as exc:
         print("check_site_db_target: %s" % exc, file=sys.stderr)
         return 2

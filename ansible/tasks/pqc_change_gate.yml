@@ -16,8 +16,10 @@
 #                 summary: "PQC remediation on <host>: <n> quantum-vulnerable of
 #                           <total> cryptographic assets (AAC scan <timestamp>)"
 #               It publishes patch_ticket_id (set_stats).
-#   2. Approve  the approval step records the approval ON THE RECORD
-#               (phase = 'approved').
+#   2. Approve  the same template with action: approve, as the workflow node
+#               after the approval node. It reads the approval from the
+#               controller and records it ON THE RECORD (phase = 'approved',
+#               approved_by, approved_at).
 #   3. Gate     include this file as the FIRST task of the remediation play.
 #   4. Close    the same template with action: close, kind: pqc_change and
 #               outcome, on every exit path.
@@ -26,20 +28,27 @@
 # of kind pqc_change, still open, and marked approved. No row, another host,
 # another kind, a closed or rejected record, or no approval marker all fail.
 #
-# APPROVAL RECORDING IS NOT IMPLEMENTED YET. patch_change_record.yml writes
-# phase 'opened' and 'closed' and nothing in the product writes an approval to
-# the record (the patch workflow relies on its approval node alone). Until a
-# step records phase = 'approved', this gate stops every PQC remediation. That
-# is deliberate: it fails closed instead of trusting a variable.
+# The only writer of phase = 'approved' is patch_change_record.yml with
+# action: approve, which reads the AAP workflow approval record through the
+# controller API. A record that step has not approved stops the remediation.
 #
 # The database is reached the way the product's evidence store reaches it
 # (the aac_store_results role and the report playbooks): pg_host, pg_port,
 # pg_user, pg_db, pg_ssl_mode and pg_password / compliance_db_password. Before
-# connecting, the host and port are compared with ansible/vars/site_config.yml
-# when that file exists, so a launch-time variable cannot point the gate at
-# another database. The product has no read-only database role and no
-# server-certificate setting today; that limit is shared with every evidence
-# reader and is not worked around here.
+# connecting, the host, port, database and user are compared with
+# ansible/vars/site_config.yml when that file exists, so a launch-time variable
+# cannot point the gate at another database.
+#
+# KNOWN LIMIT: site_config.yml is git-ignored and absent from an AAP project
+# checkout. With no file there is nothing to compare against, and the gate
+# trusts the job's own connection settings exactly as the evidence writers do.
+# Those settings must come from an AAP credential or the inventory, and the
+# job template that runs the remediation must NOT prompt for variables on
+# launch.
+#
+# The product has no read-only database role and no server-certificate setting
+# today; that limit is shared with every evidence reader and is not worked
+# around here.
 #
 # The checks are task failures (a command's exit code and failed_when on the
 # query's own result), not asserts on a registered variable, because a
@@ -75,6 +84,10 @@
       - "{{ pg_host | mandatory }}"
       - --port
       - "{{ pg_port | default(5432) }}"
+      - --db
+      - "{{ pg_db | default('compliance') }}"
+      - --user
+      - "{{ pg_user | default('postgres') }}"
   delegate_to: localhost
   become: false
   changed_when: false
@@ -93,7 +106,7 @@
         ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
         query: |
           SELECT id, hostname, incident_type, status, phase
-            FROM helpdesk_tickets
+            FROM public.helpdesk_tickets
            WHERE id = %(id)s
              AND hostname = %(host)s
              AND incident_type = %(kind)s
@@ -122,8 +135,8 @@
           PQC remediation stopped on {{ inventory_hostname }}. The change
           record must exist for the given reference, be for this host, be of
           kind pqc_change, be open, and be marked approved (phase 'approved').
-          Approval is read from the stored record, never from a variable, and
-          recording an approval on the record is not implemented in
-          patch_change_record.yml yet, so no shipped step can set it. Nothing
+          Approval is read from the stored record, never from a variable; it
+          is written by "AAC - Patch Change Record (open/close)" with action
+          'approve', run as the workflow node after the approval node. Nothing
           was changed on the host and the finding stays open.
       become: false

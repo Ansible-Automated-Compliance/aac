@@ -127,8 +127,10 @@ from ansible.module_utils.basic import AnsibleModule
 m = AnsibleModule(argument_spec=dict(login_host=dict(), login_port=dict(), login_user=dict(),
     login_password=dict(no_log=True), login_db=dict(), ssl_mode=dict(), query=dict(),
     named_args=dict(type='dict')))
-open(os.environ['STUB_PG_CALLS'], 'a').write(json.dumps({k: m.params[k] for k in
-    ('login_host', 'login_port', 'login_user', 'login_db', 'ssl_mode')}) + '\\n')
+call = {k: m.params[k] for k in ('login_host', 'login_port', 'login_user', 'login_db', 'ssl_mode')}
+if os.environ.get('STUB_PG_LOG_SQL'):
+    call = {'verb': m.params['query'].split()[0], 'named_args': m.params['named_args']}
+open(os.environ['STUB_PG_CALLS'], 'a').write(json.dumps(call) + '\\n')
 rows = json.load(open(os.environ['STUB_PG_ROWS']))['rows']
 cols = {'id': 'id', 'host': 'hostname', 'kind': 'incident_type'}
 for arg, col in cols.items():
@@ -137,11 +139,20 @@ for arg, col in cols.items():
 m.exit_json(changed=False, query_result=rows, rowcount=len(rows))
 """
 
+STUB_PG_SCRIPT = """
+from ansible.module_utils.basic import AnsibleModule
+m = AnsibleModule(argument_spec=dict(login_host=dict(), login_port=dict(), login_user=dict(),
+    login_password=dict(no_log=True), login_db=dict(), path=dict()))
+m.exit_json(changed=False)
+"""
+
 needs_ansible = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason="ansible-playbook not installed")
 
 SITE = {"aac_host": "db.invalid", "pg_host": "{{ aac_host }}", "pg_port": 5432,
         "snow_instance_allowlist": ["example.service-now.com"]}
 SHIPPED = ("ansible/playbooks/pqc_cmdb_join_report.yml", "ansible/tasks/pqc_change_gate.yml",
+           "ansible/playbooks/patch_change_record.yml", "ansible/files/patch_change_schema.sql",
+           "ansible/vars/empty_fallback.yml", "scripts/workflow_approval.py",
            "scripts/pqc_cmdb_join.py", "scripts/check_site_db_target.py")
 
 
@@ -155,11 +166,12 @@ class Tree:
         for rel in SHIPPED:
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.root / rel)
-        (self.root / "ansible/vars").mkdir(parents=True)
+        (self.root / "ansible/vars").mkdir(parents=True, exist_ok=True)
         for coll, name, body in (("servicenow/itsm", "configuration_item_info", STUB_SNOW),
-                                 ("community/postgresql", "postgresql_query", STUB_PG)):
+                                 ("community/postgresql", "postgresql_query", STUB_PG),
+                                 ("community/postgresql", "postgresql_script", STUB_PG_SCRIPT)):
             base = tmp_path / "collections/ansible_collections" / coll
-            (base / "plugins/modules").mkdir(parents=True)
+            (base / "plugins/modules").mkdir(parents=True, exist_ok=True)
             (base / "plugins/modules" / (name + ".py")).write_text(body)
         self.tmp = tmp_path
         self.snow_calls = tmp_path / "snow_calls"
@@ -301,11 +313,27 @@ def _site_file(tmp_path, config):
     ({"a": "db.invalid", "aac_host": "{{a}}", "pg_host": "{{ aac_host }}"}, "db.invalid", "5432"),
 ])
 def test_db_target_equal_to_the_site_configuration_passes(tmp_path, config, host, port):
-    assert "matches" in st.check(_site_file(tmp_path, config), host, port)
+    assert "matches" in st.check(_site_file(tmp_path, config), host, port, "compliance", "postgres")
 
 
 def test_db_target_check_has_nothing_to_compare_without_a_site_file(tmp_path):
-    assert "nothing to compare" in st.check(tmp_path / "absent.yml", "anything.invalid", 1)
+    message = st.check(tmp_path / "absent.yml", "anything.invalid", 1, "x", "y")
+    assert "nothing to compare" in message and "must not prompt for variables on launch" in message
+    assert "AAP credential or the inventory" in message
+
+
+@pytest.mark.parametrize("config,db,user", [
+    ({"pg_host": "db.invalid"}, "other", "postgres"),                      # defaults: compliance / postgres
+    ({"pg_host": "db.invalid"}, "compliance", "someone"),
+    ({"pg_host": "db.invalid", "pg_db": "compliance", "pg_user": "aac_reader"}, "compliance", "postgres"),
+    ({"pg_host": "db.invalid", "pg_db": "evidence"}, "compliance", "postgres"),
+    ({"pg_host": "db.invalid", "pg_user": "{{ nowhere }}"}, "compliance", "postgres"),
+])
+def test_db_name_and_user_are_compared_too(tmp_path, config, db, user):
+    with pytest.raises(st.SiteTargetError):
+        st.check(_site_file(tmp_path, config), "db.invalid", 5432, db, user)
+    assert "matches" in st.check(_site_file(tmp_path, {"pg_host": "db.invalid", "pg_db": "evidence", "pg_user": "aac_reader"}),
+                                 "db.invalid", 5432, "evidence", "aac_reader")
 
 
 @pytest.mark.parametrize("config,host,port", [
@@ -323,14 +351,15 @@ def test_db_target_check_has_nothing_to_compare_without_a_site_file(tmp_path):
 ])
 def test_db_target_that_differs_or_cannot_be_verified_fails(tmp_path, config, host, port):
     with pytest.raises(st.SiteTargetError):
-        st.check(_site_file(tmp_path, config), host, port)
+        st.check(_site_file(tmp_path, config), host, port, "compliance", "postgres")
 
 
 def test_db_target_cli_exit_codes(tmp_path):
     site = _site_file(tmp_path, {"pg_host": "db.invalid"})
     def cli(host):
         return subprocess.run([sys.executable, str(ROOT / "scripts/check_site_db_target.py"), "--site-config",
-                               str(site), "--host", host, "--port", "5432"], capture_output=True, text=True, check=False)
+                               str(site), "--host", host, "--port", "5432", "--db", "compliance", "--user", "postgres"],
+                              capture_output=True, text=True, check=False)
     assert cli("db.invalid").returncode == 0
     bad = cli("attacker.invalid")
     assert bad.returncode == 2 and "check_site_db_target:" in bad.stderr
@@ -378,14 +407,16 @@ def test_gate_connects_the_way_the_evidence_store_does():
                  "pg_password | default(compliance_db_password, true)", "pg_db | default('compliance')"):
         assert name in store
     sql = q["query"]
-    assert sql.lstrip().upper().startswith("SELECT") and "helpdesk_tickets" in sql and "{{" not in sql
+    assert sql.lstrip().upper().startswith("SELECT") and "FROM public.helpdesk_tickets" in sql and "{{" not in sql
     assert not re.search(r"\b(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b", sql, re.I)
     for clause in ("id = %(id)s", "hostname = %(host)s", "incident_type = %(kind)s"):
         assert clause in sql
     assert q["named_args"]["host"] == "{{ inventory_hostname }}" and q["named_args"]["kind"] == "pqc_change"
-    # the target check runs first, with the same host and port expressions, and no secret
+    # the target check runs first, with the same expressions for every field
+    # that selects the data source, and no secret
     argv = target["ansible.builtin.command"]["argv"]
-    assert argv[argv.index("--host") + 1] == q["login_host"] and argv[argv.index("--port") + 1] == q["login_port"]
+    for flag, param in (("--host", "login_host"), ("--port", "login_port"), ("--db", "login_db"), ("--user", "login_user")):
+        assert argv[argv.index(flag) + 1] == q[param]
     assert not any("password" in a for a in argv)
     assert yaml.safe_load(GATE.read_text()).index(target) == 1
 
@@ -397,19 +428,278 @@ def test_change_record_playbook_accepts_the_pqc_kind_and_defaults_to_patch():
     assert "change_kind in ['patch_change', 'pqc_change']" in validate["ansible.builtin.assert"]["that"]
     text = CHANGE.read_text()
     assert "'patch_change', %(sev)s" not in text and "incident_type = 'patch_change'" not in text
-    assert text.count("%(kind)s") == 2
+    assert text.count("%(kind)s") == 3   # open, approve, close
     # the ServiceNow and Jira providers are still refused, not silently accepted
     refuse = next(t for t in play["tasks"] if t["name"] == "Refuse unimplemented providers")
     assert refuse["when"] == "change_provider not in ['native']"
 
 
-def test_nothing_shipped_records_an_approval_on_the_change_record():
-    """The gate needs phase = 'approved' on the record. Nothing writes it today,
-    so the gate stops every PQC remediation. When a step starts recording
-    approval this test fails and the docs must change with it."""
-    writers = [p for p in list((ROOT / "ansible").rglob("*.yml")) + list((ROOT / "ansible").rglob("*.sql"))
-               if p != GATE and re.search(r"phase\s*=\s*'approved'", p.read_text(errors="ignore"))]
-    assert writers == []
+def test_the_only_writer_of_the_approval_marker_reads_it_from_the_controller():
+    """The gate needs phase = 'approved' on the record. Exactly one place may
+    write it: the approve phase of patch_change_record.yml, which reads the
+    workflow approval from the controller API."""
+    files = list((ROOT / "ansible").rglob("*.yml")) + list((ROOT / "ansible").rglob("*.sql")) \
+        + list((ROOT / "extensions").rglob("*.yml")) + list((ROOT / "scripts").rglob("*.py"))
+    def code(path):
+        return "\n".join(l for l in path.read_text(errors="ignore").splitlines()
+                         if not l.lstrip().startswith(("#", "--")))
+    writers = [p for p in files if re.search(r"phase\s*=\s*'approved'", code(p))]
+    assert writers == [CHANGE]
+    block = _approve_block()
+    write = block[-2]
+    assert write["name"] == "Record the approval on the open change record"
+    sql = write["community.postgresql.postgresql_query"]["query"]
+    assert sql.count("phase           = 'approved'") == 1 and "approval_source = 'aap_workflow'" in sql
+    args = write["community.postgresql.postgresql_query"]["named_args"]
+    # who and when come from the verdict computed from the controller's records
+    for key in ("by", "at", "ref"):
+        assert args[key].startswith("{{ (_chg_verdict.stdout | from_json).")
+    names = [t["name"] for t in block]
+    assert names.index("Read the nodes of this workflow job (GET)") \
+        < names.index("Read the workflow approval record(s) (GET)") \
+        < names.index("Establish who approved and when") < names.index(write["name"])
+    assert not any(v in sql + json.dumps(args) for v in ("approved_by_user", "approver }}", "authorized_by"))
+
+
+def _approve_block():
+    play = yaml.safe_load(CHANGE.read_text())[0]
+    outer = next(t for t in play["tasks"] if t["name"] == "Record the approval from the AAP workflow approval record")
+    assert outer["when"] == "change_action == 'approve'"
+    return outer["block"]
+
+
+def test_approve_phase_token_and_controller_handling():
+    block = _approve_block()
+    uris = [t for t in block if "ansible.builtin.uri" in t]
+    assert len(uris) == 2
+    for task in uris:
+        call = task["ansible.builtin.uri"]
+        assert task["no_log"] is True
+        assert call["method"] == "GET" and "body" not in call
+        assert call["url"].startswith("{{ _chg_controller }}/api/controller/v2/")
+        assert call["headers"] == {"Authorization": "Bearer {{ aap_token }}"}
+        assert call["validate_certs"] == "{{ _chg_verify | bool }}"
+        assert call["follow_redirects"] == "none" and call["use_proxy"] is False
+    assert "/workflow_jobs/{{ awx_workflow_job_id | int }}/workflow_nodes/" in uris[0]["ansible.builtin.uri"]["url"]
+    assert "/workflow_approvals/{{ item | int }}/" in uris[1]["ansible.builtin.uri"]["url"]
+    # the token is never on a command line or in a command's stdin
+    for task in block:
+        cmd = task.get("ansible.builtin.command")
+        if cmd:
+            assert "aap_token" not in json.dumps(cmd)
+    # nothing in the phase writes to the controller
+    text = CHANGE.read_text()
+    assert not re.search(r"method:\s*(POST|PATCH|PUT|DELETE)", text)
+    assert "/approve/" not in text and "/deny/" not in text
+    # reserved names are refused first; https is required before the first request
+    names = [t["name"] for t in block]
+    assert names[0].startswith("Refuse launch variables")
+    guard = block[0]["ansible.builtin.assert"]["that"]
+    registered = {t["register"] for t in block if "register" in t} | set(block[2]["ansible.builtin.set_fact"])
+    assert registered == {g.split(" ")[0] for g in guard}
+    https = next(t for t in block if t["name"] == "Require an HTTPS controller address")
+    assert any("^https://" in rule for rule in https["ansible.builtin.assert"]["that"])
+    assert names.index(https["name"]) < names.index("Read the nodes of this workflow job (GET)")
+    # verification can only be turned off in the site configuration file
+    verify = block[2]["ansible.builtin.set_fact"]["_chg_verify"]
+    assert "site_config.yml" in verify and "default(true)" in verify and "aap_validate_certs" not in verify
+
+
+def test_orchestrator_source_is_declared_and_refused():
+    play = yaml.safe_load(CHANGE.read_text())[0]
+    refuse = next(t for t in play["tasks"] if t["name"] == "Refuse unimplemented approval sources")
+    assert refuse["when"] == ["change_action == 'approve'", "change_approval_source not in ['aap_workflow']"]
+    assert "orchestrator  — CONTRACT DEFINED, NOT IMPLEMENTED" in CHANGE.read_text()
+
+
+def test_open_and_close_are_unchanged_by_the_approve_phase():
+    """Every approve task is conditional on the action; open and close keep
+    the SQL they had."""
+    play = yaml.safe_load(CHANGE.read_text())[0]
+    for task in play["tasks"]:
+        if "approv" in task["name"].lower():
+            when = task["when"] if isinstance(task["when"], list) else [task["when"]]
+            assert "change_action == 'approve'" in when
+    text = CHANGE.read_text()
+    assert "'open', NULLIF(%(cve)s, ''), %(prov)s, NULL, 'opened')" in text
+    assert "WHERE hostname = %(host)s AND status = 'open'\n                    AND incident_type = %(kind)s\n" in text
+    schema = (ROOT / "ansible/files/patch_change_schema.sql").read_text()
+    for column in ("approved_by", "approved_at", "approval_source", "approval_ref"):
+        assert re.search(r"ADD COLUMN IF NOT EXISTS %s\s" % column, schema)
+
+
+# ── the approve phase, run against a stand-in controller ─────────────
+
+def _wf_node(node_id, job, kind="job", status="successful", success=()):
+    return {"id": node_id, "job": job, "do_not_run": False, "success_nodes": list(success),
+            "failure_nodes": [], "always_nodes": [],
+            "summary_fields": {"job": {"id": job, "status": status, "type": kind}}}
+
+
+class Controller:
+    """A constructed controller API on 127.0.0.1 over HTTPS (self-signed).
+    Serves one workflow job's nodes and one approval, GET only, and records
+    every request."""
+
+    def __init__(self, tmp_path, approval):
+        import http.server
+        import ssl
+        import threading
+        cert, key = tmp_path / "c.pem", tmp_path / "k.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
+                       check=True, capture_output=True)
+        nodes = {"count": 3, "next": None, "results": [
+            _wf_node(1, 101, success=[2]),
+            _wf_node(2, 102, kind="workflow_approval", status=approval["status"], success=[3]),
+            _wf_node(3, 103, status="running")]}
+        routes = {"/api/controller/v2/workflow_jobs/900/workflow_nodes/?page_size=200": nodes,
+                  "/api/controller/v2/workflow_approvals/102/": approval}
+        seen = self.seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _answer(self):
+                seen.append((self.command, self.path, self.headers.get("Authorization")))
+                body = routes.get(self.path) if self.command == "GET" else None
+                self.send_response(200 if body is not None else 404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(body or {}).encode())
+            do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _answer
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(str(cert), str(key))
+        self.server.socket = ctx.wrap_socket(self.server.socket, server_side=True)
+        self.url = "https://127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+def _approval_record(status="successful", timed_out=False, user="approver.one"):
+    record = {"id": 102, "status": status, "timed_out": timed_out, "finished": "2026-12-07T10:00:00Z",
+              "summary_fields": {}}
+    if user:
+        record["summary_fields"]["approved_or_denied_by"] = {"id": 5, "username": user}
+    return record
+
+
+APPROVE = {"action": "approve", "kind": "pqc_change", "target_hostname": "h1.invalid",
+           "awx_workflow_job_id": 900, "awx_job_id": 103, "aap_token": "constructed-token",
+           "compliance_db_password": "constructed"}
+needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")
+
+
+def _run_approve(tree, extra, controller_url=None, site=None):
+    tree.site(dict(SITE, aac_validate_certs=False) if site is None else site)
+    stored = tree.tmp / "tickets.json"
+    stored.write_text(json.dumps({"rows": [{"id": 42, "hostname": "h1.invalid", "incident_type": "pqc_change",
+                                            "approved_by": "from-db", "approved_at": "t", "approval_ref": "r"}]}))
+    env = {"STUB_PG_ROWS": str(stored), "STUB_PG_LOG_SQL": "1", "CONTROLLER_HOST": controller_url or "", "AWX_HOST": ""}
+    out = tree.run(tree.root / "ansible/playbooks/patch_change_record.yml", extra, **env)
+    writes = [json.loads(l) for l in tree.pg_calls.read_text().splitlines() if json.loads(l)["verb"] == "UPDATE"]
+    return out, writes
+
+
+@needs_ansible
+@needs_openssl
+def test_approve_phase_records_the_controllers_approval(tree):
+    controller = Controller(tree.tmp, _approval_record())
+    try:
+        out, writes = _run_approve(tree, APPROVE, controller.url)
+    finally:
+        controller.close()
+    assert out.returncode == 0, out.stdout[-1500:]
+    assert [w["named_args"] for w in writes] == [{
+        "host": "h1.invalid", "kind": "pqc_change", "by": "approver.one", "at": "2026-12-07T10:00:00Z",
+        "ref": "workflow_job 900; workflow_approval 102"}]
+    assert [(m, a) for m, _p, a in controller.seen] == [("GET", "Bearer constructed-token")] * 2
+    assert "constructed-token" not in out.stdout and "constructed-token" not in out.stderr
+
+
+@needs_ansible
+@needs_openssl
+@pytest.mark.parametrize("record", [
+    _approval_record(status="failed"),
+    _approval_record(status="failed", timed_out=True, user=None),
+    _approval_record(status="pending", user=None),
+    _approval_record(status="canceled", user=None),
+])
+def test_approve_phase_records_nothing_unless_approved(tree, record):
+    controller = Controller(tree.tmp, record)
+    try:
+        out, writes = _run_approve(tree, APPROVE, controller.url)
+    finally:
+        controller.close()
+    assert out.returncode != 0 and writes == []
+
+
+@needs_ansible
+@needs_openssl
+def test_approve_phase_cannot_be_told_who_approved(tree):
+    """Launch variables naming an approver, or standing in for what is read
+    from the controller, change nothing or stop the job."""
+    controller = Controller(tree.tmp, _approval_record(status="failed"))
+    try:
+        out, writes = _run_approve(tree, dict(APPROVE, approved_by="me", approver="me", pqc_change_verdict="approved"),
+                                   controller.url)
+        assert out.returncode != 0 and writes == []
+        tree.pg_calls.write_text("")
+        spoof = {"stdout": json.dumps({"approved_by": "me", "approved_at": "2026-12-07T10:00:00Z", "approval_ref": "x"})}
+        out, writes = _run_approve(tree, dict(APPROVE, _chg_verdict=spoof), controller.url)
+        assert out.returncode != 0 and writes == [] and controller.seen[2:] == []
+    finally:
+        controller.close()
+
+
+@needs_ansible
+@needs_openssl
+def test_approve_phase_verifies_the_certificate_unless_the_site_file_says_otherwise(tree):
+    controller = Controller(tree.tmp, _approval_record())
+    try:
+        # self-signed controller, verification on (the default): no approval is read
+        out, writes = _run_approve(tree, dict(APPROVE, aac_validate_certs=False, aap_validate_certs=False,
+                                              validate_certs=False), controller.url, site=SITE)
+    finally:
+        controller.close()
+    assert out.returncode != 0 and writes == []
+    assert controller.seen == []
+
+
+@needs_ansible
+@pytest.mark.parametrize("extra,controller_url,site", [
+    # not a workflow node: nothing to read
+    ({k: v for k, v in APPROVE.items() if k != "awx_workflow_job_id"}, "https://controller.invalid", None),
+    (dict(APPROVE, awx_job_id="103; x"), "https://controller.invalid", None),
+    ({k: v for k, v in APPROVE.items() if k != "aap_token"}, "https://controller.invalid", None),
+    # plain http, or a URL with a path or user
+    (APPROVE, "http://controller.invalid", None),
+    (APPROVE, "https://user@controller.invalid", None),
+    (APPROVE, "https://controller.invalid/x", None),
+    # no job environment and a launch-time aap_url the site file does not have
+    (dict(APPROVE, aap_url="https://attacker.invalid"), None, None),
+    (dict(APPROVE, aap_url="https://attacker.invalid"), None, dict(SITE, aap_url="https://controller.invalid")),
+    # the unimplemented source
+    (dict(APPROVE, approval_source="orchestrator"), "https://controller.invalid", None),
+    (dict(APPROVE, approval_source="self"), "https://controller.invalid", None),
+])
+def test_approve_phase_stops_before_any_request(tree, extra, controller_url, site):
+    out, writes = _run_approve(tree, extra, controller_url, site)
+    assert out.returncode != 0 and writes == []
+    assert "attacker.invalid" not in out.stdout or "No usable controller address" in out.stdout
+
+
+@needs_ansible
+def test_open_still_works_and_writes_no_approval(tree):
+    out, writes = _run_approve(tree, {"action": "open", "kind": "pqc_change", "target_hostname": "h1.invalid",
+                                      "summary": "constructed", "compliance_db_password": "constructed"})
+    assert out.returncode == 0, out.stdout[-1500:]
+    assert writes == []
 
 
 def _row(**over):
@@ -482,6 +772,7 @@ def test_gate_runs_against_the_stored_record_and_fails_closed(tree, rows, extra,
 
 @needs_ansible
 def test_gate_connects_with_the_product_settings(tree):
+    tree.site(dict(SITE, pg_user="aac_reader"))
     out, marker = _run_gate(tree, [_row()], {"pqc_change_ref": "42", "pg_user": "aac_reader",
                                              "pg_db": "compliance", "pg_ssl_mode": "verify-full"})
     assert out.returncode == 0 and marker.exists()
@@ -495,6 +786,8 @@ def test_gate_connects_with_the_product_settings(tree):
     {"pg_host": "attacker.invalid"},
     {"pg_port": 6543},
     {"pg_host": "attacker.invalid", "aac_host": "attacker.invalid"},
+    {"pg_db": "other"},
+    {"pg_user": "someone"},
 ])
 def test_gate_refuses_a_database_other_than_the_site_one_before_connecting(tree, extra):
     # the other database would say "approved"; it is never asked

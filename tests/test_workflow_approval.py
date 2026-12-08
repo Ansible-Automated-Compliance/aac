@@ -1,0 +1,232 @@
+"""Tests for scripts/workflow_approval.py: which workflow approval gates a job,
+and whether it was approved.
+
+The node and approval records are CONSTRUCTED in the shape the controller API
+documents (AWX awx/api/serializers.py: WorkflowJobNodeSerializer,
+WorkflowApprovalSerializer); none was captured from a controller.
+"""
+import importlib.util
+import json
+import pathlib
+import subprocess
+import sys
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "workflow_approval.py"
+spec = importlib.util.spec_from_file_location("workflow_approval", SCRIPT)
+wa = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wa)
+
+WF = 900
+ME = 103
+
+
+def node(node_id, job, kind="job", status="successful", success=(), failure=(), always=(), do_not_run=False):
+    """One entry of GET /workflow_jobs/<id>/workflow_nodes/ results (constructed)."""
+    return {
+        "id": node_id, "type": "workflow_job_node", "workflow_job": WF, "job": job,
+        "unified_job_template": 7, "success_nodes": list(success), "failure_nodes": list(failure),
+        "always_nodes": list(always), "all_parents_must_converge": False, "do_not_run": do_not_run,
+        "identifier": "node-%d" % node_id,
+        "summary_fields": {} if job is None else {
+            "job": {"id": job, "name": "constructed", "status": status, "failed": status != "successful",
+                    "type": kind, "elapsed": 1.0}},
+    }
+
+
+def approval(job, status="successful", timed_out=False, user="approver.one", finished="2026-12-07T10:00:00.000000Z"):
+    """GET /workflow_approvals/<id>/ (constructed)."""
+    record = {"id": job, "type": "workflow_approval", "status": status, "timed_out": timed_out,
+              "finished": finished, "summary_fields": {}}
+    if user:
+        record["summary_fields"]["approved_or_denied_by"] = {
+            "id": 5, "username": user, "first_name": "", "last_name": ""}
+    return record
+
+
+def linear(approval_status="successful"):
+    """open (101) -> approval (102) -> this job (103) -> remediation (not started)."""
+    return [
+        node(1, 101, success=[2]),
+        node(2, 102, kind="workflow_approval", status=approval_status, success=[3]),
+        node(3, ME, status="running", success=[4]),
+        node(4, None),
+    ]
+
+
+def test_approved():
+    nodes = linear()
+    assert wa.walk(nodes, ME) == {"approval_job_ids": [102]}
+    assert wa.verdict(nodes, ME, WF, [approval(102)]) == {
+        "approved_by": "approver.one", "approved_at": "2026-12-07T10:00:00.000000Z",
+        "approval_ref": "workflow_job 900; workflow_approval 102"}
+
+
+@pytest.mark.parametrize("record,word", [
+    (approval(102, status="failed"), "denied"),
+    (approval(102, status="failed", timed_out=True, user=None), "timed out"),
+    (approval(102, status="pending", user=None, finished=None), "pending"),
+    (approval(102, status="canceled", user=None), "canceled"),
+    (approval(102, status="running", user=None, finished=None), "in state"),
+    (approval(102, user=None), "does not say who"),
+    (approval(102, finished=None), "does not say who"),
+    (approval(102, user="  "), "does not say who"),
+    # approved by status but flagged timed out: not an approval
+    (approval(102, timed_out=True), "timed out"),
+])
+def test_anything_but_an_approved_record_records_nothing(record, word):
+    with pytest.raises(wa.ApprovalError, match=word):
+        wa.verdict(linear(), ME, WF, [record])
+
+
+@pytest.mark.parametrize("records", [[], [approval(999)], [approval(102), approval(102)], "x", [None]])
+def test_missing_or_repeated_approval_record_fails(records):
+    with pytest.raises(wa.ApprovalError):
+        wa.verdict(linear(), ME, WF, records)
+
+
+def test_no_approval_node_before_the_job():
+    nodes = [node(1, 101, success=[3]), node(3, ME, status="running")]
+    with pytest.raises(wa.ApprovalError, match="without one"):
+        wa.walk(nodes, ME)
+    with pytest.raises(wa.ApprovalError):
+        wa.walk([node(3, ME, status="running")], ME)
+
+
+def test_approval_on_a_different_branch_does_not_count():
+    # root -> approval -> other job ; root -> this job
+    nodes = [
+        node(1, 101, success=[2, 3]),
+        node(2, 102, kind="workflow_approval", success=[5]),
+        node(3, ME, status="running"),
+        node(5, 105),
+    ]
+    with pytest.raises(wa.ApprovalError, match="without one"):
+        wa.walk(nodes, ME)
+    with pytest.raises(wa.ApprovalError):
+        wa.verdict(nodes, ME, WF, [approval(102)])
+
+
+def test_approval_after_the_job_does_not_count():
+    nodes = [node(1, 101, success=[3]), node(3, ME, status="running", success=[2]),
+             node(2, 102, kind="workflow_approval")]
+    with pytest.raises(wa.ApprovalError):
+        wa.walk(nodes, ME)
+
+
+def test_two_approvals_in_sequence_the_nearest_gates():
+    nodes = [
+        node(1, 101, kind="workflow_approval", success=[2]),
+        node(2, 102, kind="workflow_approval", success=[3]),
+        node(3, ME, status="running"),
+    ]
+    assert wa.walk(nodes, ME) == {"approval_job_ids": [102]}
+
+
+def test_two_approvals_in_parallel_must_both_be_approved():
+    nodes = [
+        node(1, 101, success=[2, 6]),
+        node(2, 102, kind="workflow_approval", success=[3]),
+        node(6, 106, kind="workflow_approval", success=[3]),
+        node(3, ME, status="running"),
+    ]
+    assert wa.walk(nodes, ME) == {"approval_job_ids": [102, 106]}
+    both = wa.verdict(nodes, ME, WF, [approval(102, user="b.second", finished="2026-12-07T10:05:00Z"),
+                                      approval(106, user="a.first", finished="2026-12-07T10:01:00Z")])
+    assert both["approved_by"] == "a.first, b.second"
+    assert both["approved_at"] == "2026-12-07T10:05:00Z"
+    assert both["approval_ref"] == "workflow_job 900; workflow_approval 102, 106"
+    with pytest.raises(wa.ApprovalError, match="106 is denied"):
+        wa.verdict(nodes, ME, WF, [approval(102), approval(106, status="failed")])
+    with pytest.raises(wa.ApprovalError):
+        wa.verdict(nodes, ME, WF, [approval(102)])
+
+
+def test_a_second_path_with_no_approval_fails():
+    # the job is reachable through the approval and also straight from the root
+    nodes = [
+        node(1, 101, success=[2, 3]),
+        node(2, 102, kind="workflow_approval", success=[3]),
+        node(3, ME, status="running"),
+    ]
+    with pytest.raises(wa.ApprovalError, match="without one"):
+        wa.walk(nodes, ME)
+
+
+def test_a_parent_that_did_not_run_is_not_a_path():
+    nodes = [
+        node(1, 101, success=[2]),
+        node(2, 102, kind="workflow_approval", success=[3]),
+        node(9, None, success=[3], do_not_run=True),
+        node(3, ME, status="running"),
+    ]
+    assert wa.walk(nodes, ME) == {"approval_job_ids": [102]}
+
+
+def test_approval_that_also_leads_on_when_denied_is_not_a_gate():
+    for field in ("failure", "always"):
+        nodes = [node(2, 102, kind="workflow_approval", **{field: [3]}), node(3, ME, status="running")]
+        with pytest.raises(wa.ApprovalError, match="does not gate"):
+            wa.walk(nodes, ME)
+
+
+def test_approval_reached_through_an_intermediate_job():
+    nodes = [
+        node(2, 102, kind="workflow_approval", success=[5]),
+        node(5, 105, always=[3]),
+        node(3, ME, status="running"),
+    ]
+    assert wa.walk(nodes, ME) == {"approval_job_ids": [102]}
+    # the intermediate job failed, so its success edge was not the way here
+    nodes = [
+        node(2, 102, kind="workflow_approval", success=[5]),
+        node(5, 105, status="failed", success=[3]),
+        node(3, ME, status="running"),
+    ]
+    with pytest.raises(wa.ApprovalError):
+        wa.walk(nodes, ME)
+
+
+@pytest.mark.parametrize("nodes,job", [
+    ([], ME), (None, ME), ("x", ME), ([1], ME),
+    (linear(), 555),                                   # this job is not in the workflow
+    (linear(), "abc"), (linear(), True),
+    (linear() + [node(8, ME)], ME),                    # two nodes claim the job
+    ([node(1, 101, success=[77]), node(3, ME)], ME),   # edge to a node of another workflow
+    ([node(1, 101), node(1, ME)], ME),                 # repeated node id
+    ([dict(node(3, ME), success_nodes="3")], ME),
+])
+def test_malformed_or_foreign_node_lists_fail(nodes, job):
+    with pytest.raises(wa.ApprovalError):
+        wa.walk(nodes, job)
+
+
+def test_cycle_in_the_node_list_terminates():
+    nodes = [node(1, 101, success=[3]), node(3, ME, status="successful", success=[1])]
+    with pytest.raises(wa.ApprovalError):
+        wa.walk(nodes, ME)
+
+
+def _cli(mode, payload):
+    return subprocess.run([sys.executable, str(SCRIPT), mode], input=json.dumps(payload),
+                          capture_output=True, text=True, check=False)
+
+
+def test_cli_walk_and_verdict():
+    out = _cli("walk", {"nodes": linear(), "job_id": ME})
+    assert out.returncode == 0 and json.loads(out.stdout) == {"approval_job_ids": [102]}
+    out = _cli("verdict", {"nodes": linear(), "job_id": ME, "workflow_job_id": WF, "approvals": [approval(102)]})
+    assert out.returncode == 0 and json.loads(out.stdout)["approved_by"] == "approver.one"
+
+
+@pytest.mark.parametrize("mode,payload", [
+    ("walk", {"nodes": [node(3, ME)], "job_id": ME}),
+    ("verdict", {"nodes": linear(), "job_id": ME, "workflow_job_id": WF, "approvals": [approval(102, status="failed")]}),
+    ("verdict", {"nodes": linear(), "job_id": ME, "approvals": [approval(102)]}),
+    ("verdict", []),
+])
+def test_cli_exits_2_and_prints_nothing_to_stdout_without_an_approval(mode, payload):
+    out = _cli(mode, payload)
+    assert out.returncode == 2 and out.stdout == "" and "workflow_approval:" in out.stderr

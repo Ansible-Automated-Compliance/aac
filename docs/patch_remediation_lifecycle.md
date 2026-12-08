@@ -1337,6 +1337,21 @@ close(external_ref, outcome, evidence)
 running** — rejection defers work, it does not retire risk. `cancelled` requires
 a recorded reason.
 
+**Recording the approval (`action: approve`).** `ansible/playbooks/patch_change_record.yml` has a
+third action beside `open` and `close`. Run as the workflow node after a workflow approval node, it
+writes `phase = 'approved'`, `approved_by`, `approved_at`, `approval_source` and `approval_ref` on
+the open record, for `patch_change` and `pqc_change` alike, so "who approved this change" is
+answered from the evidence store. The approval is never taken from a launch variable. It is read
+from the controller (GET only, HTTPS, certificate verified): the nodes of this workflow job
+(`/api/controller/v2/workflow_jobs/<id>/workflow_nodes/`, id from the `awx_workflow_job_id` the
+controller injects), then the approval record that gates this job
+(`/api/controller/v2/workflow_approvals/<id>/`: `status`, `timed_out`, `finished`,
+`summary_fields.approved_or_denied_by`). A denied, timed-out, pending, canceled or missing approval
+records nothing and fails the node. The job needs the "AAP Token (extra_vars)" credential.
+`approval_source: orchestrator` is declared and refused, like the unimplemented providers.
+Reference and test status: [ServiceNow and the PQC path](integration/SERVICENOW_PQC_CMDB.md#recording-the-approval).
+This action has not run as an AAP job; workflows that do not call it behave as before.
+
 | Provider | Notes |
 |---|---|
 | ServiceNow | Change Request, CI linkage, CAB workflow |

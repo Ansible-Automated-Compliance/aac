@@ -1,11 +1,13 @@
 ---
-# patch_change_record.yml — open or close the change record for a patch campaign
+# patch_change_record.yml — open, approve or close the change record for a patch campaign
 #
 # Implements docs/patch_remediation_lifecycle.md Stage 5 (change record adapter).
 #
 # ADAPTER, NOT INTEGRATION (§10). Providers share one contract:
-#   open  -> returns a change reference and an approval verdict
-#   close -> records the terminal outcome against that reference
+#   open    -> returns a change reference
+#   approve -> records on the reference who approved the change and when, read
+#              from the platform's own approval record (never from a variable)
+#   close   -> records the terminal outcome against that reference
 #
 #   native      — the helpdesk_tickets table in the compliance DB (DEFAULT, works
 #                 with no customer system attached, which is what makes the whole
@@ -13,15 +15,25 @@
 #   servicenow  — CONTRACT DEFINED, NOT IMPLEMENTED. Fails loudly if selected.
 #   jira        — CONTRACT DEFINED, NOT IMPLEMENTED. Fails loudly if selected.
 #
+# APPROVAL SOURCES (action: approve). Same shape as the providers:
+#   aap_workflow  — the job runs as a workflow node after a workflow approval
+#                   node. The approval is read from the controller API (GET
+#                   only): the nodes of this workflow job, then the workflow
+#                   approval record(s) that gate this job. Denied, timed out,
+#                   pending or missing records nothing and fails. (DEFAULT)
+#   orchestrator  — CONTRACT DEFINED, NOT IMPLEMENTED. Fails loudly if selected.
+#
 # A REJECTED change record returns the finding with its exposure clock STILL
 # RUNNING (§10). Rejection is not closure — the CVE is still live on the estate
 # and the SLA continues to count against it.
 #
 # AAP Job Template: "AAC - Patch Change Record (open/close)"
 # Credentials: Ansible Vault    EE: AAC Compliance EE
+#              (action: approve also needs "AAP Token (extra_vars)")
 #
 # Survey / extra_vars:
-#   change_action    open | close          (required)
+#   change_action    open | approve | close   (required)
+#   approval_source  aap_workflow | orchestrator   (default: aap_workflow)
 #   target_host      hostname              (required)
 #   cve_id           CVE being remediated  (required for open)
 #   change_outcome   patched | patch_failed | service_failed_after_patch |
@@ -59,6 +71,7 @@
     change_severity: "{{ severity | default('high') }}"
     change_kind: "{{ kind | default('patch_change') }}"
     change_summary: "{{ summary | default('') }}"
+    change_approval_source: "{{ approval_source | default('aap_workflow') }}"
     aap_job: "{{ tower_job_id | default(0) }}"
 
   tasks:
@@ -66,11 +79,11 @@
     - name: Validate inputs
       ansible.builtin.assert:
         that:
-          - change_action in ['open', 'close']
+          - change_action in ['open', 'approve', 'close']
           - target_host | length > 0
           - change_kind in ['patch_change', 'pqc_change']
         fail_msg: >-
-          change_action must be 'open' or 'close', target_host must be set, and
+          change_action must be 'open', 'approve' or 'close', target_host must be set, and
           change_kind must be 'patch_change' or 'pqc_change'.
           Got action='{{ change_action }}' host='{{ target_host }}' kind='{{ change_kind }}'.
 
@@ -176,6 +189,184 @@
           - "The exposure clock is running and does not stop until the"
           - "estate is re-measured and the exposure is proven gone."
           - "──────────────────────────────────────────────────────────"
+
+    # -------------------------------------------------------------------------
+    # APPROVE — record who approved, read from the platform, never self-asserted
+    # -------------------------------------------------------------------------
+    - name: Refuse unimplemented approval sources
+      ansible.builtin.fail:
+        msg: >-
+          approval_source '{{ change_approval_source }}' has a defined contract
+          but NO implementation. Its adapter would read the orchestrator's own
+          approval record. Recording an approval it cannot read would be a
+          self-asserted approval, which is worse than stopping. Use
+          'aap_workflow'.
+      when:
+        - change_action == 'approve'
+        - change_approval_source not in ['aap_workflow']
+
+    - name: Record the approval from the AAP workflow approval record
+      when: change_action == 'approve'
+      block:
+        # A launch-time variable with the name of a registered result or a
+        # fact replaces it. None of the names used below may exist yet.
+        - name: Refuse launch variables that would stand in for what is read from the controller
+          ansible.builtin.assert:
+            that:
+              - _chg_controller is not defined
+              - _chg_verify is not defined
+              - _chg_nodes is not defined
+              - _chg_walk is not defined
+              - _chg_approvals is not defined
+              - _chg_verdict is not defined
+              - _chg_approved is not defined
+            fail_msg: >-
+              A variable reserved for the approval read was passed in. The
+              approval is read from the controller, never supplied.
+
+        # awx_workflow_job_id and awx_job_id are set by the controller for a
+        # job that runs as a workflow node and override same-named launch
+        # variables (AWX: awx/main/tasks/jobs.py, awx_meta_vars).
+        - name: Require the workflow context the controller injects
+          ansible.builtin.assert:
+            that:
+              - awx_workflow_job_id is defined
+              - awx_job_id is defined
+              - awx_workflow_job_id | string is match('^[0-9]{1,18}$')
+              - awx_job_id | string is match('^[0-9]{1,18}$')
+              - (aap_token | default('', true)) | length > 0
+            fail_msg: >-
+              action 'approve' must run as a node of an AAP workflow, after its
+              approval node, with the "AAP Token (extra_vars)" credential. No
+              workflow job id means there is no approval to read; nothing was
+              recorded.
+
+        # The controller address is the job environment's, or aap_url when it
+        # equals the value in site_config.yml. A launch variable cannot send
+        # the token, or the question "was this approved", to another host.
+        - name: Resolve the controller address
+          ansible.builtin.set_fact:
+            _chg_controller: >-
+              {{ (lookup('env', 'CONTROLLER_HOST') | default(lookup('env', 'AWX_HOST'), true)
+                  | default((aap_url | default(''))
+                            if (aap_url | default('')) ==
+                               ((lookup('ansible.builtin.file', playbook_dir ~ '/../vars/site_config.yml', errors='ignore')
+                                 | default('', true) | from_yaml | default({}, true)).aap_url | default('__unset__', true))
+                            else '', true))
+                 | regex_replace('/+$', '') }}
+            _chg_verify: >-
+              {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../vars/site_config.yml', errors='ignore')
+                  | default('', true) | from_yaml | default({}, true)).aac_validate_certs | default(true) | bool }}
+
+        - name: Require an HTTPS controller address
+          ansible.builtin.assert:
+            that:
+              - _chg_controller is match('^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$')
+              - _chg_controller | regex_replace('[A-Za-z0-9.:/-]', '') == ''
+            fail_msg: >-
+              No usable controller address: it must be https://<host>[:port],
+              taken from the job environment (CONTROLLER_HOST / AWX_HOST) or
+              from aap_url when that equals aap_url in site_config.yml. Nothing
+              was sent and nothing was recorded.
+
+        - name: Read the nodes of this workflow job (GET)
+          ansible.builtin.uri:
+            use_proxy: false
+            url: "{{ _chg_controller }}/api/controller/v2/workflow_jobs/{{ awx_workflow_job_id | int }}/workflow_nodes/?page_size=200"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ aap_token }}"
+            validate_certs: "{{ _chg_verify | bool }}"
+            follow_redirects: none
+            status_code: 200
+          register: _chg_nodes
+          no_log: true
+
+        - name: Refuse a workflow too large to read in one page
+          ansible.builtin.assert:
+            that:
+              - _chg_nodes.json.results is defined
+              - _chg_nodes.json.next is none
+            fail_msg: "The workflow job has more nodes than one page holds; the approval cannot be established. Nothing was recorded."
+
+        - name: Find the approval node(s) that gate this job
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ playbook_dir }}/../../scripts/workflow_approval.py"
+              - walk
+            stdin: "{{ {'nodes': _chg_nodes.json.results, 'job_id': awx_job_id | int} | to_json }}"
+          register: _chg_walk
+          changed_when: false
+
+        - name: Read the workflow approval record(s) (GET)
+          ansible.builtin.uri:
+            use_proxy: false
+            url: "{{ _chg_controller }}/api/controller/v2/workflow_approvals/{{ item | int }}/"
+            method: GET
+            headers:
+              Authorization: "Bearer {{ aap_token }}"
+            validate_certs: "{{ _chg_verify | bool }}"
+            follow_redirects: none
+            status_code: 200
+          loop: "{{ (_chg_walk.stdout | from_json).approval_job_ids }}"
+          register: _chg_approvals
+          no_log: true
+
+        # Fails unless every gating approval is approved: denied, timed out,
+        # pending, canceled or missing all stop here.
+        - name: Establish who approved and when
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ playbook_dir }}/../../scripts/workflow_approval.py"
+              - verdict
+            stdin: >-
+              {{ {'nodes': _chg_nodes.json.results,
+                  'job_id': awx_job_id | int,
+                  'workflow_job_id': awx_workflow_job_id | int,
+                  'approvals': _chg_approvals.results | map(attribute='json') | list} | to_json }}
+          register: _chg_verdict
+          changed_when: false
+
+        - name: Record the approval on the open change record
+          community.postgresql.postgresql_query:
+            login_host: "{{ pg_host }}"
+            login_port: "{{ pg_port }}"
+            login_user: "{{ pg_user }}"
+            login_password: "{{ pg_password }}"
+            login_db: "{{ pg_db }}"
+            query: |
+              UPDATE helpdesk_tickets
+                 SET phase           = 'approved',
+                     approved_by     = %(by)s,
+                     approved_at     = %(at)s::timestamptz,
+                     approval_source = 'aap_workflow',
+                     approval_ref    = %(ref)s
+               WHERE id = (
+                     SELECT id FROM helpdesk_tickets
+                      WHERE hostname = %(host)s AND status = 'open'
+                        AND incident_type = %(kind)s AND phase = 'opened'
+                      ORDER BY created_at DESC LIMIT 1)
+              RETURNING id, approved_by, approved_at, approval_ref
+            named_args:
+              host: "{{ target_host }}"
+              kind: "{{ change_kind }}"
+              by: "{{ (_chg_verdict.stdout | from_json).approved_by }}"
+              at: "{{ (_chg_verdict.stdout | from_json).approved_at }}"
+              ref: "{{ (_chg_verdict.stdout | from_json).approval_ref }}"
+          register: _chg_approved
+          failed_when: (_chg_approved.query_result | default([])) | length != 1
+
+        - name: Approval recorded
+          ansible.builtin.debug:
+            msg:
+              - "CHANGE RECORD APPROVED"
+              - "  Ticket      : #{{ _chg_approved.query_result[0].id }}"
+              - "  Host        : {{ target_host }}"
+              - "  Approved by : {{ _chg_approved.query_result[0].approved_by }}"
+              - "  Approved at : {{ _chg_approved.query_result[0].approved_at }}"
+              - "  Source      : aap_workflow ({{ _chg_approved.query_result[0].approval_ref }})"
 
     # -------------------------------------------------------------------------
     # CLOSE — must run on EVERY exit path, including failure

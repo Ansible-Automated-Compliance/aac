@@ -1,6 +1,6 @@
 # ServiceNow and the PQC path: CMDB join and change gate
 
-**Version:** v1.2
+**Version:** v1.3
 **Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -24,7 +24,7 @@ cryptographic inventory, and the report keeps the two apart: every host has a `c
 | CMDB join report | `ansible/playbooks/pqc_cmdb_join_report.yml` | Reads one CMDB class, reads the latest stored PQC result per host, writes the joined report (JSON and CSV). Read-only on both sides |
 | The join | `scripts/pqc_cmdb_join.py` | Pure Python, no network. Tested in `tests/test_pqc_cmdb_join.py` |
 | Change gate | `ansible/tasks/pqc_change_gate.yml` | First task of a PQC remediation play: reads the stored change record and stops unless it is for this host, of kind `pqc_change`, open and marked approved |
-| Change record | `ansible/playbooks/patch_change_record.yml` (existing) | Now takes `kind: pqc_change` and a `summary`, so the PQC path opens and closes its record with the template the patch path already uses |
+| Change record | `ansible/playbooks/patch_change_record.yml` (existing) | Now takes `kind: pqc_change` and a `summary`, so the PQC path opens and closes its record with the template the patch path already uses. New `action: approve` records who approved the change, read from the AAP workflow approval record |
 
 No compliance decision is made here. Whether a host needs a waiver, a change or a hardware refresh
 is policy, and policy lives in OPA and the Rego library.
@@ -131,7 +131,7 @@ mechanism.
 | Step | What runs | PQC-specific input |
 |---|---|---|
 | 1. Open | "AAC - Patch Change Record (open/close)" | `action: open`, `kind: pqc_change`, `target_hostname`, `severity`, `summary` (the host's quantum-vulnerable count and scan time, from the report). Writes the record to `helpdesk_tickets` and publishes its id as `patch_ticket_id` |
-| 2. Approve | the approval step | must record the approval on the record: `phase = 'approved'` |
+| 2. Approve | an AAP workflow approval node, then "AAC - Patch Change Record (open/close)" with `action: approve`, `kind: pqc_change`, `target_hostname` on its success edge | none from the caller. The step reads the approval from the controller and writes `phase = 'approved'`, `approved_by`, `approved_at` on the record |
 | 3. Gate | `ansible/tasks/pqc_change_gate.yml`, included as the first task of the remediation play | `pqc_change_ref` (or the published `patch_ticket_id`) |
 | 4. Close | the same template | `action: close`, `kind: pqc_change`, `outcome`. `rejected` leaves the finding open |
 
@@ -144,11 +144,17 @@ on the host.
 
 The gate reaches the database the way the evidence store does (`aac_store_results` and the report
 playbooks): `pg_host`, `pg_port`, `pg_user`, `pg_db`, `pg_ssl_mode` and `pg_password` or
-`compliance_db_password`. Before it connects, it compares the host and port with
-`ansible/vars/site_config.yml` when that file exists (`scripts/check_site_db_target.py`) and stops
-if they differ or cannot be read from the file, so a launch-time variable cannot point the gate at
-another database. Where the project checkout has no site configuration file there is nothing to
-compare against, and the gate connects as the store does.
+`compliance_db_password`. Before it connects, it compares every field that selects the data source
+(host, port, database, user) with `ansible/vars/site_config.yml` when that file exists
+(`scripts/check_site_db_target.py`) and stops if one differs or cannot be read from the file, so a
+launch-time variable cannot point the gate at another database. The query names the table as
+`public.helpdesk_tickets`.
+
+**Known limit: no site configuration file on the platform.** `site_config.yml` is git-ignored and
+absent from an AAP project checkout. With no file there is nothing to compare against, and the
+gate trusts the job's own connection settings exactly as the evidence writers do. Those settings
+must come from an AAP credential or the inventory, and **the job template that runs the
+remediation must not prompt for variables on launch**.
 
 Known limit, shared with every evidence reader and writer: the product has no read-only database
 role (readers connect as `pg_user`, `postgres` unless the site sets another) and no setting for the
@@ -156,12 +162,47 @@ database server's certificate (`pg_ssl_mode` defaults to `prefer`, which encrypt
 offers it and does not authenticate the server). The gate uses those settings as they are. A site
 that sets `pg_user` to a read-only role and `pg_ssl_mode` to `verify-full` gets both in the gate.
 
-**Approval recording is not implemented yet.** `patch_change_record.yml` writes phase `opened` and
-`closed`. Nothing in the product writes an approval to the record; the patch workflow relies on
-its approval node alone. Until a step records `phase = 'approved'`, the gate stops every PQC
-remediation. That is the fail-closed position, and a test
-(`test_nothing_shipped_records_an_approval_on_the_change_record`) fails when a writer appears, so
-this page is corrected with it.
+### Recording the approval
+
+`patch_change_record.yml` with `action: approve` is the only writer of the approval marker (a test
+keeps it so). It works for `patch_change` and `pqc_change`.
+
+- **Not self-asserted.** No launch variable names the approver. The step reads the controller's own
+  record and stops if a variable was passed in to stand in for what it reads.
+- **Source `aap_workflow` (implemented).** The job runs as a workflow node after a workflow
+  approval node.
+  1. The workflow job id comes from `awx_workflow_job_id` and this job's id from `awx_job_id`. The
+     controller sets both for a job that runs in a workflow, and they override same-named launch
+     variables (AWX `awx/main/tasks/jobs.py`, `build_extra_vars_file`; `awx/main/models/unified_jobs.py`,
+     `awx_meta_vars`).
+  2. `GET /api/controller/v2/workflow_jobs/<id>/workflow_nodes/` lists the nodes: `id`, `job`,
+     `do_not_run`, `success_nodes`, `failure_nodes`, `always_nodes`, `summary_fields.job.type`
+     (AWX `awx/api/serializers.py`, `WorkflowJobNodeSerializer`; `awx/api/urls/workflow_job.py`).
+  3. `scripts/workflow_approval.py` walks back from this job's node through the parents that ran.
+     On each path the first approval node met gates the job and must lead on by its success edge.
+     Every path must meet one. An approval node on another branch does not count.
+  4. `GET /api/controller/v2/workflow_approvals/<id>/` reads each gating approval: `status`
+     (`successful` when approved, `failed` when denied), `timed_out`, `finished`,
+     `summary_fields.approved_or_denied_by.username` (AWX `awx/main/models/workflow.py`,
+     `WorkflowApproval.approve` / `deny`; `awx/api/urls/workflow_approval.py`).
+  5. Only when every gating approval is approved does the step write `phase = 'approved'`,
+     `approved_by` (the user names), `approved_at` (the latest `finished`), `approval_source`
+     (`aap_workflow`) and `approval_ref` (the workflow job and approval ids) on the open record.
+     Denied, timed out, pending, canceled or missing records nothing and fails the node.
+- **Controller access.** GET only. The address is the job environment's (`CONTROLLER_HOST` /
+  `AWX_HOST`), or `aap_url` when it equals `aap_url` in `site_config.yml`; it must be `https://`.
+  The token is `aap_token` from the "AAP Token (extra_vars)" credential and its tasks are `no_log`.
+  The certificate is verified unless `aac_validate_certs: false` is set in `site_config.yml`
+  itself.
+- **Source `orchestrator` (not implemented).** Declared and refused when selected, like the
+  `servicenow` provider.
+- **Columns.** `approved_by`, `approved_at`, `approval_source`, `approval_ref` are added to
+  `helpdesk_tickets` by `ansible/files/patch_change_schema.sql` (`ADD COLUMN IF NOT EXISTS`, applied
+  on every run of the playbook).
+
+This step has not run as an AAP job. The API paths and field names were checked against AWX source
+(`devel` branch), not against a running controller, and the `/api/controller/v2` prefix follows the
+other playbooks in this repository.
 
 ```yaml
 - name: PQC remediation
@@ -185,5 +226,7 @@ selected, so a ServiceNow change request is not opened or polled by this release
 | Report playbook | Run in the test suite on localhost with stand-ins for the ServiceNow and database modules that return the fixtures: one full run to the written report, and runs showing that an instance that is not in the site allowlist (including another `service-now.com` tenant), a missing or empty allowlist, a launch-time allowlist, and launch-time report paths stop the job before any request. The runs use a copy of the shipped files with their own site configuration. Also static tests and `ansible-playbook --syntax-check` with the real collections installed. Not run as an AAP job |
 | CMDB read against a ServiceNow instance | Not run. The fixtures are constructed from the documented record shape, not captured from an instance |
 | Read of stored PQC rows from PostgreSQL | Not run against a database |
-| `patch_change_record.yml` with `kind: pqc_change` | Static tests and syntax check. Not run as a job |
+| `patch_change_record.yml` with `kind: pqc_change`, `action: open` | Run in the test suite on localhost with the database stand-in. Not run as an AAP job |
+| `patch_change_record.yml`, `action: approve` | Run in the test suite on localhost against a constructed controller API (HTTPS on 127.0.0.1, self-signed) and the database stand-in: approved is recorded with the approver the controller names; denied, timed out, pending and canceled record nothing; launch variables naming an approver are ignored or stop the job; a self-signed controller is refused while verification is on. The node walk is tested in `tests/test_workflow_approval.py` on constructed node lists. **Not run as an AAP job, and not run against a real controller** |
+| Gate after a real approval | Not run end to end: the gate is tested against constructed records in the state the approve step writes |
 | Execution environment with `servicenow.itsm` | Not built |

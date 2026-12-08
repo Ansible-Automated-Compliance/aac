@@ -18,9 +18,19 @@ ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS change_provider varchar(50
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS external_ref    varchar(100);
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS phase           varchar(40);
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS outcome         varchar(40);
+-- Approval, written only by patch_change_record.yml (action: approve) from the
+-- platform's own approval record, never from a launch variable.
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approved_by     varchar(255);
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approved_at     timestamptz;
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_source varchar(40);
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_ref    varchar(255);
 
 CREATE INDEX IF NOT EXISTS idx_tickets_cve
     ON helpdesk_tickets (cve_id) WHERE cve_id IS NOT NULL;
+
+COMMENT ON COLUMN helpdesk_tickets.approved_by IS
+  'Who approved the change, as the platform recorded it (AAP: workflow approval approved_or_denied_by). '
+  'approval_source says which platform; approval_ref identifies its approval record.';
 
 COMMENT ON COLUMN helpdesk_tickets.outcome IS
   'Terminal outcome: patched | patch_failed | service_failed_after_patch | rolled_back | rejected. '
