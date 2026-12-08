@@ -1,0 +1,18 @@
+---
+# Read-only. Sets _pqc_nx_plan from the configuration nginx would load.
+
+- name: Read the configuration nginx would load
+  ansible.builtin.command:
+    argv: [nginx, -T]
+  register: _pqc_nx_dump
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true          # the dump is the operator's whole configuration
+
+- name: Work out what has to change
+  ansible.builtin.set_fact:
+    _pqc_nx_dump_ok: "{{ _pqc_nx_dump.rc | default(1) == 0 }}"
+    _pqc_nx_plan: >-
+      {{ (_pqc_nx_dump.stdout | default('')) | aac.pqc.pqc_nginx_tls_plan(
+           pqc_nginx_tls_dropin, pqc_nginx_tls_protocols, _pqc_nx_groups.value, pqc_nginx_tls_config_root) }}

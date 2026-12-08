@@ -13,7 +13,8 @@ description: >
   commands, the Windows Schannel collector) into the line protocol that
   ansible/tasks/pqc_build_opa_input.yml maps to the policy input of
   policies/frameworks/federal/pqc. Parsers rename to the policy's
-  spellings; they never classify.
+  spellings; they never classify. Two remediation roles (system-wide
+  crypto-policy, nginx TLS) apply what they are asked to, with rollback.
 
 license:
   - Apache-2.0

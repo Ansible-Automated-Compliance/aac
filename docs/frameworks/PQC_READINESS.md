@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-12-04
+**Version:** v1.2
+**Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -271,6 +271,111 @@ A host with no system-wide cryptographic policy mechanism sends no `host` block,
 stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
+
+## Remediation
+
+Assessment is read-only. Remediation is a separate, approved step, and two roles of the `aac.pqc`
+collection carry it. **Neither role has run on a host yet.** What follows was verified in the
+vendors' documentation and in tests of the task files (`tests/pqc_remediation/`); the first run on
+a RHEL 9.7 and a RHEL 10.1 host is still to be done.
+
+| Role | Entry point | Changes |
+|---|---|---|
+| `aac.pqc.remediate_crypto_policy` | `ansible/playbooks/pqc_remediate_crypto_policy.yml` | The RHEL system-wide crypto-policy |
+| `aac.pqc.remediate_nginx_tls` | `ansible/playbooks/pqc_remediate_nginx_tls.yml` | nginx `ssl_protocols` and key-exchange groups, through one drop-in |
+
+Rules both roles keep:
+
+- **Read-only until asked.** `pqc_remediation_apply` defaults to `false`: the job reads the host
+  and reports the plan. Job type Check (`--check`) does the same whatever the variable says
+  (`docs/reference/CHECK_MODE.md`).
+- **No compliance decision.** A role applies what it is asked to apply. Whether the result is
+  acceptable is the OPA policy's decision at the next "AAC - PQC Readiness Assessment".
+- **Blocked by platform is a failed job that changed nothing**, with the reason and the reference.
+- **RHEL 9 and 10 only.** Any other distribution is refused before anything is read.
+- **A measured result.** After the change the host is read again; a difference from what was
+  asked restores the previous state and fails the job.
+- **A structured result** as the host fact `pqc_remediation_result` and, through `set_stats`, as
+  the job artifact `pqc_remediation_results` (`<host>:crypto_policy` / `<host>:nginx_tls`):
+  `outcome` (`planned`, `applied`, `already_applied`, `blocked`, `rolled_back`), `before`, `after`,
+  `restored`, what was requested and the platform. `apply_remediation.yml` records its audit with
+  an insert keyed to a generated `remediation_actions` row; these roles have no such row and no
+  storing role writes remediation evidence yet, so the result stays with the job until one does.
+
+### The system-wide crypto-policy
+
+| Release | What enables post-quantum algorithms | What the role does | Verified in |
+|---|---|---|---|
+| RHEL 9.0 to 9.6 | Nothing: the `PQ` subpolicy was introduced in RHEL 9.7 | Fails, blocked by platform | [RHEL 9 Security hardening, 4.1.2](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/9/html-single/security_hardening/index) |
+| RHEL 9.7 and later | The `PQ` subpolicy on top of `LEGACY`, `DEFAULT`, `FUTURE` or `FIPS`: `update-crypto-policies --set DEFAULT:PQ`. It ships in `crypto-policies`; the documentation names no extra package | Sets `<current policy>:PQ`, keeping the subpolicies already applied | [RHEL 9 Security hardening, 4.1.2 and 4.6](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/9/html-single/security_hardening/index); [RHEL 9.7 release notes, New features, Security](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/9/html-single/9.7_release_notes/index) |
+| RHEL 10.0 | A Technology Preview only: package `crypto-policies-pq-preview`, subpolicy `TEST-PQ` (`update-crypto-policies --set DEFAULT:TEST-PQ`) | Fails, blocked by platform: the role does not apply a Technology Preview, and from 10.1 `TEST-PQ` means something else | [RHEL 10.0 release notes, Technology Preview features, Security](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/whats_new-rhel_10_0_technology_preview_features_security) |
+| RHEL 10.1 and later | Enabled by default in every predefined policy; the `NO-PQ` subpolicy turns it off | Nothing when `NO-PQ` is not applied; otherwise sets the current policy without `NO-PQ` | [RHEL 10.1 release notes, New features, Security](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/whats_new-rhel_10_1_new_features_and_enhancements_security); [Manage system-wide cryptographic policies](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/secure-manage_system_wide_cryptographic_policies); [Customize system-wide cryptographic policies](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/secure-customize_system_wide_cryptographic_policies) |
+
+- **Reboot.** Both releases document `update-crypto-policies --set` followed by a restart of the
+  system "to make your cryptographic settings effective for already running services and
+  applications". The role does not reboot. It restarts the services in
+  `pqc_crypto_policy_restart_services` (default `sshd`) and reports `reboot_required: true`; the
+  reboot belongs to the operator's change window.
+- **A custom base policy** (anything but the four predefined ones) is refused: the documentation
+  states the behaviour for the predefined policies only.
+- **Verification.** `update-crypto-policies --show` must print the policy that was set, and
+  `/etc/crypto-policies/state/CURRENT.pol` (the file Red Hat's procedure checks) and the OpenSSL
+  back-end `/etc/crypto-policies/back-ends/opensslcnf.config` must each list an ML-KEM name. The
+  OpenSSH server back-end is read and recorded; it is required only with
+  `pqc_crypto_policy_require_openssh_hybrid: true`, because the documentation read for RHEL 9.7
+  does not state that its OpenSSH offers an ML-KEM key exchange.
+- **Rollback.** A crypto-policy can remove the algorithms the controller logs in with. Before the
+  change the role arms a timer on the host (`systemd-run --on-active`, default 300 seconds) that
+  sets the previous policy and restarts the same services. The role then sets the policy,
+  restarts `sshd`, drops its connection and must reach the host over a new one, verify, and only
+  then disarm the timer. A failure the controller can see restores the previous policy at once; a
+  host the controller can no longer reach restores itself when the timer fires.
+
+Red Hat's RHEL 9 procedure text in section 4.6 names "the TEST-PQ cryptographic subpolicy" while
+its command and section 4.1.2 use `PQ`; the role follows the command and the release notes.
+
+### nginx
+
+| Subject | What the documentation states | Verified in |
+|---|---|---|
+| Key-exchange groups | `ssl_ecdh_curve` (http and server context) "sets the list of curves supported by the server"; a list of several needs nginx 1.11.0 and OpenSSL 1.0.2. The page names no ML-KEM group: which names are accepted is the OpenSSL library's matter | [ngx_http_ssl_module, ssl_ecdh_curve](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve) |
+| The alternative directive | `ssl_conf_command` (nginx 1.19.4, OpenSSL 1.0.2) passes any OpenSSL configuration command, `Groups` included. The role writes `ssl_ecdh_curve` and treats an existing `ssl_conf_command Groups` or `Curves` as a line that sets another value | [ngx_http_ssl_module, ssl_conf_command](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_conf_command) |
+| Protocols | `ssl_protocols`; `TLSv1.3` needs nginx 1.13.0 and OpenSSL 1.1.1, and is in the default since 1.23.4 | [ngx_http_ssl_module, ssl_protocols](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_protocols) |
+| ML-KEM in OpenSSL | OpenSSL 3.5 adds ML-KEM, makes the default TLS group list "include and prefer hybrid PQC KEM groups" and offers `X25519MLKEM768` and `X25519` key shares by default | [OpenSSL 3.5 NEWS](https://github.com/openssl/openssl/blob/openssl-3.5/NEWS.md) |
+| What the host can do | `openssl list -tls-groups` prints the TLS groups the library implements | [openssl-list, OpenSSL 3.5](https://docs.openssl.org/3.5/man1/openssl-list/) |
+| RHEL | OpenSSL is 3.5 in RHEL 9.7 and in RHEL 10.1 | The release notes linked in the table above |
+
+- **Only what the host lists.** The requested groups (`pqc_nginx_tls_groups`, default
+  `X25519MLKEM768`, `X25519`, `secp256r1`, `secp384r1`) are cut down to the ones
+  `openssl list -tls1_3 -tls-groups` prints, in the host's spelling. No post-quantum group left,
+  an OpenSSL that cannot list groups, or an nginx that runs with another OpenSSL than the command:
+  blocked.
+- **One classical group stays** (`pqc_nginx_tls_keep_classical: true`) so clients without ML-KEM
+  still connect. nginx's documentation also asks for the curves of ECDSA certificates to be in
+  the list, which is why two NIST curves are in the default.
+- **A drop-in, not a rewrite.** The role writes `/etc/nginx/conf.d/00-aac-pqc-tls.conf` in the
+  http context. It reads `nginx -T` first and works out, per directive, where the operator's own
+  files set it: a directive already set at http level is left out of the drop-in (nginx rejects a
+  duplicate); a line at http or server level that sets another value would override the drop-in,
+  so the job stops and names `file:line`. With `pqc_nginx_tls_override_existing: true` those
+  directive lines, and nothing else in the file, are changed in place. `stream` and `mail` blocks
+  are reported and left alone.
+- **Order.** Back up every file that will be touched (`/var/lib/aac-pqc/nginx-tls-<time>/`,
+  mode 0700), write, `nginx -t`, reload, read `nginx -T` again and require nothing left to change,
+  then open TLS handshakes to the listener from the host itself (`pqc_nginx_tls_verify_host`,
+  `_port`, `_servername`): offered only the post-quantum group the listener must negotiate it, and
+  offered only a classical group it must negotiate that.
+- **Rollback.** Any failure after the backup restores each file with its owner and mode, removes
+  the drop-in if there was none, runs `nginx -t` and reloads. The backup directory is kept.
+
+### Not yet done
+
+- Neither role has run on a host or as an AAP job; no job template is seeded for them.
+- Whether an explicit `ssl_ecdh_curve` list is narrowed by the system-wide crypto-policy on RHEL
+  was not found in the documentation read; the listener reading after the change is what decides.
+- Certificates are out of scope here: the roles change key exchange, not the signature algorithm
+  of the certificate a listener serves.
+- The result is a job artifact, not yet a row in the evidence database.
 
 ## Known limits (v1.1)
 

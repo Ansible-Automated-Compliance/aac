@@ -1,0 +1,109 @@
+---
+# Included only when a change was asked for and this is not check mode.
+#
+# Order is the safety property (tests/pqc_remediation pins it):
+#   arm the rollback timer on the host -> set the policy -> restart sshd ->
+#   drop the connection -> reach the host over a NEW connection -> verify ->
+#   disarm. If the controller can no longer log in, nothing disarms the timer
+#   and the host puts the previous policy back by itself.
+
+- name: Apply behind a rollback timer, verify over a new connection
+  block:
+    - name: Arm the rollback timer on the host
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - "--unit={{ pqc_crypto_policy_rollback_unit }}"
+          - "--on-active={{ pqc_crypto_policy_rollback_seconds | int }}"
+          - --collect          # a rollback that ran and failed must not block the next run's timer
+          - /bin/sh
+          - -c
+          - >-
+            update-crypto-policies --set {{ _pqc_cp_before.policy }}{{
+            ('; systemctl try-restart ' ~ (pqc_crypto_policy_restart_services | join(' ')))
+            if pqc_crypto_policy_restart_services else '' }}
+
+    - name: Set the system-wide crypto-policy
+      ansible.builtin.command:
+        argv: [update-crypto-policies, --set, "{{ _pqc_cp_plan.target }}"]
+
+    - name: Restart the services that must be proven under the new policy
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: restarted
+      loop: "{{ pqc_crypto_policy_restart_services }}"
+
+    - name: Drop the existing connection so the next task negotiates again
+      ansible.builtin.meta: reset_connection
+
+    - name: Reach the host over a new connection
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+
+    - name: Read the policy again
+      ansible.builtin.include_tasks: read_state.yml
+
+    - name: Keep the state after the change
+      ansible.builtin.set_fact:
+        _pqc_cp_after: "{{ _pqc_cp_state }}"
+
+    - name: Require the measured result, not the intended one
+      ansible.builtin.assert:
+        that:
+          - _pqc_cp_after.policy == _pqc_cp_plan.target
+          - _pqc_cp_after.state_hybrid | length > 0
+          - _pqc_cp_after.openssl_hybrid | length > 0
+          - _pqc_cp_after.openssh_hybrid | length > 0 or not (pqc_crypto_policy_require_openssh_hybrid | bool)
+        fail_msg: >-
+          After the change the policy is {{ _pqc_cp_after.policy }} (expected {{ _pqc_cp_plan.target }});
+          ML-KEM names listed: state {{ _pqc_cp_after.state_hybrid | length }},
+          OpenSSL {{ _pqc_cp_after.openssl_hybrid | length }}, OpenSSH server {{ _pqc_cp_after.openssh_hybrid | length }}.
+
+    - name: Disarm the rollback timer
+      ansible.builtin.command:
+        argv: [systemctl, stop, "{{ pqc_crypto_policy_rollback_unit }}.timer"]
+
+  rescue:
+    - name: Keep what failed
+      ansible.builtin.set_fact:
+        _pqc_cp_failure: "{{ (ansible_failed_result.stderr | default('', true)) or (ansible_failed_result.msg | default('see the failed task')) }}"
+
+    - name: Restore the previous crypto-policy
+      ansible.builtin.command:
+        argv: [update-crypto-policies, --set, "{{ _pqc_cp_before.policy }}"]
+      register: _pqc_cp_restore
+      failed_when: false          # an unreachable host is restored by its own timer
+      ignore_unreachable: true
+
+    - name: Restart the services under the previous policy
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: restarted
+      loop: "{{ pqc_crypto_policy_restart_services }}"
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: Disarm the rollback timer
+      ansible.builtin.command:
+        argv: [systemctl, stop, "{{ pqc_crypto_policy_rollback_unit }}.timer"]
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: Publish the rolled-back result
+      ansible.builtin.include_tasks: publish.yml
+      vars:
+        _pqc_cp_outcome: rolled_back
+        _pqc_cp_detail: "{{ _pqc_cp_failure }}"
+        _pqc_cp_restored:
+          policy: "{{ _pqc_cp_before.policy }}"
+          by_controller: "{{ (_pqc_cp_restore.rc | default(1)) == 0 }}"
+          host_timer_seconds: "{{ pqc_crypto_policy_rollback_seconds }}"
+
+    - name: Fail after the rollback
+      ansible.builtin.fail:
+        msg: >-
+          The crypto-policy remediation failed on {{ inventory_hostname }} and the previous policy
+          {{ _pqc_cp_before.policy }} was restored
+          ({{ 'by the controller' if (_pqc_cp_restore.rc | default(1)) == 0
+              else 'the controller could not; the timer on the host restores it within '
+                   ~ pqc_crypto_policy_rollback_seconds ~ ' seconds' }}): {{ _pqc_cp_failure }}

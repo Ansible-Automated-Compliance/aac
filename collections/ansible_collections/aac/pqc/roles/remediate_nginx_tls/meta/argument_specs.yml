@@ -1,0 +1,51 @@
+---
+argument_specs:
+  main:
+    short_description: Set nginx TLS protocols and key-exchange groups, including ML-KEM hybrids
+    description:
+      - Writes ssl_protocols and ssl_ecdh_curve through a drop-in in the http context, backs up
+        first, validates, reloads, reads the listener and restores on any failure. RHEL 9 and 10 only.
+    options:
+      pqc_remediation_apply:
+        type: bool
+        default: false
+        description: Apply the change. With false, or under --check, only the plan is reported.
+      pqc_nginx_tls_protocols:
+        type: list
+        elements: str
+        default: [TLSv1.2, TLSv1.3]
+        description: Parameters of ssl_protocols. Must include TLSv1.3.
+      pqc_nginx_tls_groups:
+        type: list
+        elements: str
+        default: [X25519MLKEM768, X25519, secp256r1, secp384r1]
+        description: Key-exchange groups in preference order; those the host's OpenSSL does not list are left out.
+      pqc_nginx_tls_keep_classical:
+        type: bool
+        default: true
+        description: Require at least one classical group in the result.
+      pqc_nginx_tls_override_existing:
+        type: bool
+        default: false
+        description: Change directive lines in the operator's own files in place when they set another value.
+      pqc_nginx_tls_config_root:
+        type: str
+        default: /etc/nginx
+      pqc_nginx_tls_dropin:
+        type: str
+        default: /etc/nginx/conf.d/00-aac-pqc-tls.conf
+      pqc_nginx_tls_backup_root:
+        type: str
+        default: /var/lib/aac-pqc
+      pqc_nginx_tls_service:
+        type: str
+        default: nginx
+      pqc_nginx_tls_verify_host:
+        type: str
+        default: 127.0.0.1
+      pqc_nginx_tls_verify_port:
+        type: int
+        default: 443
+      pqc_nginx_tls_verify_servername:
+        type: str
+        default: ""

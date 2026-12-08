@@ -1,0 +1,38 @@
+---
+# PQC remediation: enable post-quantum algorithms in the RHEL system-wide
+# crypto-policy (role aac.pqc.remediate_crypto_policy).
+#
+#   RHEL 9.7 and later    the PQ subpolicy is applied on top of the current policy
+#   RHEL 10.1 and later   enabled by default; NO-PQ is removed if it is applied
+#   RHEL 9.0 to 9.6, 10.0 blocked by platform: the job fails and changes nothing
+#
+# Read-only until asked: without pqc_remediation_apply=true, or with Job type
+# Check, the job reads the host and reports the plan. When it applies, a timer
+# on the host restores the previous policy unless the controller reaches the
+# host over a new connection and disarms it. Red Hat documents a reboot for
+# the policy to reach every running service; the job does not reboot and
+# reports reboot_required.
+#
+# The role applies what it is asked to apply. What is acceptable is decided by
+# the OPA policy at the next "AAC - PQC Readiness Assessment".
+#
+# Doc: docs/frameworks/PQC_READINESS.md (Remediation)
+#
+# AAP Job Template: "AAC - PQC Remediate Crypto-Policy"
+# Credentials: the machine credential of the target (privilege escalation on)
+# Survey / extra_vars:
+#   target_hostname        REQUIRED: inventory host or group to change
+#   pqc_remediation_apply  false (default) = plan only; true = apply
+#   pqc_crypto_policy_rollback_seconds   default 300
+#   pqc_crypto_policy_restart_services   default [sshd]
+#   pqc_crypto_policy_require_openssh_hybrid  default false
+
+- name: PQC remediation, system-wide crypto-policy
+  hosts: "{{ target_hostname | default('pqc_remediation_no_target') }}"
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Enable post-quantum algorithms in the crypto-policy
+      ansible.builtin.include_role:
+        name: aac.pqc.remediate_crypto_policy

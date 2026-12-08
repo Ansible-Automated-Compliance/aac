@@ -1,0 +1,162 @@
+---
+# Included only when a change was asked for and this is not check mode.
+#
+# Order is the safety property (tests/pqc_remediation pins it):
+#   back up every file that will be touched -> write -> nginx -t -> reload ->
+#   read the configuration back -> read the listener. Any failure restores
+#   the backup and reloads.
+
+- name: Back up, write, validate, reload, verify; restore on any failure
+  block:
+    - name: Create the backup directory
+      ansible.builtin.file:
+        path: "{{ _pqc_nx_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Read the ownership and mode of each file that will be touched
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ _pqc_nx_backup_files }}"
+      register: _pqc_nx_stat
+
+    - name: Back up each file that will be touched
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ item }}"
+        dest: "{{ _pqc_nx_backup_dir }}/{{ idx }}.bak"
+        owner: root
+        group: root
+        mode: "0600"
+      loop: "{{ _pqc_nx_backup_files }}"
+      loop_control:
+        index_var: idx
+
+    - name: Note that the backup exists
+      ansible.builtin.set_fact:
+        _pqc_nx_backed_up: true
+
+    - name: Write the drop-in
+      ansible.builtin.copy:
+        dest: "{{ pqc_nginx_tls_dropin }}"
+        content: "{{ _pqc_nx_plan_before.dropin_content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when: _pqc_nx_plan_before.dropin_wanted
+
+    - name: Remove the drop-in when the operator's http block sets both directives
+      ansible.builtin.file:
+        path: "{{ pqc_nginx_tls_dropin }}"
+        state: absent
+      when: not _pqc_nx_plan_before.dropin_wanted
+
+    - name: Change the directive lines that set another value, in place
+      ansible.builtin.replace:
+        path: "{{ item.file }}"
+        regexp: "{{ item.regexp }}"
+        replace: "{{ item.replace }}"
+      loop: "{{ _pqc_nx_plan_before.edits }}"
+      loop_control:
+        label: "{{ item.file }} {{ item.directive }}"
+
+    - name: Validate the nginx configuration
+      ansible.builtin.command:
+        argv: [nginx, -t]
+      changed_when: false
+
+    - name: Reload nginx
+      ansible.builtin.systemd_service:
+        name: "{{ pqc_nginx_tls_service }}"
+        state: reloaded
+
+    - name: Read the configuration back
+      ansible.builtin.include_tasks: read_config.yml
+
+    - name: Require that nothing is left to change
+      ansible.builtin.assert:
+        that:
+          - _pqc_nx_dump_ok
+          - not _pqc_nx_plan.changes
+        fail_msg: >-
+          After the change the configuration still differs from what was asked:
+          {{ _pqc_nx_plan.conflicts | map(attribute='file') | zip(_pqc_nx_plan.conflicts | map(attribute='line'))
+             | map('join', ':') | join(', ') | default('the drop-in', true) }}.
+
+    - name: Read the listener over the network
+      ansible.builtin.include_tasks: measure.yml
+
+    - name: Keep the listener reading from after the change
+      ansible.builtin.set_fact:
+        _pqc_nx_after: "{{ _pqc_nx_measure }}"
+
+    - name: Require the measured result, not the intended one
+      ansible.builtin.assert:
+        that: _pqc_nx_measure_ok
+        fail_msg: >-
+          After the change {{ _pqc_nx_measure.listener }} negotiated '{{ _pqc_nx_measure.post_quantum_negotiated }}'
+          when offered {{ _pqc_nx_measure.post_quantum_offered }} and '{{ _pqc_nx_measure.classical_negotiated }}'
+          when offered {{ _pqc_nx_measure.classical_offered }}.
+
+  rescue:
+    - name: Keep what failed
+      ansible.builtin.set_fact:
+        _pqc_nx_failure: "{{ (ansible_failed_result.stderr | default('', true)) or (ansible_failed_result.msg | default('see the failed task')) }}"
+
+    - name: Restore each file from the backup
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ _pqc_nx_backup_dir }}/{{ idx }}.bak"
+        dest: "{{ item }}"
+        owner: "{{ _pqc_nx_stat.results[idx].stat.pw_name }}"
+        group: "{{ _pqc_nx_stat.results[idx].stat.gr_name }}"
+        mode: "{{ _pqc_nx_stat.results[idx].stat.mode }}"
+      loop: "{{ _pqc_nx_backup_files }}"
+      loop_control:
+        index_var: idx
+      when: _pqc_nx_backed_up | default(false)
+
+    - name: Remove the drop-in when there was none before
+      ansible.builtin.file:
+        path: "{{ pqc_nginx_tls_dropin }}"
+        state: absent
+      when:
+        - _pqc_nx_backed_up | default(false)
+        - not _pqc_nx_plan_before.dropin_exists
+
+    - name: Validate the restored configuration
+      ansible.builtin.command:
+        argv: [nginx, -t]
+      changed_when: false
+      register: _pqc_nx_restore_test
+      failed_when: false
+      check_mode: false
+
+    - name: Reload nginx with the restored configuration
+      ansible.builtin.systemd_service:
+        name: "{{ pqc_nginx_tls_service }}"
+        state: reloaded
+      register: _pqc_nx_restore_reload
+      failed_when: false
+      when: (_pqc_nx_restore_test.rc | default(1)) == 0
+
+    - name: Publish the rolled-back result
+      ansible.builtin.include_tasks: publish.yml
+      vars:
+        _pqc_nx_outcome: rolled_back
+        _pqc_nx_detail: "{{ _pqc_nx_failure }}"
+        _pqc_nx_restored:
+          files: "{{ _pqc_nx_backup_files if (_pqc_nx_backed_up | default(false)) else [] }}"
+          dropin_removed: "{{ (_pqc_nx_backed_up | default(false)) and not _pqc_nx_plan_before.dropin_exists }}"
+          configuration_valid: "{{ (_pqc_nx_restore_test.rc | default(1)) == 0 }}"
+          reloaded: "{{ _pqc_nx_restore_reload.state is defined }}"
+
+    - name: Fail after the restore
+      ansible.builtin.fail:
+        msg: >-
+          The nginx TLS remediation failed on {{ inventory_hostname }} and the previous configuration was restored
+          from {{ _pqc_nx_backup_dir }}
+          (nginx -t on the restored files: {{ 'ok' if (_pqc_nx_restore_test.rc | default(1)) == 0 else 'FAILED, needs attention' }}):
+          {{ _pqc_nx_failure }}

@@ -1,0 +1,205 @@
+---
+# aac.pqc.remediate_nginx_tls
+#
+# Sets ssl_protocols and the key-exchange groups (ssl_ecdh_curve) of the nginx
+# http context through one drop-in file. Lines in the operator's own files are
+# touched only when they set another value AND pqc_nginx_tls_override_existing
+# is true, and then one directive line at a time.
+#
+#   back up -> write -> nginx -t -> reload -> read the configuration back ->
+#   read the listener -> on any failure restore the backup and reload
+#
+# The role applies what it is asked to apply. Whether the result is acceptable
+# is the OPA policy's decision at the next assessment.
+
+- name: Read the distribution and the host clock
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Refuse anything that is not RHEL 9 or 10
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'RedHat'
+      - ansible_distribution_major_version in ['9', '10']
+    fail_msg: >-
+      aac.pqc.remediate_nginx_tls supports Red Hat Enterprise Linux 9 and 10 only.
+      {{ inventory_hostname }} reports {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      Nothing was changed.
+
+- name: Refuse values that are not plain names
+  ansible.builtin.assert:
+    that:
+      - pqc_nginx_tls_config_root is match('^/[A-Za-z0-9_./-]+$')
+      - pqc_nginx_tls_dropin is match('^/[A-Za-z0-9_./-]+\.conf$')
+      - pqc_nginx_tls_dropin.startswith(pqc_nginx_tls_config_root.rstrip('/') ~ '/')
+      - "'..' not in pqc_nginx_tls_dropin"
+      - pqc_nginx_tls_backup_root is match('^/[A-Za-z0-9_./-]+$')
+      - pqc_nginx_tls_service is match('^[A-Za-z0-9@_.-]+$')
+      - pqc_nginx_tls_verify_host is match('^[A-Za-z0-9.-]+$')
+      - (pqc_nginx_tls_verify_port | string) is match('^[0-9]{1,5}$')
+      - pqc_nginx_tls_verify_servername is match('^[A-Za-z0-9.-]*$')
+      - pqc_nginx_tls_groups | reject('match', '^[A-Za-z0-9_-]+$') | list | length == 0
+      - pqc_nginx_tls_protocols | difference(['SSLv2', 'SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']) | length == 0
+      - pqc_nginx_tls_protocols | length > 0
+    fail_msg: "A path, service, listener, group or protocol name is not a plain, known value. Refusing to run."
+
+# ------------------------------------------------------------ read the host
+- name: Read the nginx version and the OpenSSL it runs with
+  ansible.builtin.command:
+    argv: [nginx, -V]
+  register: _pqc_nx_v
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the OpenSSL version
+  ansible.builtin.command:
+    argv: [openssl, version]
+  register: _pqc_nx_openssl
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the TLS groups this OpenSSL lists
+  ansible.builtin.command:
+    argv: [openssl, list, -tls1_3, -tls-groups]
+  register: _pqc_nx_tls_groups
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read whether nginx is running
+  ansible.builtin.command:
+    argv: [systemctl, is-active, "{{ pqc_nginx_tls_service }}"]
+  register: _pqc_nx_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Keep only the requested groups the host lists
+  ansible.builtin.set_fact:
+    _pqc_nx_versions: "{{ ((_pqc_nx_v.stderr | default('')) ~ '\n' ~ (_pqc_nx_v.stdout | default(''))) | aac.pqc.pqc_nginx_versions }}"
+    _pqc_nx_openssl_version: "{{ (_pqc_nx_openssl.stdout | default('')).split()[1] | default('') }}"
+    _pqc_nx_groups: >-
+      {{ pqc_nginx_tls_groups | aac.pqc.pqc_tls_groups_plan(
+           (_pqc_nx_tls_groups.stdout | default('')) if (_pqc_nx_tls_groups.rc | default(1)) == 0 else '',
+           pqc_nginx_tls_keep_classical | bool) }}
+    _pqc_nx_stamp: "{{ ansible_date_time.iso8601_basic_short }}"
+    _pqc_nx_s_client: >-
+      {{ ['timeout', '15', 'openssl', 's_client', '-connect',
+          pqc_nginx_tls_verify_host ~ ':' ~ pqc_nginx_tls_verify_port, '-tls1_3']
+         + (['-servername', pqc_nginx_tls_verify_servername] if pqc_nginx_tls_verify_servername else []) }}
+
+- name: Read the configuration
+  ansible.builtin.include_tasks: read_config.yml
+
+- name: Keep the plan made before any change
+  ansible.builtin.set_fact:
+    _pqc_nx_plan_before: "{{ _pqc_nx_plan }}"
+    _pqc_nx_backup_dir: "{{ pqc_nginx_tls_backup_root }}/nginx-tls-{{ _pqc_nx_stamp }}"
+    _pqc_nx_backup_files: >-
+      {{ ((_pqc_nx_plan.edits | map(attribute='file') | list)
+          + ([pqc_nginx_tls_dropin] if _pqc_nx_plan.dropin_exists | default(false) else [])) | unique }}
+
+# ------------------------------------------------------------------ blocked
+- name: List what stops the change, if anything
+  ansible.builtin.set_fact:
+    _pqc_nx_blocked: >-
+      {{ [
+        ('nginx is not installed' if (_pqc_nx_v.rc | default(1)) != 0 else ''),
+        ('the ' ~ pqc_nginx_tls_service ~ ' service is not active, so there is no listener to change or read'
+           if (_pqc_nx_active.stdout | default('') | trim) != 'active' else ''),
+        ('TLSv1.3 is not in pqc_nginx_tls_protocols; an ML-KEM hybrid group is negotiated in TLS 1.3 only'
+           if 'TLSv1.3' not in pqc_nginx_tls_protocols else ''),
+        (_pqc_nx_groups.blocked | default('', true)),
+        ('nginx runs with OpenSSL ' ~ _pqc_nx_versions.openssl_running_with ~ ' but the openssl command is '
+           ~ _pqc_nx_openssl_version ~ '; the group list was read from the command, so this needs review'
+           if (_pqc_nx_versions.openssl_running_with and _pqc_nx_versions.openssl_running_with != _pqc_nx_openssl_version) else ''),
+        ('the configuration as it is does not load (nginx -T failed); fix it first'
+           if (_pqc_nx_v.rc | default(1)) == 0 and not _pqc_nx_dump_ok else ''),
+        ((_pqc_nx_plan.blocked | default('', true)) if _pqc_nx_dump_ok else ''),
+        ('the operator configuration sets another value at '
+           ~ (_pqc_nx_plan.conflicts | map(attribute='file') | zip(_pqc_nx_plan.conflicts | map(attribute='line'))
+              | map('join', ':') | join(', '))
+           ~ '; set pqc_nginx_tls_override_existing to true to change those directive lines in place'
+           if (_pqc_nx_plan.conflicts | length > 0 and not (pqc_nginx_tls_override_existing | bool)) else '')
+      ] | select | list }}
+
+- name: Stop when the change cannot be made
+  when: _pqc_nx_blocked | length > 0
+  block:
+    - name: Publish the blocked result
+      ansible.builtin.include_tasks: publish.yml
+      vars:
+        _pqc_nx_outcome: blocked
+        _pqc_nx_detail: "{{ _pqc_nx_blocked | join('; ') }}"
+
+    - name: Blocked
+      ansible.builtin.fail:
+        msg: >-
+          Blocked on {{ inventory_hostname }} ({{ ansible_distribution }} {{ ansible_distribution_version }},
+          nginx {{ _pqc_nx_versions.nginx | default('not found', true) }},
+          OpenSSL {{ _pqc_nx_openssl_version | default('not found', true) }}):
+          {{ _pqc_nx_blocked | join('; ') }}. Nothing was changed.
+
+# --------------------------------------------------------- listener, before
+- name: Read the listener as it is now
+  ansible.builtin.include_tasks: measure.yml
+
+- name: Keep the listener reading from before any change
+  ansible.builtin.set_fact:
+    _pqc_nx_before: "{{ _pqc_nx_measure }}"
+
+# ---------------------------------------------------------------- plan only
+- name: Report the plan, change nothing
+  ansible.builtin.debug:
+    msg: >-
+      PLAN for {{ inventory_hostname }}:
+      {{ ('write ' ~ pqc_nginx_tls_dropin ~ ' with ' ~ (_pqc_nx_plan.dropin_directives | join(', ')))
+         if (_pqc_nx_plan.dropin_changed and _pqc_nx_plan.dropin_wanted) else '' }}
+      {{ ('remove ' ~ pqc_nginx_tls_dropin) if (_pqc_nx_plan.dropin_changed and not _pqc_nx_plan.dropin_wanted) else '' }}
+      {{ ('change in place: ' ~ (_pqc_nx_plan.edits | map(attribute='file') | zip(_pqc_nx_plan.edits | map(attribute='directive'))
+          | map('join', ' ') | join(', '))) if _pqc_nx_plan.edits else '' }}
+      to ssl_protocols {{ pqc_nginx_tls_protocols | join(' ') }} and groups {{ _pqc_nx_groups.value }}
+      {{ ('(not listed by this OpenSSL, left out: ' ~ (_pqc_nx_groups.dropped | join(', ')) ~ ')') if _pqc_nx_groups.dropped else '' }}.
+      Nothing was changed: {{ 'check mode' if ansible_check_mode else 'pqc_remediation_apply is false' }}.
+  when:
+    - _pqc_nx_plan.changes
+    - ansible_check_mode or not (pqc_remediation_apply | bool)
+
+# -------------------------------------------------------------------- apply
+- name: Apply the change
+  ansible.builtin.include_tasks: apply.yml
+  when:
+    - _pqc_nx_plan_before.changes
+    - pqc_remediation_apply | bool
+    - not ansible_check_mode
+
+# ----------------------------------- nothing to change: the listener decides
+- name: Stop when the configuration is in place but the listener does not negotiate it
+  when:
+    - not _pqc_nx_plan_before.changes
+    - not _pqc_nx_measure_ok
+  block:
+    - name: Publish the blocked result
+      ansible.builtin.include_tasks: publish.yml
+      vars:
+        _pqc_nx_outcome: blocked
+        _pqc_nx_detail: >-
+          the configuration already carries the requested values but {{ _pqc_nx_before.listener }} negotiated
+          '{{ _pqc_nx_before.post_quantum_negotiated }}' when offered {{ _pqc_nx_before.post_quantum_offered }} and
+          '{{ _pqc_nx_before.classical_negotiated }}' when offered {{ _pqc_nx_before.classical_offered }}
+
+    - name: Blocked
+      ansible.builtin.fail:
+        msg: >-
+          Blocked on {{ inventory_hostname }}: {{ pqc_remediation_result.detail }}.
+          Check that the listener read is the one this configuration serves and that a reload is not pending.
+          Nothing was changed.
+
+- name: Publish the result
+  ansible.builtin.include_tasks: publish.yml
+  vars:
+    _pqc_nx_outcome: >-
+      {{ 'already_applied' if not _pqc_nx_plan_before.changes
+         else ('applied' if (pqc_remediation_apply | bool and not ansible_check_mode) else 'planned') }}
