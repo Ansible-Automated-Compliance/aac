@@ -2,7 +2,7 @@
 # tasks file for gather_logging_config
 
 # =============================================================================
-# CIS 4.2.1.1 - ENSURE RSYSLOG IS INSTALLED
+# CIS 4.2.1.1 - RSYSLOG PACKAGE
 # =============================================================================
 
 - name: Check if rsyslog is installed
@@ -17,7 +17,7 @@
     rsyslog_version: "{{ rsyslog_installed_check.stdout if rsyslog_installed_check.rc == 0 else 'not installed' }}"
 
 # =============================================================================
-# CIS 4.2.1.2 - ENSURE RSYSLOG SERVICE IS ENABLED AND ACTIVE
+# CIS 4.2.1.2 - RSYSLOG SERVICE STATE
 # =============================================================================
 
 - name: Check rsyslog service status
@@ -32,7 +32,7 @@
     rsyslog_service_enabled: "{{ rsyslog_service_status.status.UnitFileState in ['enabled', 'enabled-runtime'] if rsyslog_service_status.status is defined else false }}"
 
 # =============================================================================
-# CIS 4.2.1.3 - ENSURE JOURNALD IS CONFIGURED TO SEND LOGS TO RSYSLOG
+# CIS 4.2.1.3 - JOURNALD FORWARDTOSYSLOG
 # =============================================================================
 
 - name: Read /etc/systemd/journald.conf
@@ -58,7 +58,7 @@
       {{ config }}
 
 # =============================================================================
-# CIS 4.2.1.4 - ENSURE RSYSLOG DEFAULT FILE PERMISSIONS ARE CONFIGURED
+# CIS 4.2.1.4 - RSYSLOG $FILECREATEMODE
 # =============================================================================
 
 - name: Read /etc/rsyslog.conf
@@ -84,7 +84,7 @@
       {{ mode }}
 
 # =============================================================================
-# CIS 4.2.1.5 - ENSURE LOGGING IS CONFIGURED (RSYSLOG RULES)
+# CIS 4.2.1.5 - RSYSLOG LOGGING RULES
 # =============================================================================
 
 - name: Parse rsyslog logging rules
@@ -101,7 +101,7 @@
       {{ rules }}
 
 # =============================================================================
-# CIS 4.2.1.6 - ENSURE RSYSLOG IS CONFIGURED TO SEND LOGS TO REMOTE LOG HOST
+# CIS 4.2.1.6 - REMOTE LOG HOST DIRECTIVES
 # =============================================================================
 
 - name: Check for remote logging configuration
@@ -150,7 +150,7 @@
       {{ remote_configs }}
 
 # =============================================================================
-# CIS 4.2.2.1 - ENSURE JOURNALD IS CONFIGURED TO COMPRESS LARGE LOG FILES
+# CIS 4.2.2.1 - JOURNALD COMPRESS
 # =============================================================================
 
 - name: Check journald Compress setting
@@ -158,7 +158,7 @@
     journald_compress_enabled: "{{ journald_config.get('Compress', 'yes') }}"
 
 # =============================================================================
-# CIS 4.2.2.2 - ENSURE JOURNALD IS CONFIGURED TO WRITE LOGS TO PERSISTENT DISK
+# CIS 4.2.2.2 - JOURNALD STORAGE
 # =============================================================================
 
 - name: Check journald Storage setting
@@ -166,7 +166,7 @@
     journald_storage: "{{ journald_config.get('Storage', 'auto') }}"
 
 # =============================================================================
-# CIS 4.2.2.3 - ENSURE JOURNALD SERVICE IS ACTIVE
+# CIS 4.2.2.3 - JOURNALD SERVICE STATE
 # =============================================================================
 
 - name: Check systemd-journald service status
