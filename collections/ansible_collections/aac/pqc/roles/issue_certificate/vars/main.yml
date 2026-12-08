@@ -1,0 +1,17 @@
+---
+# Derived names. Not for the operator to set.
+_pqc_providers: [acme, vault, local_ca]
+_pqc_plain_path: '^/[A-Za-z0-9._/@+-]+$'
+_pqc_key_new: "{{ pqc_cert_key_path }}.aac-new"
+_pqc_cert_new: "{{ pqc_cert_path }}.aac-new"
+_pqc_chain_new: "{{ pqc_cert_chain_path }}.aac-new"
+_pqc_backup_root: "{{ pqc_cert_backup_dir if (pqc_cert_backup_dir | length > 0) else ((pqc_cert_key_path | dirname) ~ '/.aac-pqc-backup') }}"
+_pqc_subject: "{{ {'CN': pqc_cert_common_name} | combine(pqc_cert_subject_extra) | aac.pqc.pqc_subject }}"
+_pqc_san: "{{ pqc_cert_san_dns | aac.pqc.pqc_san(pqc_cert_san_ip) }}"
+_pqc_listener: "{{ pqc_cert_listener_host }}:{{ pqc_cert_listener_port }}"
+# the files this run manages: live path, staged path, name in the backup
+_pqc_managed_files: >-
+  {{ [{'what': 'key', 'path': pqc_cert_key_path, 'staged': _pqc_key_new, 'backup': 'key.pem'},
+      {'what': 'certificate', 'path': pqc_cert_path, 'staged': _pqc_cert_new, 'backup': 'certificate.pem'}]
+     + ([{'what': 'chain', 'path': pqc_cert_chain_path, 'staged': _pqc_chain_new, 'backup': 'chain.pem'}]
+        if (pqc_cert_chain_path | length > 0) else []) }}

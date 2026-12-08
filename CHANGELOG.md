@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added — PQC remediation: a replacement certificate issued by the site's CA
+
+- New playbook `ansible/playbooks/pqc_issue_certificate.yml` and role `aac.pqc.issue_certificate`: replaces a TLS certificate on a managed Linux host with one issued by the site's own CA. The private key and the CSR are generated on the host with the `openssl` command (`pqc_cert_key_algorithm`: ML-DSA-44/65/87, or RSA / ECDSA when asked for by name); the key never leaves the host and every task that touches it is `no_log`. When the host's OpenSSL cannot generate the requested key (ML-DSA needs OpenSSL 3.5 or later) the job stops; no other algorithm is substituted.
+- **Provider interface**, `pqc_ca_provider`: `acme` (`community.crypto.acme_certificate`; `http-01`, `dns-01` through the operator's task file, or `no challenge`; external account binding), `vault` (HashiCorp Vault PKI `sign` / `sign-verbatim` over the HTTP API), `local_ca` (an operator-supplied CA key on a designated CA host, signed with `openssl x509 -req` so an ML-DSA CA works; the passphrase goes to `openssl` on standard input). An unknown provider fails the play.
+- **Install with a backup**: the chain is verified against the operator's trust anchor and the certificate against the host's key before a live file is touched; then backup, rename into place, the service's own configuration test, reload, and the listener read back over the network. Any failure restores the previous pair and reloads. `--check` reports the plan, generates no key and contacts no CA.
+- **Evidence**: the record of what was replaced (subject, old and new serial, key and signature algorithm, issuer, provider, not-after) is the host fact and job statistic `pqc_certificate_issuance`. It is not written to the database: there is no role that stores remediation evidence. The change reaches `compliance_results` through the next PQC Readiness assessment. The role makes no compliance decision.
+- **What was run**: `local_ca` only, by `tests/pqc_issuance/` on a development machine with OpenSSL 3.6.2 (the role through `ansible-playbook`, local connection, an `openssl s_server` as the service), including an ML-DSA-65 CA signing an ML-DSA-65 CSR, rollback and check mode. **`acme` and `vault` are written from documentation and have not been run against a CA; nothing has run as an AAP job or against a managed host, and no job template is seeded yet.** Doc: `docs/frameworks/PQC_CERTIFICATE_ISSUANCE.md` v1.0 (provider table, what each CA documents about ACME and ML-DSA), linked from `docs/frameworks/PQC_READINESS.md` v1.2.
+- `aac-compliance-ee` lists `community.crypto` (the `acme` provider). An image built before this change must be rebuilt before that provider can be used. `aac.pqc` collection 1.1.0.
+
 ### Fixed — the PQC mapper tests run on ansible-core 2.19 and later
 
 - The test harness templated the mapper's task file without marking it trusted, so on ansible-core 2.19 (what CI installs) 55 tests failed. The harness marks the repository's own task text as a trusted template, and the "marked unsafe" checks accept both the 2.18 and the 2.19 mechanism.

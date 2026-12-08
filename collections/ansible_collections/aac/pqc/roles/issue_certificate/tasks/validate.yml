@@ -1,0 +1,114 @@
+---
+# Everything here is a refusal with a reason. Nothing is read from or written to a host.
+
+- name: Refuse an unknown provider
+  ansible.builtin.assert:
+    that: pqc_ca_provider in _pqc_providers
+    fail_msg: >-
+      pqc_ca_provider must be one of {{ _pqc_providers | join(', ') }}, got '{{ pqc_ca_provider }}'.
+      Nothing was changed.
+    quiet: true
+
+- name: Refuse a key algorithm this role does not generate
+  ansible.builtin.set_fact:
+    _pqc_key_spec: "{{ pqc_cert_key_algorithm | aac.pqc.pqc_key_spec }}"
+
+- name: Refuse missing or unsafe file names
+  ansible.builtin.assert:
+    that:
+      - pqc_cert_path is match(_pqc_plain_path)
+      - pqc_cert_key_path is match(_pqc_plain_path)
+      - pqc_cert_path != pqc_cert_key_path
+      - (pqc_cert_chain_path | length == 0) or (pqc_cert_chain_path is match(_pqc_plain_path))
+      - (pqc_cert_chain_path | length == 0) or (pqc_cert_chain_path not in [pqc_cert_path, pqc_cert_key_path])
+      - _pqc_backup_root is match(_pqc_plain_path)
+      - pqc_cert_openssl_bin is match('^[A-Za-z0-9._/-]+$')
+      - (pqc_cert_owner ~ pqc_cert_group ~ pqc_cert_key_owner ~ pqc_cert_key_group) is match('^[A-Za-z0-9._-]+$')
+      - (pqc_cert_mode | string) is match('^0[0-7]{3}$')
+      - (pqc_cert_key_mode | string) is match('^0[0-7]00$')
+    fail_msg: >-
+      pqc_cert_path and pqc_cert_key_path are required absolute paths made of plain characters and must differ;
+      owners and groups are plain names; the key mode gives group and others no access.
+    quiet: true
+
+- name: Refuse a request without exactly one trust anchor
+  ansible.builtin.assert:
+    that:
+      - ((pqc_cert_trust_anchor_path | length > 0) | int) + ((pqc_cert_trust_anchor_content | length > 0) | int) == 1
+      - (pqc_cert_trust_anchor_path | length == 0) or (pqc_cert_trust_anchor_path is match(_pqc_plain_path))
+    fail_msg: >-
+      Set exactly one of pqc_cert_trust_anchor_path (a PEM file on the host) or pqc_cert_trust_anchor_content.
+      The issued chain is verified against it before anything is installed.
+    quiet: true
+
+- name: Refuse a request that cannot be read back or reloaded safely
+  ansible.builtin.assert:
+    that:
+      - (pqc_cert_listener_port | string) is match('^[0-9]{1,5}$')
+      - (pqc_cert_listener_port | int) >= 1
+      - (pqc_cert_listener_port | int) <= 65535
+      - pqc_cert_listener_host is match('^[A-Za-z0-9._:\[\]-]+$')
+      - pqc_cert_listener_sni is match('^[A-Za-z0-9.*-]+$')
+      - pqc_cert_listener_starttls in ['', 'smtp', 'imap', 'pop3', 'ldap', 'postgres', 'mysql', 'ftp', 'xmpp']
+      - (pqc_cert_service_name | length == 0) or (pqc_cert_service_name is match('^[A-Za-z0-9@._-]+$'))
+      - pqc_cert_service_action in ['reloaded', 'restarted']
+      - (pqc_cert_service_name | length > 0) or (pqc_cert_reload_command | length > 0)
+      - pqc_cert_service_config_test is not string
+      - pqc_cert_reload_command is not string
+    fail_msg: >-
+      pqc_cert_listener_port (1-65535) is required: the role confirms over the network that the listener
+      serves the new certificate. Give pqc_cert_service_name (a systemd unit) or pqc_cert_reload_command (an
+      argv list); pqc_cert_service_config_test is an argv list.
+    quiet: true
+
+- name: Refuse an incomplete acme request
+  ansible.builtin.assert:
+    that:
+      - pqc_acme_directory is match('^https://[^\s]+$')
+      - ((pqc_acme_account_key_src | length > 0) | int) + ((pqc_acme_account_key_content | length > 0) | int) == 1
+      - pqc_acme_challenge in ['http-01', 'dns-01', 'no challenge']
+      - (pqc_acme_challenge != 'http-01') or (pqc_acme_http01_webroot is match(_pqc_plain_path))
+      - (pqc_acme_challenge != 'dns-01') or (pqc_acme_dns01_tasks | length > 0)
+      - ((pqc_acme_eab_kid | length > 0) | int) == ((pqc_acme_eab_key | length > 0) | int)
+      - pqc_acme_eab_alg in ['HS256', 'HS384', 'HS512']
+    fail_msg: >-
+      The acme provider needs pqc_acme_directory (https), exactly one of pqc_acme_account_key_src or
+      pqc_acme_account_key_content, and pqc_acme_challenge http-01 (with pqc_acme_http01_webroot), dns-01
+      (with pqc_acme_dns01_tasks) or 'no challenge'. tls-alpn-01 is not offered: it needs the listener
+      itself. pqc_acme_eab_kid and pqc_acme_eab_key are given together or not at all.
+    quiet: true
+  when: pqc_ca_provider == 'acme'
+
+- name: Refuse an incomplete vault request
+  ansible.builtin.assert:
+    that:
+      - pqc_vault_addr is match('^https://[^\s/]+(/[^\s]*)?$')
+      - pqc_vault_mount is match('^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$')
+      - pqc_vault_endpoint in ['sign', 'sign-verbatim']
+      - (pqc_vault_role | length == 0) or (pqc_vault_role is match('^[A-Za-z0-9._-]+$'))
+      - (pqc_vault_endpoint != 'sign') or (pqc_vault_role | length > 0)
+      - pqc_vault_token | length > 0
+    fail_msg: >-
+      The vault provider needs pqc_vault_addr (https), pqc_vault_mount, pqc_vault_endpoint (sign or
+      sign-verbatim), pqc_vault_role (required for sign) and pqc_vault_token from an AAP credential or
+      the vault.
+    quiet: true
+  when: pqc_ca_provider == 'vault'
+
+- name: Refuse an incomplete local_ca request
+  ansible.builtin.assert:
+    that:
+      - pqc_local_ca_host | length > 0
+      - pqc_local_ca_host in hostvars
+      - pqc_local_ca_cert_path is match(_pqc_plain_path)
+      - pqc_local_ca_key_path is match(_pqc_plain_path)
+      - (pqc_local_ca_chain_path | length == 0) or (pqc_local_ca_chain_path is match(_pqc_plain_path))
+      - (pqc_local_ca_days | string) is match('^[0-9]{1,5}$')
+      - (pqc_local_ca_days | int) >= 1
+      - pqc_local_ca_digest is match('^[a-z0-9-]*$')
+      - pqc_local_ca_openssl_bin is match('^[A-Za-z0-9._/-]+$')
+    fail_msg: >-
+      The local_ca provider needs pqc_local_ca_host (a host in the inventory), pqc_local_ca_cert_path and
+      pqc_local_ca_key_path (files on that host) and pqc_local_ca_days.
+    quiet: true
+  when: pqc_ca_provider == 'local_ca'
