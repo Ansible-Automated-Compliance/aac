@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed — stored results carried no policy fingerprint
+
+- **The fingerprint of the loaded policy set was never taken from OPA.** `resolve_evidence_provenance.yml` tested `skipped | default(true)` on the request that lists the policies; a task that ran has no `skipped` key, so every successful request was read as skipped. `policy_sha` then came from a digest of the checkout's `.rego` files, which an AAP project checkout does not have, and results were stored with no fingerprint (28 of 31 on one site). The test is now on what came back.
+- **The digest of no files is no longer stored as a fingerprint.** With no `.rego` file in the checkout the fallback printed the SHA-256 of empty input (`e3b0c442…`). It now prints nothing and the source is `none`.
+- **The request for the policy list has two minutes, where it had fifteen seconds.** The list is 10 to 30 MB with a few hundred policies.
+- **When the policy list does not arrive, the result is stored with no fingerprint and a warning.** A value that was not checked against the live set is never stored in its place.
+- **Opt-in for large estates: `aac_policy_fingerprint_live: false`.** "AAC - Load OPA Policies" records the fingerprint of what it loaded as a small OPA data document (`aac_policy_set`: digest, policy count, time, project commit), computed the same way as the live read, and withdraws it before it changes the store, so a load that stops half-way leaves none. With the opt-in an assessment reads that record in one short request and labels the source `loader_record:…`. It is a record, not a verification: anyone who can write to OPA can write it, and a policy put in by hand after a load is not in it.
+- The job output names the source (`policy_src`): `opa_loaded_set:…`, `loader_record:…`, `checkout_rego_files` or `none`. The source is printed, not stored with the result.
+- `tests/test_policy_fingerprint.py` runs the task file against a stand-in OPA.
+
 ### Added — waivers carry a mitigation and can be held to site rules
 
 - Waiver entries may carry `mitigation` and `evidence_ref`. New `waiver_settings` in `ansible/vars/waivers.yml` (`required_fields`, `max_ttl_days`, `expiring_within_days`) is loaded by "AAC - Load OPA Policies" with the entries. A waiver that matches a finding but breaks a rule is refused: the finding stays a violation and the stored row lists it in `metadata.waivers_refused`. Waivers close to expiry are listed in `metadata.waivers_expiring_soon`. Reference: `docs/operations/WAIVERS.md`. The rules take effect with a policy library that includes them (rego library after 2026-11-19); the shipped default applies none.
