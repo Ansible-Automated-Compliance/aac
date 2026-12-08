@@ -27,12 +27,13 @@ ansible_playbook = shutil.which("ansible-playbook")
 class _Opa(BaseHTTPRequestHandler):
     record = None
     seen = []
+    list_fails = False
 
     def do_GET(self):
         type(self).seen.append(self.path)
         if self.path == "/v1/data/aac_policy_set":
             body = {"result": type(self).record} if type(self).record is not None else {}
-        elif self.path == "/v1/policies":
+        elif self.path == "/v1/policies" and not type(self).list_fails:
             body = {"result": POLICIES}
         else:
             self.send_response(404)
@@ -52,7 +53,7 @@ class _Opa(BaseHTTPRequestHandler):
 @pytest.fixture
 def opa():
     server = HTTPServer(("127.0.0.1", 0), _Opa)
-    _Opa.record, _Opa.seen = None, []
+    _Opa.record, _Opa.seen, _Opa.list_fails = None, [], False
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield "http://127.0.0.1:%d" % server.server_port
@@ -79,12 +80,30 @@ def _resolve(tmp_path, url, extra=None):
 needs_ansible = pytest.mark.skipif(ansible_playbook is None, reason="ansible filter plugins unavailable")
 
 
+RECORD = {"sha256": RECORD_SHA, "policies": "2", "recorded_at": "2026-12-07T00:00:00Z"}
+
+
 @needs_ansible
-def test_the_recorded_fingerprint_is_used_and_the_full_list_is_not_read(tmp_path, opa):
-    _Opa.record = {"sha256": RECORD_SHA, "policies": "2", "recorded_at": "2026-12-07T00:00:00Z"}
+def test_the_live_set_is_fingerprinted_even_when_a_record_exists(tmp_path, opa):
+    """The record must not stand in for the live digest when the live digest is available."""
+    _Opa.record = dict(RECORD)
+    sha, source = _resolve(tmp_path, opa)
+    assert sha != RECORD_SHA and source == "opa_loaded_set:2_policies"
+
+
+@needs_ansible
+def test_the_record_is_used_and_labelled_when_the_list_does_not_arrive(tmp_path, opa):
+    _Opa.record, _Opa.list_fails = dict(RECORD), True
     sha, source = _resolve(tmp_path, opa)
     assert sha == RECORD_SHA
     assert source == "loader_record:2_policies@2026-12-07T00:00:00Z"
+
+
+@needs_ansible
+def test_a_site_can_accept_the_record_without_reading_the_list(tmp_path, opa):
+    _Opa.record = dict(RECORD)
+    sha, source = _resolve(tmp_path, opa, {"aac_policy_fingerprint_live": False})
+    assert sha == RECORD_SHA and source.startswith("loader_record:")
     assert "/v1/policies" not in _Opa.seen
 
 
@@ -99,16 +118,9 @@ def test_without_a_record_the_loaded_set_is_fingerprinted(tmp_path, opa):
 @needs_ansible
 @pytest.mark.parametrize("record", [{"sha256": "not-a-digest"}, {"policies": "2"}, "text", []])
 def test_a_malformed_record_is_not_trusted(tmp_path, opa, record):
-    _Opa.record = record
+    _Opa.record, _Opa.list_fails = record, True
     sha, source = _resolve(tmp_path, opa)
-    assert source == "opa_loaded_set:2_policies" and re.fullmatch(r"[0-9a-f]{64}", sha)
-
-
-@needs_ansible
-def test_the_live_read_can_be_forced(tmp_path, opa):
-    _Opa.record = {"sha256": RECORD_SHA, "policies": "2", "recorded_at": "2026-12-07T00:00:00Z"}
-    sha, source = _resolve(tmp_path, opa, {"aac_policy_fingerprint_live": True})
-    assert sha != RECORD_SHA and source == "opa_loaded_set:2_policies"
+    assert sha == "" and source == "none"
 
 
 def test_loader_and_resolver_use_the_same_digest():
