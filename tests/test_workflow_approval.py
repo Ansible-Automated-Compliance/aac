@@ -62,7 +62,7 @@ def test_approved():
     assert wa.verdict(nodes, ME, WF, [approval(102)]) == {
         "approved_by": "approver.one", "approved_at": "2026-12-07T10:00:00.000000Z",
         "approval_ref": "workflow_job 900; workflow_approval 102",
-        "approval_ids": [102], "workflow_job_id": 900}
+        "approval_ids": [102], "workflow_job_id": 900, "node_job_ids": [101, 102, 103]}
 
 
 @pytest.mark.parametrize("record,word", [
@@ -242,6 +242,36 @@ def test_identity_comes_from_the_jobs_own_record():
 def test_identity_fails_on_disagreement_or_a_job_that_is_not_a_running_workflow_node(job, job_id, claimed_job, claimed_wf, word):
     with pytest.raises(wa.ApprovalError, match=word):
         wa.identity(job, job_id, claimed_job, claimed_wf)
+
+
+def test_opener_stores_only_what_the_controller_says():
+    assert wa.opener(job_record(job_id=101), "101") == {
+        "job_id": 101, "workflow_job_id": WF, "note": "from the controller's record"}
+    assert wa.opener(job_record(job_id=101), 101, claimed_job_id=101, claimed_workflow_job_id=str(WF))["workflow_job_id"] == WF
+    # a job no workflow owns: the job is stored, the workflow is not
+    alone = wa.opener(job_record(job_id=101, workflow=None), 101)
+    assert (alone["job_id"], alone["workflow_job_id"]) == (101, None)
+
+
+@pytest.mark.parametrize("job,job_id", [
+    (None, 101), ({}, 101), (job_record(job_id=999), 101),           # not this job's record
+    (job_record(job_id=101, status="successful"), 101),               # not running
+    (job_record(job_id=101), ""), (job_record(job_id=101), "x"),      # no job environment
+])
+def test_opener_stores_nothing_when_the_record_cannot_be_used(job, job_id):
+    # even with a claim: a claimed value is never stored
+    out = wa.opener(job, job_id, claimed_workflow_job_id=WF)
+    assert (out["job_id"], out["workflow_job_id"]) == (None, None)
+
+
+@pytest.mark.parametrize("job,claimed_job,claimed_wf", [
+    (job_record(job_id=101), None, 901),
+    (job_record(job_id=101), 555, None),
+    (job_record(job_id=101, workflow=None), None, WF),    # claims a workflow the record does not have
+])
+def test_opener_refuses_a_claim_that_disagrees_with_the_record(job, claimed_job, claimed_wf):
+    with pytest.raises(wa.ApprovalError, match="disagrees"):
+        wa.opener(job, 101, claimed_job, claimed_wf)
 
 
 def _cli(mode, payload):

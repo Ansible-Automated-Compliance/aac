@@ -1350,7 +1350,9 @@ record that gates this job
 `summary_fields.approved_or_denied_by`). A denied, timed-out, pending, canceled or missing approval
 records nothing and fails the node. The approval is written only on the record the same workflow
 job opened (`patch_ticket_id`, checked against the `workflow_job_id` the open step stores), and one
-approval is recorded on at most one record. The job needs the "AAP Token (extra_vars)" credential.
+approval is recorded on at most one record. The approve node and the open node both need the
+"AAP Token (extra_vars)" credential: without it the open step works as before but stores no
+workflow job, and such a record cannot be approved.
 `approval_source: orchestrator` is declared and refused, like the unimplemented providers.
 Reference and test status: [ServiceNow and the PQC path](integration/SERVICENOW_PQC_CMDB.md#recording-the-approval).
 This action has not run as an AAP job; workflows that do not call it behave as before.

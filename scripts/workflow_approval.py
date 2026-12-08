@@ -11,12 +11,16 @@ Pure Python, standard library only, no network (tests/test_workflow_approval.py)
     workflow_approval.py identity < {"job": {...}, "job_id": N,
                                      "claimed_job_id": .., "claimed_workflow_job_id": ..}
         -> {"job_id": N, "workflow_job_id": W}   from the job's own record
+    workflow_approval.py opener   < same input as identity
+        -> {"job_id": N|null, "workflow_job_id": W|null, "note": ...}
+           for the step that OPENS a record: nulls when the record cannot be
+           used or no workflow owns the job; fails only on a disagreeing claim
     workflow_approval.py walk     < {"nodes": [...], "job_id": N}
         -> {"approval_job_ids": [...]}       the approvals that gate job N
     workflow_approval.py verdict  < {"nodes": [...], "job_id": N,
                                      "workflow_job_id": W, "approvals": [...]}
         -> {"approved_by", "approved_at", "approval_ref", "approval_ids",
-            "workflow_job_id"}
+            "workflow_job_id", "node_job_ids"}
 
 Exit 2 with the reason on stderr when there is no valid approval. Nothing is
 then recorded.
@@ -106,6 +110,34 @@ def identity(job, job_id, claimed_job_id=None, claimed_workflow_job_id=None):
         if claimed is not None and str(claimed).strip() != str(actual):
             raise ApprovalError("%s (%s) disagrees with the controller's record (%s)" % (what, claimed, actual))
     return {"job_id": job_id, "workflow_job_id": workflow}
+
+
+def opener(job, job_id, claimed_job_id=None, claimed_workflow_job_id=None):
+    """What the open step may store: this job and its workflow job, or nulls.
+
+    Nothing claimed is ever stored. A claim that disagrees with a usable
+    record fails; a record that cannot be used stores nulls.
+    """
+    nothing = {"job_id": None, "workflow_job_id": None}
+    try:
+        job_id = _int(job_id, "the job id of the job environment")
+    except ApprovalError:
+        return dict(nothing, note="no job id in the job environment")
+    if not isinstance(job, dict) or isinstance(job.get("id"), bool) or job.get("id") != job_id:
+        return dict(nothing, note="the controller did not return the record of job %s" % job_id)
+    if job.get("status") != "running":
+        return dict(nothing, note="job %s is not running on the controller" % job_id)
+    summary = job.get("summary_fields")
+    source = summary.get("source_workflow_job") if isinstance(summary, dict) else None
+    workflow = source.get("id") if isinstance(source, dict) else None
+    if isinstance(workflow, bool) or not isinstance(workflow, int):
+        workflow = None
+    for claimed, actual, what in ((claimed_job_id, job_id, "awx_job_id"),
+                                  (claimed_workflow_job_id, workflow, "awx_workflow_job_id")):
+        if claimed is not None and str(claimed).strip() != str(actual):
+            raise ApprovalError("%s (%s) disagrees with the controller's record (%s)" % (what, claimed, actual))
+    note = "from the controller's record" if workflow is not None else "job %s is not owned by a workflow job" % job_id
+    return {"job_id": job_id, "workflow_job_id": workflow, "note": note}
 
 
 def gating_approvals(nodes, job_id):
@@ -208,12 +240,13 @@ def verdict(nodes, job_id, workflow_job_id, approvals):
         % (workflow_job_id, ", ".join(str(i) for i in wanted)),
         "approval_ids": wanted,
         "workflow_job_id": workflow_job_id,
+        "node_job_ids": sorted(n["job"] for n in nodes if isinstance(n.get("job"), int) and not isinstance(n["job"], bool)),
     }
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=("identity", "walk", "verdict"))
+    parser.add_argument("mode", choices=("identity", "opener", "walk", "verdict"))
     args = parser.parse_args(argv)
     try:
         payload = json.load(sys.stdin)
@@ -222,6 +255,9 @@ def main(argv=None):
         if args.mode == "identity":
             result = identity(payload.get("job"), payload.get("job_id"), payload.get("claimed_job_id"),
                               payload.get("claimed_workflow_job_id"))
+        elif args.mode == "opener":
+            result = opener(payload.get("job"), payload.get("job_id"), payload.get("claimed_job_id"),
+                            payload.get("claimed_workflow_job_id"))
         elif args.mode == "walk":
             result = walk(payload.get("nodes"), payload.get("job_id"))
         else:

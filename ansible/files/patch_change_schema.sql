@@ -28,6 +28,9 @@ ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_ids    bigint[];
 -- The workflow job the record was opened in. An approval is only recorded on a
 -- record opened by the workflow job whose approval was read.
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS workflow_job_id bigint;
+-- The job that opened the record, from the controller's record of that job.
+-- NULL when the open step had no token: such a record cannot be approved.
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS opened_by_job_id bigint;
 
 -- One approval is recorded on at most one change record. The approve statement
 -- also refuses an approval id that any other record already carries.

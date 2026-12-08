@@ -146,6 +146,8 @@ if verb == 'UPDATE' and 'ids' in args:
     rows = [r for r in rows if r.get('status') == 'open' and r.get('phase') == 'opened']
     if any(ids & set(r.get('approval_ids') or []) for r in everything):
         rows = []
+    jobs = set(int(i) for i in str(args.get('jobs', '')).split(',') if i)
+    rows = [r for r in rows if r.get('opened_by_job_id') in jobs]
 m.exit_json(changed=False, query_result=rows, rowcount=len(rows))
 """
 
@@ -462,13 +464,14 @@ def test_the_only_writer_of_the_approval_marker_reads_it_from_the_controller():
     assert sql.count("phase           = 'approved'") == 1 and "approval_source = 'aap_workflow'" in sql
     args = write["community.postgresql.postgresql_query"]["named_args"]
     # who and when come from the verdict computed from the controller's records
-    for key in ("by", "at", "ref", "wf"):
+    for key in ("by", "at", "ref", "wf", "jobs", "ids"):
         assert args[key].startswith("{{ (_chg_verdict.stdout | from_json).")
     assert "(_chg_verdict.stdout | from_json).approval_ids" in args["ids"]
     # bound to the ticket the workflow opened, and one approval on one ticket
     assert args["id"] == "{{ patch_ticket_id | int }}"
     for clause in ("WHERE id = %(id)s", "AND hostname = %(host)s", "AND incident_type = %(kind)s",
                    "AND status = 'open'", "AND phase = 'opened'", "AND workflow_job_id = %(wf)s",
+                   "AND opened_by_job_id = ANY (string_to_array(%(jobs)s::text, ',')::bigint[])",
                    "AND NOT EXISTS", "used.approval_ids && string_to_array(%(ids)s::text, ',')::bigint[]"):
         assert clause in sql
     assert "ORDER BY" not in sql and "LIMIT" not in sql
@@ -521,17 +524,26 @@ def test_approve_phase_token_and_controller_handling():
     text = CHANGE.read_text()
     assert not re.search(r"method:\s*(POST|PATCH|PUT|DELETE)", text)
     assert "/approve/" not in text and "/deny/" not in text
-    # reserved names are refused first; https is required before the first request
+    # reserved names are refused before anything is read, for open and approve;
+    # https is required before the first request
     names = [t["name"] for t in block]
-    assert names[0].startswith("Refuse launch variables")
-    guard = block[0]["ansible.builtin.assert"]["that"]
-    registered = {t["register"] for t in block if "register" in t} | set(block[2]["ansible.builtin.set_fact"])
+    tasks = yaml.safe_load(CHANGE.read_text())[0]["tasks"]
+    top = [t["name"] for t in tasks]
+    guard_task = tasks[top.index("Refuse launch variables that would stand in for what is read from the controller")]
+    resolve = tasks[top.index("Resolve the controller address")]
+    assert guard_task["when"] == resolve["when"] == "change_action in ['open', 'approve']"
+    assert top.index(guard_task["name"]) < top.index(resolve["name"]) \
+        < top.index("Read the opening job's own record from the controller (GET)") \
+        < top.index("Record the approval from the AAP workflow approval record")
+    guard = guard_task["ansible.builtin.assert"]["that"]
+    registered = {t["register"] for t in block + tasks if t.get("register", "").startswith("_chg")} \
+        | set(resolve["ansible.builtin.set_fact"])
     assert registered == {g.split(" ")[0] for g in guard}
     https = next(t for t in block if t["name"] == "Require an HTTPS controller address")
     assert any("^https://" in rule for rule in https["ansible.builtin.assert"]["that"])
     assert names.index(https["name"]) < names.index("Read the nodes of this workflow job (GET)")
     # verification can only be turned off in the site configuration file
-    verify = block[2]["ansible.builtin.set_fact"]["_chg_verify"]
+    verify = resolve["ansible.builtin.set_fact"]["_chg_verify"]
     assert "site_config.yml" in verify and "default(true)" in verify and "aap_validate_certs" not in verify
 
 
@@ -552,10 +564,21 @@ def test_open_and_close_are_unchanged_by_the_approve_phase():
             assert "change_action == 'approve'" in when
     text = CHANGE.read_text()
     assert "'open', NULLIF(%(cve)s, ''), %(prov)s, NULL, 'opened'," in text
-    assert "NULLIF(%(wf)s, '0')::bigint)" in text
+    assert "NULLIF(%(wf)s, '')::bigint, NULLIF(%(ojob)s, '')::bigint)" in text
+    # open stores only what the controller's record says, never the claimed variable
+    play_tasks = yaml.safe_load(CHANGE.read_text())[0]["tasks"]
+    insert = next(t for t in play_tasks if t["name"] == "Open the change record")
+    named = insert["community.postgresql.postgresql_query"]["named_args"]
+    for key in ("wf", "ojob"):
+        assert "_chg_opener.stdout" in named[key] and "awx_" not in named[key]
+    read = next(t for t in play_tasks if t["name"] == "Read the opening job's own record from the controller (GET)")
+    assert read["no_log"] is True and read["failed_when"] is False
+    assert read["ansible.builtin.uri"]["method"] == "GET"
+    assert "(aap_token | default('', true)) | length > 0" in read["when"]
     assert "WHERE hostname = %(host)s AND status = 'open'\n                    AND incident_type = %(kind)s\n" in text
     schema = (ROOT / "ansible/files/patch_change_schema.sql").read_text()
-    for column in ("approved_by", "approved_at", "approval_source", "approval_ref", "approval_ids", "workflow_job_id"):
+    for column in ("approved_by", "approved_at", "approval_source", "approval_ref", "approval_ids", "workflow_job_id",
+                   "opened_by_job_id"):
         assert re.search(r"ADD COLUMN IF NOT EXISTS %s\s" % column, schema)
 
 
@@ -572,7 +595,7 @@ class Controller:
     Serves one workflow job's nodes and one approval, GET only, and records
     every request."""
 
-    def __init__(self, tmp_path, approval, job_status="running", job_workflow=900):
+    def __init__(self, tmp_path, approval, job_status="running", job_workflow=900, job_id=103):
         import http.server
         import ssl
         import threading
@@ -584,10 +607,10 @@ class Controller:
             _wf_node(1, 101, success=[2]),
             _wf_node(2, 102, kind="workflow_approval", status=approval["status"], success=[3]),
             _wf_node(3, 103, status="running")]}
-        job = {"id": 103, "status": job_status, "summary_fields": {}}
+        job = {"id": job_id, "status": job_status, "summary_fields": {}}
         if job_workflow:
             job["summary_fields"]["source_workflow_job"] = {"id": job_workflow}
-        routes = {"/api/controller/v2/jobs/103/": job,
+        routes = {"/api/controller/v2/jobs/%d/" % job_id: job,
                   "/api/controller/v2/workflow_jobs/%s/workflow_nodes/?page_size=200" % job_workflow: nodes,
                   "/api/controller/v2/workflow_approvals/102/": approval}
         seen = self.seen = []
@@ -630,7 +653,7 @@ APPROVE = {"action": "approve", "kind": "pqc_change", "target_hostname": "h1.inv
 
 def _ticket(**over):
     return dict({"id": 42, "hostname": "h1.invalid", "incident_type": "pqc_change", "status": "open",
-                 "phase": "opened", "workflow_job_id": 900, "approval_ids": None,
+                 "phase": "opened", "workflow_job_id": 900, "opened_by_job_id": 101, "approval_ids": None,
                  "approved_by": "from-db", "approved_at": "t", "approval_ref": "r"}, **over)
 needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")
 
@@ -663,7 +686,8 @@ def test_approve_phase_records_the_controllers_approval(tree):
     assert out.returncode == 0, out.stdout[-1500:]
     assert [w["named_args"] for w in writes] == [{
         "id": "42", "host": "h1.invalid", "kind": "pqc_change", "wf": "900", "by": "approver.one",
-        "at": "2026-12-07T10:00:00Z", "ref": "workflow_job 900; workflow_approval 102", "ids": "102"}]
+        "at": "2026-12-07T10:00:00Z", "ref": "workflow_job 900; workflow_approval 102", "ids": "102",
+        "jobs": "101,102,103"}]
     assert [(m, a) for m, _p, a in controller.seen] == [("GET", "Bearer constructed-token")] * 3
     assert [p for _m, p, _a in controller.seen][0] == "/api/controller/v2/jobs/103/"
     assert "constructed-token" not in out.stdout and "constructed-token" not in out.stderr
@@ -754,6 +778,8 @@ BINDING_CASES = [
     ({"job_workflow": 901}, {}, [_ticket()], "approval read from workflow 901; the ticket was opened by 900"),
     ({}, {}, [_ticket(workflow_job_id=901)], "ticket opened by a different workflow"),
     ({}, {}, [_ticket(workflow_job_id=None)], "ticket opened outside a workflow"),
+    ({}, {}, [_ticket(opened_by_job_id=555)], "the ticket's opening job is not a node of the approving workflow"),
+    ({}, {}, [_ticket(opened_by_job_id=None)], "ticket opened without a token: no opening job on record"),
     ({}, {}, [_ticket(), _ticket(id=7, hostname="h2.invalid", phase="approved", approval_ids=[102])],
      "the same approval is already recorded on another ticket"),
     ({}, {"awx_workflow_job_id": 901}, [_ticket()], "variable disagrees with the API"),
@@ -794,19 +820,78 @@ def test_agreeing_awx_variables_are_accepted(tree):
     assert _recorded(out, writes)
 
 
-@needs_ansible
-def test_open_stores_the_workflow_job_on_the_ticket(tree):
-    tree.site(SITE)
+OPEN = {"action": "open", "kind": "pqc_change", "target_hostname": "h1.invalid", "compliance_db_password": "constructed"}
+
+
+def _run_open(tree, extra, controller_url="", job_id="101"):
+    tree.site(dict(SITE, aac_validate_certs=False))
     stored = tree.tmp / "t.json"
     stored.write_text(json.dumps({"rows": [_ticket()]}))
-    base = {"action": "open", "kind": "pqc_change", "target_hostname": "h1.invalid", "compliance_db_password": "constructed"}
-    for extra, want in (({"awx_workflow_job_id": 900}, "900"), ({}, "0"), ({"awx_workflow_job_id": "9; x"}, "0")):
-        tree.pg_calls.write_text("")
-        out = tree.run(tree.root / "ansible/playbooks/patch_change_record.yml", dict(base, **extra),
-                       STUB_PG_ROWS=str(stored), STUB_PG_LOG_SQL="1")
-        assert out.returncode == 0, out.stdout[-1200:]
-        insert = [json.loads(l) for l in tree.pg_calls.read_text().splitlines() if json.loads(l)["verb"] == "INSERT"]
-        assert len(insert) == 1 and insert[0]["named_args"]["wf"] == want and insert[0]["named_args"]["kind"] == "pqc_change"
+    tree.pg_calls.write_text("")
+    out = tree.run(tree.root / "ansible/playbooks/patch_change_record.yml", dict(OPEN, **extra),
+                   STUB_PG_ROWS=str(stored), STUB_PG_LOG_SQL="1", CONTROLLER_HOST=controller_url, AWX_HOST="",
+                   JOB_ID=job_id)
+    inserts = [json.loads(l)["named_args"] for l in tree.pg_calls.read_text().splitlines()
+               if json.loads(l)["verb"] == "INSERT"]
+    return out, inserts
+
+
+@needs_ansible
+@needs_openssl
+def test_open_stores_the_workflow_and_opening_job_from_the_controller(tree):
+    controller = Controller(tree.tmp, _approval_record(), job_id=101)
+    try:
+        # the platform value is stored, with or without an agreeing claim
+        for extra in ({"aap_token": "constructed-token"},
+                      {"aap_token": "constructed-token", "awx_workflow_job_id": 900, "awx_job_id": 101}):
+            out, inserts = _run_open(tree, extra, controller.url)
+            assert out.returncode == 0, out.stdout[-1200:]
+            assert len(inserts) == 1 and (inserts[0]["wf"], inserts[0]["ojob"]) == ("900", "101")
+        assert all(m == "GET" for m, _p, _a in controller.seen)
+        assert "constructed-token" not in out.stdout
+        # a disagreeing claim is refused and nothing is opened
+        for claim in ({"awx_workflow_job_id": 901}, {"awx_job_id": 555}):
+            out, inserts = _run_open(tree, dict({"aap_token": "constructed-token"}, **claim), controller.url)
+            assert out.returncode != 0 and inserts == []
+    finally:
+        controller.close()
+
+
+@needs_ansible
+@needs_openssl
+def test_open_stores_null_workflow_for_a_job_no_workflow_owns(tree):
+    controller = Controller(tree.tmp, _approval_record(), job_id=101, job_workflow=None)
+    try:
+        out, inserts = _run_open(tree, {"aap_token": "constructed-token"}, controller.url)
+    finally:
+        controller.close()
+    assert out.returncode == 0 and (inserts[0]["wf"], inserts[0]["ojob"]) == ("", "101")
+
+
+@needs_ansible
+@pytest.mark.parametrize("extra,controller_url,job_id", [
+    # no token: nothing is read; the claimed value is NOT stored
+    ({"awx_workflow_job_id": 900, "awx_job_id": 101}, "https://controller.invalid", "101"),
+    ({}, "", ""),                                                           # as the existing patch workflow runs today
+    # token but no job environment, or no usable controller address
+    ({"aap_token": "constructed-token", "awx_workflow_job_id": 900}, "https://controller.invalid", ""),
+    ({"aap_token": "constructed-token", "awx_workflow_job_id": 900}, "http://controller.invalid", "101"),
+    ({"aap_token": "constructed-token", "awx_workflow_job_id": 900}, "", "101"),
+    # token and address, controller unreachable: open still works, nothing is stored
+    ({"aap_token": "constructed-token", "awx_workflow_job_id": 900}, "https://127.0.0.1:1", "101"),
+])
+def test_open_without_a_platform_read_works_as_before_and_stores_null(tree, extra, controller_url, job_id):
+    out, inserts = _run_open(tree, extra, controller_url, job_id)
+    assert out.returncode == 0, out.stdout[-1200:]
+    assert len(inserts) == 1 and (inserts[0]["wf"], inserts[0]["ojob"]) == ("", "")
+    assert inserts[0]["kind"] == "pqc_change" and inserts[0]["host"] == "h1.invalid"
+
+
+@needs_ansible
+def test_open_refuses_reserved_names(tree):
+    spoof = {"stdout": json.dumps({"job_id": 101, "workflow_job_id": 900})}
+    out, inserts = _run_open(tree, {"_chg_opener": spoof})
+    assert out.returncode != 0 and inserts == []
 
 
 @needs_ansible
