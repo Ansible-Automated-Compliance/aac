@@ -53,19 +53,19 @@
 # inventory_hostname (when not localhost) -> the controller's real hostname.
 # 'localhost' is never accepted as a final answer.
 
-# Two sources, in this order:
-#   1. The live read: OPA's whole policy list, digested here. This is the
-#      fingerprint of what is loaded at the moment of the assessment, and it is
-#      what gets stored whenever it arrives.
-#   2. The loader's record: at the end of a load the loader leaves the same
-#      digest in OPA as the data document `aac_policy_set`. It is used only when
-#      the live read does not arrive (the list is 10 to 30 MB with a few hundred
-#      policies), and the source label then says `loader_record`, so a result
-#      whose fingerprint was not checked against the live set is marked as such.
-#      Anyone who can write to OPA can write that document, and a policy put in
-#      by hand after a load is not in it: it is a record, not a verification.
-# A site that accepts the record without the live read (a large estate, a slow
-# path to OPA) sets aac_policy_fingerprint_live: false.
+# The fingerprint is the live read: OPA's whole policy list, digested here. It
+# is the fingerprint of what is loaded at the moment of the assessment. When it
+# does not arrive, the result is stored with NO fingerprint and a warning; a
+# value that was not checked against the live set is never stored in its place.
+#
+# The list is 10 to 30 MB with a few hundred policies. A site that cannot afford
+# that on every assessment (a large estate, a slow path to OPA) opts in to the
+# loader's record with aac_policy_fingerprint_live: false. At the end of a load
+# the loader leaves the same digest in OPA as the data document
+# `aac_policy_set`, and that is then read in one short request. It is a record,
+# not a verification: anyone who can write to OPA can write it, and a policy put
+# in by hand after a load is not in it. That is the trade the site accepts by
+# opting in, and the source label says `loader_record`.
 - name: Read the fingerprint the loader recorded for this policy set
   ansible.builtin.uri:
     use_proxy: false
@@ -74,17 +74,23 @@
     return_content: true
     timeout: 15
   register: _aac_policy_record
-  when: opa_server_url is defined and (opa_server_url | length > 0)
+  when:
+    - opa_server_url is defined and (opa_server_url | length > 0)
+    - not (aac_policy_fingerprint_live | default(true) | bool)
   failed_when: false
   changed_when: false
 
 - name: Decide whether the recorded fingerprint can be used
   ansible.builtin.set_fact:
     _aac_policy_record_ok: >-
-      {{ ((_aac_policy_record.status | default(0) | int) == 200)
+      {{ (not (aac_policy_fingerprint_live | default(true) | bool))
+         and (_aac_policy_record is defined)
+         and (_aac_policy_record is not skipped)
+         and ((_aac_policy_record.status | default(0) | int) == 200)
          and ((_aac_policy_record.json | default({})).result | default({}) is mapping)
-         and (((_aac_policy_record.json | default({})).result | default({})).sha256 | default('') | string
-              is match('^[0-9a-f]{64}$')) }}
+         and ((((_aac_policy_record.json | default({})).result | default({})).sha256 | default('')) is string)
+         and ((((_aac_policy_record.json | default({})).result | default({})).sha256 | default('')) | string
+              is regex('^[0-9a-f]{64}\Z')) }}
 
 - name: Fingerprint the policy set OPA actually has loaded
   ansible.builtin.uri:
@@ -96,7 +102,7 @@
   register: _aac_opa_policies
   when:
     - opa_server_url is defined and (opa_server_url | length > 0)
-    - (aac_policy_fingerprint_live | default(true) | bool) or not (_aac_policy_record_ok | bool)
+    - not (_aac_policy_record_ok | bool)
   failed_when: false
   changed_when: false
 
@@ -131,17 +137,17 @@
 - name: Set provenance facts
   ansible.builtin.set_fact:
     aac_policy_sha: >-
-      {{ (_aac_opa_policies.json.result | sort(attribute='id') | to_json | hash('sha256'))
-         if (_aac_policy_live_ok | bool)
-         else ((_aac_policy_record.json.result.sha256 | string)
-               if (_aac_policy_record_ok | bool)
+      {{ (_aac_policy_record.json.result.sha256 | string)
+         if (_aac_policy_record_ok | bool)
+         else ((_aac_opa_policies.json.result | sort(attribute='id') | to_json | hash('sha256'))
+               if (_aac_policy_live_ok | bool)
                else (_aac_file_digest.stdout | default('') | trim)) }}
     aac_policy_source: >-
-      {{ ('opa_loaded_set:' ~ (_aac_opa_policies.json.result | default([]) | length) ~ '_policies')
-         if (_aac_policy_live_ok | bool)
-         else (('loader_record:' ~ (_aac_policy_record.json.result.policies | default('?')) ~ '_policies@'
-                ~ (_aac_policy_record.json.result.recorded_at | default('?')))
-               if (_aac_policy_record_ok | bool)
+      {{ ('loader_record:' ~ (_aac_policy_record.json.result.policies | default('?')) ~ '_policies@'
+          ~ (_aac_policy_record.json.result.recorded_at | default('?')))
+         if (_aac_policy_record_ok | bool)
+         else (('opa_loaded_set:' ~ (_aac_opa_policies.json.result | default([]) | length) ~ '_policies')
+               if (_aac_policy_live_ok | bool)
                else ('checkout_rego_files'
                      if ((_aac_file_digest.stdout | default('') | trim) | length > 0)
                      else 'none')) }}

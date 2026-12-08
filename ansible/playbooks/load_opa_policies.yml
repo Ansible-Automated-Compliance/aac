@@ -545,6 +545,26 @@
       register: health_check
       until: not health_check.failed
 
+    # The fingerprint record describes the store as the last load left it. This
+    # run is about to change the store, so the record is replaced by a marker
+    # with no digest before the first policy is written. A load that stops
+    # half-way therefore leaves no fingerprint, never a stale one; the real
+    # record is written by the last task of a load that finished.
+    - name: Withdraw the policy set fingerprint before the store changes
+      uri:
+        use_proxy: false
+        url: "{{ item.url }}/v1/data/aac_policy_set"
+        method: PUT
+        body:
+          state: loading
+          started_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+        body_format: json
+        status_code: [204]
+        timeout: 60
+      loop: "{{ opa_containers_active }}"
+      loop_control:
+        label: "{{ item.name }}"
+
     # ── Load policies from git checkout ───────────────────────────────────────
     # Test files (test_*.rego / *_test.rego, incl. those under tests/ dirs) are
     # excluded: they carry `undefined ref` compile errors against fixtures OPA

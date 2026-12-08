@@ -92,11 +92,12 @@ def test_the_live_set_is_fingerprinted_even_when_a_record_exists(tmp_path, opa):
 
 
 @needs_ansible
-def test_the_record_is_used_and_labelled_when_the_list_does_not_arrive(tmp_path, opa):
+def test_a_record_never_replaces_a_live_read_that_did_not_arrive(tmp_path, opa):
+    """Not opted in: no list means no fingerprint, even with a valid record in OPA."""
     _Opa.record, _Opa.list_fails = dict(RECORD), True
     sha, source = _resolve(tmp_path, opa)
-    assert sha == RECORD_SHA
-    assert source == "loader_record:2_policies@2026-12-07T00:00:00Z"
+    assert sha == "" and source == "none"
+    assert "/v1/data/aac_policy_set" not in _Opa.seen
 
 
 @needs_ansible
@@ -116,11 +117,13 @@ def test_without_a_record_the_loaded_set_is_fingerprinted(tmp_path, opa):
 
 
 @needs_ansible
-@pytest.mark.parametrize("record", [{"sha256": "not-a-digest"}, {"policies": "2"}, "text", []])
+@pytest.mark.parametrize("record", [{"sha256": "not-a-digest"}, {"policies": "2"}, "text", [],
+                                    {"sha256": RECORD_SHA + "\n"}, {"sha256": 12}, {"state": "loading"}])
 def test_a_malformed_record_is_not_trusted(tmp_path, opa, record):
-    _Opa.record, _Opa.list_fails = record, True
-    sha, source = _resolve(tmp_path, opa)
-    assert sha == "" and source == "none"
+    """Opted in to the record, but the record is unusable: the live set is read instead."""
+    _Opa.record = record
+    sha, source = _resolve(tmp_path, opa, {"aac_policy_fingerprint_live": False})
+    assert source == "opa_loaded_set:2_policies" and re.fullmatch(r"[0-9a-f]{64}", sha) and sha != RECORD_SHA
 
 
 def test_loader_and_resolver_use_the_same_digest():
@@ -133,6 +136,9 @@ def test_loader_and_resolver_use_the_same_digest():
     assert record["uri"]["url"].endswith("/v1/data/aac_policy_set")
     assert names.index("Count policies in each container") < names.index(record["name"])
     assert names.index("Fail if any policy file failed to load") < names.index(record["name"])
+    withdraw = next(t for t in tasks if t.get("name") == "Withdraw the policy set fingerprint before the store changes")
+    assert "sha256" not in withdraw["uri"]["body"]
+    assert names.index(withdraw["name"]) < names.index("Load each policy file into the appropriate OPA container")
 
 
 @needs_ansible
