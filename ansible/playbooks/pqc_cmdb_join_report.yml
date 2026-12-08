@@ -26,12 +26,19 @@
 #   snow_instance / snow_username / snow_password
 #                         the same variables notify_servicenow_violations.yml
 #                         uses; supply them from an AAP credential or the vault
-#   snow_validate_certs   verify the instance certificate (default: true)
+#                         snow_instance is a bare host name. It must match
+#                         <name>.service-now.com, or be listed in
+#                         snow_instance_allowlist in ansible/vars/site_config.yml
+#                         (read from that file only, never from extra vars).
+#                         It is checked before any request carries the password.
+#                         The instance certificate is always verified.
 #   pqc_cmdb_class        CMDB class to read (default: cmdb_ci_server)
 #   pqc_cmdb_query        optional ServiceNow encoded query to narrow the read
 #   pqc_cmdb_match_keys   ordered match keys, from fqdn, name, serial_number,
 #                         short_name (default: [fqdn, name])
-#   pqc_cmdb_report_dir   output directory (default: <checkout>/reports)
+#
+# Output: <checkout>/reports/pqc_cmdb_join_<timestamp>.json and .csv. The
+# directory is fixed; the two paths are built and checked before anything runs.
 #
 # ── AAP Job Template ─────────────────────────────────────────────────
 #   EE: AAC Compliance EE with the servicenow.itsm collection, hosts:
@@ -47,10 +54,6 @@
     pqc_cmdb_class: "cmdb_ci_server"
     pqc_cmdb_query: ""
     pqc_cmdb_match_keys: ["fqdn", "name"]
-    pqc_cmdb_report_dir: "{{ playbook_dir }}/../../reports"
-    pqc_cmdb_tag: "{{ ansible_date_time.iso8601_basic_short }}"
-    pqc_cmdb_json: "{{ pqc_cmdb_report_dir }}/pqc_cmdb_join_{{ pqc_cmdb_tag }}.json"
-    pqc_cmdb_csv: "{{ pqc_cmdb_report_dir }}/pqc_cmdb_join_{{ pqc_cmdb_tag }}.csv"
     # cmdb_ci columns documented in the RETURN block of
     # servicenow.itsm.configuration_item_info. Keep in step with CMDB_FIELDS in
     # scripts/pqc_cmdb_join.py (tests/test_pqc_servicenow_static.py checks it).
@@ -92,7 +95,6 @@
     - name: Validate inputs
       ansible.builtin.assert:
         that:
-          - (snow_instance | default('', true)) | trim | length > 0
           - (snow_username | default('', true)) | trim | length > 0
           - (snow_password | default('', true)) | length > 0
           - (compliance_db_password | default('', true)) | length > 0
@@ -100,20 +102,63 @@
           - pqc_cmdb_match_keys is sequence and pqc_cmdb_match_keys is not string
           - pqc_cmdb_match_keys | length > 0
           - pqc_cmdb_match_keys | difference(['fqdn', 'name', 'serial_number', 'short_name']) | length == 0
-          - pqc_cmdb_report_dir is match('^/[A-Za-z0-9/_.-]+$')
         fail_msg: >-
-          Needs snow_instance, snow_username, snow_password and
-          compliance_db_password (from a credential or the vault), a CMDB class
-          that starts with cmdb_ci, match keys from fqdn / name / serial_number
-          / short_name, and an absolute report directory.
+          Needs snow_username, snow_password and compliance_db_password (from a
+          credential or the vault), a CMDB class that starts with cmdb_ci, and
+          match keys from fqdn / name / serial_number / short_name.
+
+    # Before any request carries the password. The allowlist is read from the
+    # profile file inside the expression, so a launch-time extra var cannot
+    # widen it; a variable of the same name is ignored.
+    - name: Refuse a ServiceNow instance that is not a plain, expected host name
+      ansible.builtin.assert:
+        that:
+          - snow_instance is defined
+          - snow_instance is string
+          - snow_instance is match('^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$')
+          - snow_instance | regex_replace('[a-z0-9.-]', '') == ''
+          - >-
+            snow_instance is match('^[a-z0-9-]+[.]service-now[.]com$')
+            or snow_instance in
+            ((lookup('ansible.builtin.file', playbook_dir ~ '/../vars/site_config.yml', errors='ignore')
+              | default('', true) | from_yaml | default({}, true)).snow_instance_allowlist | default([], true))
+        fail_msg: >-
+          snow_instance must be a bare lower-case host name (no scheme, path,
+          port, user, query or fragment) that matches <name>.service-now.com or
+          is listed in snow_instance_allowlist in ansible/vars/site_config.yml.
+          No request was sent.
+
+    - name: Build the two report paths under the fixed report directory
+      ansible.builtin.set_fact:
+        pqc_cmdb_report_dir: "{{ (playbook_dir ~ '/../../reports') | realpath }}"
+        pqc_cmdb_tag: "{{ ansible_date_time.iso8601_basic_short }}"
+        pqc_cmdb_json: "{{ (playbook_dir ~ '/../../reports') | realpath }}/pqc_cmdb_join_{{ ansible_date_time.iso8601_basic_short }}.json"
+        pqc_cmdb_csv: "{{ (playbook_dir ~ '/../../reports') | realpath }}/pqc_cmdb_join_{{ ansible_date_time.iso8601_basic_short }}.csv"
+
+    # Checks the values that will be used, so a same-named extra var that
+    # replaced one of the facts above stops the job here.
+    - name: Refuse report paths outside the fixed report directory
+      ansible.builtin.assert:
+        that:
+          - pqc_cmdb_tag is string
+          - pqc_cmdb_tag is match('^[0-9T]+$')
+          - pqc_cmdb_tag | regex_replace('[0-9T]', '') == ''
+          - pqc_cmdb_report_dir == (playbook_dir ~ '/../../reports') | realpath
+          - pqc_cmdb_json == (playbook_dir ~ '/../../reports') | realpath ~ '/pqc_cmdb_join_' ~ pqc_cmdb_tag ~ '.json'
+          - pqc_cmdb_csv == (playbook_dir ~ '/../../reports') | realpath ~ '/pqc_cmdb_join_' ~ pqc_cmdb_tag ~ '.csv'
+          - "'..' not in (pqc_cmdb_json ~ pqc_cmdb_csv).split('/')"
+        fail_msg: >-
+          The report is written only to pqc_cmdb_join_<timestamp>.json and .csv
+          in the product's reports directory. The directory, the file names and
+          the timestamp tag cannot be set at launch.
 
     - name: Read ownership and lifecycle from the CMDB (read-only)
       servicenow.itsm.configuration_item_info:
         instance:
-          host: "https://{{ snow_instance | trim }}"
+          host: "https://{{ snow_instance }}"
           username: "{{ snow_username }}"
           password: "{{ snow_password }}"
-          validate_certs: "{{ snow_validate_certs | default(true) | bool }}"
+          validate_certs: true
         sys_class_name: "{{ pqc_cmdb_class }}"
         sysparm_query: "{{ (pqc_cmdb_query | default('', true)) or omit }}"
         sysparm_display_value: "true"

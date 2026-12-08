@@ -1,6 +1,6 @@
 # ServiceNow and the PQC path: CMDB join and change gate
 
-**Version:** v1.0
+**Version:** v1.1
 **Date:** 2026-12-07
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -23,7 +23,7 @@ cryptographic inventory, and the report keeps the two apart: every host has a `c
 |---|---|---|
 | CMDB join report | `ansible/playbooks/pqc_cmdb_join_report.yml` | Reads one CMDB class, reads the latest stored PQC result per host, writes the joined report (JSON and CSV). Read-only on both sides |
 | The join | `scripts/pqc_cmdb_join.py` | Pure Python, no network. Tested in `tests/test_pqc_cmdb_join.py` |
-| Change gate | `ansible/tasks/pqc_change_gate.yml` | First task of a PQC remediation play: stops unless an approved change record was passed in |
+| Change gate | `ansible/tasks/pqc_change_gate.yml` | First task of a PQC remediation play: reads the stored change record and stops unless it is for this host, of kind `pqc_change`, open and marked approved |
 | Change record | `ansible/playbooks/patch_change_record.yml` (existing) | Now takes `kind: pqc_change` and a `summary`, so the PQC path opens and closes its record with the template the patch path already uses |
 
 No compliance decision is made here. Whether a host needs a waiver, a change or a hardware refresh
@@ -49,8 +49,10 @@ Three more lists. Nothing is dropped and nothing is guessed:
 A CMDB field with no value is written as `unknown`. It is never read as a status. The scan numbers
 are `unknown` when the stored row does not carry them; they are never defaulted to zero.
 
-Output: `reports/pqc_cmdb_join_<timestamp>.json` and `.csv` in the project checkout
-(`pqc_cmdb_report_dir` to change it), the same directory the PQC assessment writes to.
+Output: `reports/pqc_cmdb_join_<timestamp>.json` and `.csv` in the project checkout, the same
+directory the PQC assessment writes to. The directory, the file names and the timestamp tag are
+fixed: the playbook builds the two paths, checks them, and stops if a launch-time variable tried
+to move them.
 
 ### Matching
 
@@ -101,9 +103,17 @@ snow_password: "{{ vault_snow_password }}"
 ```
 
 The account needs read access to the CMDB class (the `itil` role reads `cmdb_ci` and its subclasses
-by default). The join report needs no write role. The instance certificate is verified unless
-`snow_validate_certs: false` is set. The database password is `compliance_db_password`, as for
-every report.
+by default). The join report needs no write role. The database password is
+`compliance_db_password`, as for every report.
+
+Two checks protect the ServiceNow password:
+
+- `snow_instance` is checked before any request is sent. It must be a bare lower-case host name
+  (no scheme, path, port, user, query or fragment) that matches `<name>.service-now.com`. A site
+  whose instance has another name lists it in `snow_instance_allowlist` in
+  `ansible/vars/site_config.yml`. The allowlist is read from that file only; a variable of the
+  same name passed at launch is ignored.
+- The instance certificate is always verified. There is no variable that turns verification off.
 
 The execution environment needs the certified `servicenow.itsm` collection; it is now listed in
 `ansible/execution-environments/aac-compliance-ee/requirements.yml`, so the image must be rebuilt
@@ -117,14 +127,24 @@ mechanism.
 
 | Step | What runs | PQC-specific input |
 |---|---|---|
-| 1. Open | "AAC - Patch Change Record (open/close)" | `action: open`, `kind: pqc_change`, `target_hostname`, `severity`, `summary` (the host's quantum-vulnerable count and scan time, from the report). Publishes `patch_ticket_id` |
-| 2. Approve | AAP workflow approval node, or an Automation Orchestrator approval step, with a timeout | none. A denial or a timeout fails the node, and the remediation on its success edge never starts |
-| 3. Gate | `ansible/tasks/pqc_change_gate.yml`, included as the first task of the remediation play | `pqc_change_verdict` (`approved` is the only value that passes) and the change reference (`pqc_change_ref`, or the published `patch_ticket_id`) |
+| 1. Open | "AAC - Patch Change Record (open/close)" | `action: open`, `kind: pqc_change`, `target_hostname`, `severity`, `summary` (the host's quantum-vulnerable count and scan time, from the report). Writes the record to `helpdesk_tickets` and publishes its id as `patch_ticket_id` |
+| 2. Approve | the approval step | must record the approval on the record: `phase = 'approved'` |
+| 3. Gate | `ansible/tasks/pqc_change_gate.yml`, included as the first task of the remediation play | `pqc_change_ref` (or the published `patch_ticket_id`) |
 | 4. Close | the same template | `action: close`, `kind: pqc_change`, `outcome`. `rejected` leaves the finding open |
 
-The gate fails closed: `rejected`, `cancelled`, `timed_out`, `pending`, any other value, a missing
-verdict or a missing reference all stop the play before anything changes on the host. A remediation
-template launched on its own, outside the workflow, stops at the gate.
+The gate reads the record where it is stored and decides from that. It does not take a verdict
+from a variable, because a caller that could pass "approved" would be approving itself. The record
+must be the given reference, for this host (`inventory_hostname`), of kind `pqc_change`, with
+status `open` and phase `approved`. No such row, another host's record, another kind of change, a
+closed or rejected record, or a record with no approval all stop the play before anything changes
+on the host.
+
+**Approval recording is not implemented yet.** `patch_change_record.yml` writes phase `opened` and
+`closed`. Nothing in the product writes an approval to the record; the patch workflow relies on
+its approval node alone. Until a step records `phase = 'approved'`, the gate stops every PQC
+remediation. That is the fail-closed position, and a test
+(`test_nothing_shipped_records_an_approval_on_the_change_record`) fails when a writer appears, so
+this page is corrected with it.
 
 ```yaml
 - name: PQC remediation
@@ -137,16 +157,15 @@ template launched on its own, outside the workflow, stops at the gate.
 
 `patch_change_record.yml` records the change in the product's own change table (provider `native`).
 Its `servicenow` provider is a declared contract with no implementation and is still refused when
-selected, so a ServiceNow change request is not opened or polled by this release. Where the approval
-is given in ServiceNow, the orchestrator's approval step passes the verdict to the gate.
+selected, so a ServiceNow change request is not opened or polled by this release.
 
 ## What was run and what was tested on fixtures
 
 | Item | Status |
 |---|---|
 | Join logic: matching, case, key order, ambiguity both ways, both one-sided lists, unknown lifecycle fields, CSV, CLI | Tested with pytest on constructed fixtures (`tests/fixtures/servicenow_cmdb_ci_server.json`, `tests/fixtures/pqc_compliance_results_rows.json`) |
-| Change gate | Run: the task file is executed by `ansible-playbook` on localhost in the test suite for eleven verdict and reference combinations; only an approved change with a reference lets the following task run |
-| Report playbook | Static tests (read-only modules, `no_log`, no secret on a command line, `become: false`) and `ansible-playbook --syntax-check` with the collection installed. Not run as a job |
+| Change gate | Run in the test suite: `ansible-playbook` executes the task file on localhost against constructed change records, with a stand-in for the database module that applies the query's own host, kind and id arguments. Only an open, approved `pqc_change` record for the host lets the following task run; a caller-supplied verdict changes nothing |
+| Report playbook | Run in the test suite on localhost with stand-ins for the ServiceNow and database modules that return the fixtures: one full run to the written report, and runs showing that a bad instance name, a launch-time allowlist, and launch-time report paths stop the job before any request. Also static tests and `ansible-playbook --syntax-check` with the real collections installed. Not run as an AAP job |
 | CMDB read against a ServiceNow instance | Not run. The fixtures are constructed from the documented record shape, not captured from an instance |
 | Read of stored PQC rows from PostgreSQL | Not run against a database |
 | `patch_change_record.yml` with `kind: pqc_change` | Static tests and syntax check. Not run as a job |
