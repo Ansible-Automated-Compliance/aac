@@ -468,8 +468,8 @@ local OpenSSL could offer, not what a listener uses), `openssl_providers`, `os_r
 entry of the list AAC reads in full), `sshd_crypto_lines_commented`, `nginx_present`, the `HostKey`
 paths, the key fingerprints, a listener's `server_signature`, and every `risk` / `posture` word.
 
-Where that CBOM is lossy or wrong as an input (each is reported by the policy, or absent; none is
-passed as compliant):
+Where AAC's import cannot use that CBOM as written (one run, one host, collection commit `c3f4051c`;
+each is reported by the policy, or absent; none is passed as compliant):
 
 - The six SSH MACs other than the two SHA-1 ones carry `primitive: unknown` and no function, so
   they arrive with no usage and are reported as malformed. The two SHA-1 MACs are labelled `hash`.
@@ -488,7 +488,7 @@ passed as compliant):
 - Asset names are the tool's labels (`SSH service (sshd)` becomes `SSH service _sshd_`), not the
   names AAC's collectors use, so a migration plan written for one does not match the other.
 
-Where both are available, the report is the fuller input.
+Where both are available, the report gave AAC more rows it could use in this run (48 against 31).
 
 ## Known limits (v1.2)
 
@@ -523,9 +523,10 @@ Where both are available, the report is the fuller input.
 - CBOM: the export was validated against the CycloneDX 1.6 JSON schema. The import was tested on
   AAC's own export, on a CBOM written from the schema and on one real document from one tool
   (pqc.ansible, above). Tools differ in how they name algorithms, so expect unrecognised names
-  (reported, never passed). CycloneDX 1.7 documents are refused. The export, the import and the
-  workflow hand-over have not been run as an AAP job; the task files were run by Ansible on
-  `localhost` with the captured documents.
+  (reported, never passed). CycloneDX 1.7 documents are refused. The import and the workflow
+  hand-over have run as AAP jobs: a two-node workflow, twice, with the document handed over as
+  `pqc_import_document`, and the `pqc_ansible_snapshot` import once from an earlier commit of this
+  change. The export has not been run as an AAP job; it is exercised by the tests only.
 - The federal and NSS booleans are declarations. The collector gives the programme owner the
   evidence to decide them; it does not decide them.
 
