@@ -1,0 +1,56 @@
+{
+  "_comment": "CONSTRUCTED fixture, not captured from an instance. Shape: the result list of GET /api/now/table/cmdb_ci_server with sysparm_display_value=true and sysparm_fields limited to the columns AAC reads, as servicenow.itsm.configuration_item_info returns it in `records`. Names use the reserved example.com domain. Empty strings are how the Table API returns a field with no value.",
+  "records": [
+    {
+      "sys_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a01", "name": "APP01", "fqdn": "App01.Example.COM",
+      "serial_number": "SN-0001", "sys_class_name": "Linux Server",
+      "owned_by": "Example Owner One", "managed_by": "Example Manager One",
+      "support_group": "Platform Operations", "assigned_to": "", "environment": "Production",
+      "install_status": "Installed", "operational_status": "Operational",
+      "life_cycle_stage": "Operational", "life_cycle_stage_status": "In Use",
+      "install_date": "2021-03-04 00:00:00", "warranty_expiration": "2026-03-04",
+      "model_id": "Example Vendor Model A", "manufacturer": "Example Vendor", "asset_tag": "P1000001"
+    },
+    {
+      "sys_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a02", "name": "db01", "fqdn": "",
+      "serial_number": "SN-0002", "sys_class_name": "Linux Server",
+      "owned_by": "Example Owner Two", "managed_by": "",
+      "support_group": "Database Operations", "assigned_to": "", "environment": "",
+      "install_status": "Installed", "operational_status": "",
+      "life_cycle_stage": "", "life_cycle_stage_status": "",
+      "install_date": "", "warranty_expiration": "",
+      "model_id": "", "manufacturer": "", "asset_tag": ""
+    },
+    {
+      "sys_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a03", "name": "web01", "fqdn": "web01.example.com",
+      "serial_number": "SN-0003", "sys_class_name": "Linux Server",
+      "owned_by": "Example Owner One", "managed_by": "", "support_group": "Web Operations",
+      "assigned_to": "", "environment": "Production",
+      "install_status": "Installed", "operational_status": "Operational",
+      "life_cycle_stage": "Operational", "life_cycle_stage_status": "In Use",
+      "install_date": "2022-01-10 00:00:00", "warranty_expiration": "2027-01-10",
+      "model_id": "Example Vendor Model B", "manufacturer": "Example Vendor", "asset_tag": "P1000003"
+    },
+    {
+      "sys_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a04", "name": "web01-old", "fqdn": "WEB01.example.com.",
+      "serial_number": "SN-0004", "sys_class_name": "Linux Server",
+      "owned_by": "", "managed_by": "", "support_group": "Web Operations",
+      "assigned_to": "", "environment": "Production",
+      "install_status": "Retired", "operational_status": "Retired",
+      "life_cycle_stage": "End of Life", "life_cycle_stage_status": "Retired",
+      "install_date": "2016-06-01 00:00:00", "warranty_expiration": "2019-06-01",
+      "model_id": "Example Vendor Model C", "manufacturer": "Example Vendor", "asset_tag": "P1000004"
+    },
+    {
+      "sys_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a05", "name": "legacy01", "fqdn": "legacy01.example.com",
+      "serial_number": "SN-0005", "sys_class_name": "Linux Server",
+      "owned_by": "Example Owner Three", "managed_by": "", "support_group": "Platform Operations",
+      "assigned_to": "", "environment": "Production",
+      "install_status": "Installed", "operational_status": "Operational",
+      "life_cycle_stage": "", "life_cycle_stage_status": "",
+      "install_date": "", "warranty_expiration": "",
+      "model_id": {"display_value": "Example Vendor Model D", "value": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b01", "link": "https://<instance>.service-now.com/api/now/table/cmdb_model/0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b01"},
+      "manufacturer": "Example Vendor", "asset_tag": "P1000005"
+    }
+  ]
+}

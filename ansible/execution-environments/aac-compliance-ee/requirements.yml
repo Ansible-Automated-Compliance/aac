@@ -30,3 +30,8 @@ collections:
     version: ">=2.0.0,<4.0.0"
   - name: amazon.aws
     version: ">=8.0.0,<13.0.0"
+  # Read-only CMDB read for the PQC CMDB join report
+  # (ansible/playbooks/pqc_cmdb_join_report.yml). 2.4.0 is the first release
+  # with configuration_item_info return_fields.
+  - name: servicenow.itsm
+    version: ">=2.4.0,<3.0.0"
