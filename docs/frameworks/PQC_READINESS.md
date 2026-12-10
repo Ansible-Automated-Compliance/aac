@@ -275,9 +275,11 @@ These fields are additive. A library pinned before module v1.1 ignores them.
 ## Remediation
 
 Assessment is read-only. Remediation is a separate, approved step, and two roles of the `aac.pqc`
-collection carry it. **Neither role has run on a host yet.** What follows was verified in the
-vendors' documentation and in tests of the task files (`tests/pqc_remediation/`); the first run on
-a RHEL 9.7 and a RHEL 10.1 host is still to be done.
+collection carry it. **Neither role has run on a host yet.** What follows was written from the
+vendors' documentation and checked by tests of the task files (`tests/pqc_remediation/`); the first
+run on a RHEL 9.7 and a RHEL 10.1 host is still to be done. The two roles were written independently
+from vendor documentation; they share their names with roles in the `pqc.ansible` collection
+(`github.com/ansible-tmm/pqc.ansible`) because they do the same job.
 
 | Role | Entry point | Changes |
 |---|---|---|
