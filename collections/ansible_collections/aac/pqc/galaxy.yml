@@ -9,11 +9,14 @@ authors:
 
 description: >
   Controller-side parsers for the PQC Readiness cryptographic inventory.
-  Each parser turns what one platform prints (Cisco IOS / IOS-XE show
-  commands, the Windows Schannel collector) into the line protocol that
+  Each parser turns what one platform prints (the Linux collector's
+  lines, Cisco IOS / IOS-XE show commands, the Windows Schannel
+  collector) into the line protocol that
   ansible/tasks/pqc_build_opa_input.yml maps to the policy input of
   policies/frameworks/federal/pqc. Parsers rename to the policy's
-  spellings; they never classify.
+  spellings; they never classify. AAC is an independent open-source
+  project: not a Red Hat product, and not supported by Red Hat or by
+  the Ansible project.
 
 license:
   - Apache-2.0

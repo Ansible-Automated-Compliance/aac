@@ -4,9 +4,13 @@ Controller-side parsers for the PQC Readiness cryptographic inventory
 (`ansible/playbooks/pqc_readiness_assessment.yml`, policy
 `policies/frameworks/federal/pqc`).
 
+> AAC is an independent open-source project. It is not a Red Hat product and is not supported by
+> Red Hat or by the Ansible project.
+
 One filter, one parser per platform:
 
 ```yaml
+stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('linux') }}"   # the Linux collector's own lines
 stdout_lines: "{{ by_command | aac.pqc.pqc_collector_lines('ios') }}"       # {show command: output}
 stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('windows') }}"
 ```
