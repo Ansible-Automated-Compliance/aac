@@ -107,7 +107,7 @@
         query: |
           SELECT id, hostname, incident_type, status, phase
             FROM public.helpdesk_tickets
-           WHERE id = %(id)s
+           WHERE id = %(id)s::text::bigint
              AND hostname = %(host)s
              AND incident_type = %(kind)s
         named_args:

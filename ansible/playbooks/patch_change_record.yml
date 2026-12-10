@@ -233,7 +233,7 @@
           VALUES
             (%(host)s, %(kind)s, %(sev)s, %(desc)s, %(by)s,
              %(job)s, 'open', NULLIF(%(cve)s, ''), %(prov)s, NULL, 'opened',
-             NULLIF(%(wf)s, '')::bigint, NULLIF(%(ojob)s, '')::bigint)
+             NULLIF(%(wf)s::text, '')::bigint, NULLIF(%(ojob)s::text, '')::bigint)
           RETURNING id, created_at
         named_args:
           host: "{{ target_host }}"
@@ -252,7 +252,9 @@
           cve: "{{ cve_id }}"
           prov: "{{ change_provider }}"
           # From the controller's record only; '' (stored as NULL) when it
-          # was not read. The approve step only approves a record whose
+          # was not read. Templating hands these over as text on older
+          # ansible-core and as integers on newer; the statement casts, so the
+          # stored value is the same number either way. The approve step only approves a record whose
           # workflow job and opening job the controller vouches for.
           wf: "{{ ((_chg_opener.stdout | from_json).workflow_job_id | default('', true)) if _chg_opener.stdout is defined else '' }}"
           ojob: "{{ ((_chg_opener.stdout | from_json).job_id | default('', true)) if _chg_opener.stdout is defined else '' }}"
@@ -443,12 +445,12 @@
                      approval_source = 'aap_workflow',
                      approval_ref    = %(ref)s,
                      approval_ids    = string_to_array(%(ids)s::text, ',')::bigint[]
-               WHERE id = %(id)s
+               WHERE id = %(id)s::text::bigint
                  AND hostname = %(host)s
                  AND incident_type = %(kind)s
                  AND status = 'open'
                  AND phase = 'opened'
-                 AND workflow_job_id = %(wf)s
+                 AND workflow_job_id = %(wf)s::text::bigint
                  AND opened_by_job_id = ANY (string_to_array(%(jobs)s::text, ',')::bigint[])
                  AND NOT EXISTS (
                      SELECT 1 FROM helpdesk_tickets used

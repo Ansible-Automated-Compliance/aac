@@ -421,7 +421,7 @@ def test_gate_connects_the_way_the_evidence_store_does():
     sql = q["query"]
     assert sql.lstrip().upper().startswith("SELECT") and "FROM public.helpdesk_tickets" in sql and "{{" not in sql
     assert not re.search(r"\b(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP)\b", sql, re.I)
-    for clause in ("id = %(id)s", "hostname = %(host)s", "incident_type = %(kind)s"):
+    for clause in ("id = %(id)s::text::bigint", "hostname = %(host)s", "incident_type = %(kind)s"):
         assert clause in sql
     assert q["named_args"]["host"] == "{{ inventory_hostname }}" and q["named_args"]["kind"] == "pqc_change"
     # the target check runs first, with the same expressions for every field
@@ -469,8 +469,8 @@ def test_the_only_writer_of_the_approval_marker_reads_it_from_the_controller():
     assert "(_chg_verdict.stdout | from_json).approval_ids" in args["ids"]
     # bound to the ticket the workflow opened, and one approval on one ticket
     assert args["id"] == "{{ patch_ticket_id | int }}"
-    for clause in ("WHERE id = %(id)s", "AND hostname = %(host)s", "AND incident_type = %(kind)s",
-                   "AND status = 'open'", "AND phase = 'opened'", "AND workflow_job_id = %(wf)s",
+    for clause in ("WHERE id = %(id)s::text::bigint", "AND hostname = %(host)s", "AND incident_type = %(kind)s",
+                   "AND status = 'open'", "AND phase = 'opened'", "AND workflow_job_id = %(wf)s::text::bigint",
                    "AND opened_by_job_id = ANY (string_to_array(%(jobs)s::text, ',')::bigint[])",
                    "AND NOT EXISTS", "used.approval_ids && string_to_array(%(ids)s::text, ',')::bigint[]"):
         assert clause in sql
@@ -564,7 +564,7 @@ def test_open_and_close_are_unchanged_by_the_approve_phase():
             assert "change_action == 'approve'" in when
     text = CHANGE.read_text()
     assert "'open', NULLIF(%(cve)s, ''), %(prov)s, NULL, 'opened'," in text
-    assert "NULLIF(%(wf)s, '')::bigint, NULLIF(%(ojob)s, '')::bigint)" in text
+    assert "NULLIF(%(wf)s::text, '')::bigint, NULLIF(%(ojob)s::text, '')::bigint)" in text
     # open stores only what the controller's record says, never the claimed variable
     play_tasks = yaml.safe_load(CHANGE.read_text())[0]["tasks"]
     insert = next(t for t in play_tasks if t["name"] == "Open the change record")
@@ -670,6 +670,10 @@ def _run_approve(tree, extra, controller_url=None, site=None, tickets=None, job_
     return out, writes
 
 
+def _text(named_args):
+    return {key: str(value) for key, value in named_args.items()}
+
+
 def _recorded(out, writes):
     """An UPDATE that matched a row: the task did not fail."""
     return out.returncode == 0 and len(writes) == 1
@@ -684,7 +688,9 @@ def test_approve_phase_records_the_controllers_approval(tree):
     finally:
         controller.close()
     assert out.returncode == 0, out.stdout[-1500:]
-    assert [w["named_args"] for w in writes] == [{
+    # ansible-core before 2.19 hands templated numbers to the module as text,
+    # 2.19 and later as integers; the statement casts both to bigint
+    assert [_text(w["named_args"]) for w in writes] == [{
         "id": "42", "host": "h1.invalid", "kind": "pqc_change", "wf": "900", "by": "approver.one",
         "at": "2026-12-07T10:00:00Z", "ref": "workflow_job 900; workflow_approval 102", "ids": "102",
         "jobs": "101,102,103"}]
@@ -846,7 +852,7 @@ def test_open_stores_the_workflow_and_opening_job_from_the_controller(tree):
                       {"aap_token": "constructed-token", "awx_workflow_job_id": 900, "awx_job_id": 101}):
             out, inserts = _run_open(tree, extra, controller.url)
             assert out.returncode == 0, out.stdout[-1200:]
-            assert len(inserts) == 1 and (inserts[0]["wf"], inserts[0]["ojob"]) == ("900", "101")
+            assert len(inserts) == 1 and (str(inserts[0]["wf"]), str(inserts[0]["ojob"])) == ("900", "101")
         assert all(m == "GET" for m, _p, _a in controller.seen)
         assert "constructed-token" not in out.stdout
         # a disagreeing claim is refused and nothing is opened
@@ -865,7 +871,7 @@ def test_open_stores_null_workflow_for_a_job_no_workflow_owns(tree):
         out, inserts = _run_open(tree, {"aap_token": "constructed-token"}, controller.url)
     finally:
         controller.close()
-    assert out.returncode == 0 and (inserts[0]["wf"], inserts[0]["ojob"]) == ("", "101")
+    assert out.returncode == 0 and (inserts[0]["wf"], str(inserts[0]["ojob"])) == ("", "101")
 
 
 @needs_ansible
