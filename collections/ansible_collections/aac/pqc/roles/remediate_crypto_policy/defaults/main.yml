@@ -1,0 +1,21 @@
+---
+# Read-only until asked: with false (the default) the role reads the host,
+# reports the plan and changes nothing. `--check` does the same whatever this is.
+pqc_remediation_apply: false
+
+# Seconds before the host puts the previous policy back by itself, unless the
+# controller reaches it over a new connection and disarms the timer.
+pqc_crypto_policy_rollback_seconds: 300
+
+# Services restarted under the new policy while the rollback timer is armed.
+# sshd is here so the connection the controller depends on is proven under the
+# new policy before the timer is disarmed. Every other running service picks
+# the policy up at the reboot Red Hat documents; the role does not reboot.
+pqc_crypto_policy_restart_services:
+  - sshd
+
+# Require the OpenSSH server back-end to list an ML-KEM hybrid key exchange.
+# The OpenSSL back-end and the policy state are always required to list one.
+pqc_crypto_policy_require_openssh_hybrid: false
+
+pqc_crypto_policy_rollback_unit: aac-pqc-crypto-policy-rollback

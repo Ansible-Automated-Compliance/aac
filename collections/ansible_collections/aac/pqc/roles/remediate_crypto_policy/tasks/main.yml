@@ -1,0 +1,127 @@
+---
+# aac.pqc.remediate_crypto_policy
+#
+# Enables post-quantum algorithms in the RHEL system-wide crypto-policy.
+# What "enable" means is release-specific and comes from Red Hat's
+# documentation (docs/frameworks/PQC_READINESS.md, Remediation):
+#   RHEL 9.7 and later   apply the PQ subpolicy on top of the current policy
+#   RHEL 10.1 and later  enabled by default; remove NO-PQ if it is applied
+#   RHEL 9.0 to 9.6, 10.0  blocked by platform: the role fails, changes nothing
+#
+# The role applies what it is asked to apply. Whether the result is acceptable
+# is the OPA policy's decision at the next assessment.
+
+- name: Read the distribution and the host clock
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Refuse anything that is not RHEL 9 or 10
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'RedHat'
+      - ansible_distribution_major_version in ['9', '10']
+    fail_msg: >-
+      aac.pqc.remediate_crypto_policy supports Red Hat Enterprise Linux 9 and 10 only.
+      {{ inventory_hostname }} reports {{ ansible_distribution }} {{ ansible_distribution_version }}.
+      Nothing was changed.
+
+- name: Refuse values that are not plain names
+  ansible.builtin.assert:
+    that:
+      # A leading letter or digit: a name that starts with `-` would be read as an
+      # option by the root command it reaches. \Z, not $: `$` also matches before
+      # a trailing newline.
+      - pqc_crypto_policy_rollback_unit is match('^[A-Za-z0-9][A-Za-z0-9_-]*\Z')
+      - (pqc_crypto_policy_rollback_seconds | string) is match('^[0-9]{3,4}\Z')
+      - (pqc_crypto_policy_rollback_seconds | int) >= 120
+      - (pqc_crypto_policy_rollback_seconds | int) <= 3600
+      - pqc_crypto_policy_restart_services | reject('match', '^[A-Za-z0-9][A-Za-z0-9@_.-]*\Z') | list | length == 0
+    fail_msg: "A unit name, service name or the rollback time is not a plain value. Refusing to run."
+
+- name: Read the policy as it is now
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Keep the state before any change
+  ansible.builtin.set_fact:
+    _pqc_cp_before: "{{ _pqc_cp_state }}"
+
+- name: Look for the PQ subpolicy file
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/share/crypto-policies/policies/modules/PQ.pmod
+    - /etc/crypto-policies/policies/modules/PQ.pmod
+  register: _pqc_cp_module
+
+- name: Work out what this release needs
+  ansible.builtin.set_fact:
+    _pqc_cp_plan: >-
+      {{ _pqc_cp_before.policy | aac.pqc.pqc_crypto_policy_plan(
+           ansible_distribution_version,
+           _pqc_cp_module.results | map(attribute='stat.exists') | select | list | length > 0) }}
+
+# ------------------------------------------------------- blocked by platform
+- name: Stop when the platform cannot do it
+  when: _pqc_cp_plan.action == 'blocked'
+  block:
+    - name: Publish the blocked result
+      ansible.builtin.include_tasks: publish.yml
+      vars:
+        _pqc_cp_outcome: blocked
+
+    - name: Blocked by platform
+      ansible.builtin.fail:
+        msg: >-
+          Blocked by platform on {{ inventory_hostname }}
+          ({{ ansible_distribution }} {{ ansible_distribution_version }}, policy {{ _pqc_cp_before.policy }}):
+          {{ _pqc_cp_plan.reason }} Nothing was changed.
+          {{ ('Reference: ' ~ _pqc_cp_plan.documentation) if _pqc_cp_plan.documentation else '' }}
+
+# -------------------------------------------------------------- plan only
+- name: Report the plan, change nothing
+  ansible.builtin.debug:
+    msg: >-
+      PLAN for {{ inventory_hostname }}: crypto-policy {{ _pqc_cp_before.policy }} to {{ _pqc_cp_plan.target }}
+      ({{ _pqc_cp_plan.reason }}). A rollback timer of {{ pqc_crypto_policy_rollback_seconds }} s would be armed
+      and {{ pqc_crypto_policy_restart_services | join(', ') | default('no service', true) }} restarted.
+      Nothing was changed: {{ 'check mode' if ansible_check_mode else 'pqc_remediation_apply is false' }}.
+  when:
+    - _pqc_cp_plan.action == 'set'
+    - ansible_check_mode or not (pqc_remediation_apply | bool)
+
+# ------------------------------------------------------------------ apply
+- name: Apply the policy
+  ansible.builtin.include_tasks: apply.yml
+  when:
+    - _pqc_cp_plan.action == 'set'
+    - pqc_remediation_apply | bool
+    - not ansible_check_mode
+
+# -------------------------------------------- nothing to change: still verify
+- name: Stop when the policy is in place but the back-ends list no ML-KEM group
+  when:
+    - _pqc_cp_plan.action == 'none'
+    - (_pqc_cp_before.openssl_hybrid | length == 0) or (_pqc_cp_before.state_hybrid | length == 0)
+      or (pqc_crypto_policy_require_openssh_hybrid | bool and _pqc_cp_before.openssh_hybrid | length == 0)
+  block:
+    - name: Publish the blocked result
+      ansible.builtin.include_tasks: publish.yml
+      vars:
+        _pqc_cp_outcome: blocked
+        _pqc_cp_detail: >-
+          the policy is {{ _pqc_cp_before.policy }} but the generated files do not list the ML-KEM names
+          required (state {{ _pqc_cp_before.state_hybrid | length }}, OpenSSL {{ _pqc_cp_before.openssl_hybrid | length }},
+          OpenSSH server {{ _pqc_cp_before.openssh_hybrid | length }})
+
+    - name: Blocked by platform
+      ansible.builtin.fail:
+        msg: >-
+          Blocked by platform on {{ inventory_hostname }}: {{ pqc_remediation_result.detail }}.
+          The packages that generate them need review. Nothing was changed.
+
+- name: Publish the result
+  ansible.builtin.include_tasks: publish.yml
+  vars:
+    _pqc_cp_outcome: >-
+      {{ 'already_applied' if _pqc_cp_plan.action == 'none'
+         else ('applied' if (pqc_remediation_apply | bool and not ansible_check_mode) else 'planned') }}

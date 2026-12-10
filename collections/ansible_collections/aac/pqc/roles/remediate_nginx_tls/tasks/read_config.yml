@@ -1,0 +1,38 @@
+---
+# Read-only. Sets _pqc_nx_plan from the configuration nginx would load and
+# from a stat of the drop-in path. Whether the drop-in exists, and whether it
+# is this role's file, is read from the host, never from the nginx -T output.
+
+- name: Read the configuration nginx would load
+  ansible.builtin.command:
+    argv: [nginx, -T]
+  register: _pqc_nx_dump
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true          # the dump is the operator's whole configuration
+
+- name: Read what is at the drop-in path
+  ansible.builtin.stat:
+    path: "{{ pqc_nginx_tls_dropin }}"
+    follow: false
+  register: _pqc_nx_dropin_stat
+
+- name: Read the drop-in when it is a regular file
+  ansible.builtin.slurp:
+    src: "{{ pqc_nginx_tls_dropin }}"
+  register: _pqc_nx_dropin_text
+  when:
+    - _pqc_nx_dropin_stat.stat.exists
+    - _pqc_nx_dropin_stat.stat.isreg | default(false)
+    - not (_pqc_nx_dropin_stat.stat.islnk | default(false))
+
+- name: Work out what has to change
+  ansible.builtin.set_fact:
+    _pqc_nx_dump_ok: "{{ _pqc_nx_dump.rc | default(1) == 0 }}"
+    _pqc_nx_plan: >-
+      {{ (_pqc_nx_dump.stdout | default('')) | aac.pqc.pqc_nginx_tls_plan(
+           pqc_nginx_tls_dropin, pqc_nginx_tls_protocols, _pqc_nx_groups.value,
+           {'exists': _pqc_nx_dropin_stat.stat.exists,
+            'regular': (_pqc_nx_dropin_stat.stat.isreg | default(false)) and not (_pqc_nx_dropin_stat.stat.islnk | default(false)),
+            'text': (_pqc_nx_dropin_text.content | default('') | b64decode)}) }}

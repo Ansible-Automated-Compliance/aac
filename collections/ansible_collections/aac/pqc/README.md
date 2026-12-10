@@ -27,6 +27,20 @@ Rules the parsers keep:
   keys and signature algorithms → `signature`; ciphers → `symmetric`; MACs,
   hashes and PRFs → `hashing`.
 
+## Remediation roles
+
+Two roles change a host, and only when asked (`pqc_remediation_apply: true`; `--check` never changes anything):
+
+| Role | Does |
+|---|---|
+| `aac.pqc.remediate_crypto_policy` | Enables post-quantum algorithms in the RHEL 9.7+ / 10.1+ system-wide crypto-policy behind a rollback timer on the host |
+| `aac.pqc.remediate_nginx_tls` | Sets nginx `ssl_protocols` and key-exchange groups through a drop-in; backup, `nginx -t`, reload, listener check, restore on failure |
+
+They apply what they are asked to apply and never decide what is acceptable. Planning and parsing
+are in `plugins/filter/pqc_remediation.py`. Variables: each role's `meta/argument_specs.yml`.
+What was verified in vendor documentation, and that the roles have not yet run on a host:
+`docs/frameworks/PQC_READINESS.md`, Remediation. Tests: `tests/pqc_remediation/`.
+
 ## Adding a platform
 
 NX-OS, ASA and Junos are read the same way: run the platform's command module

@@ -1,0 +1,37 @@
+---
+# Read-only until asked: with false (the default) the role reads the host,
+# reports the plan and changes nothing. `--check` does the same whatever this is.
+pqc_remediation_apply: false
+
+# ssl_protocols parameters. An ML-KEM hybrid group is negotiated in TLS 1.3
+# only, so TLSv1.3 must be in the list.
+pqc_nginx_tls_protocols:
+  - TLSv1.2
+  - TLSv1.3
+
+# Key-exchange groups in preference order. Only the ones this host's OpenSSL
+# lists (`openssl list -tls1_3 -tls-groups`) are written.
+pqc_nginx_tls_groups:
+  - X25519MLKEM768
+  - X25519
+  - secp256r1
+  - secp384r1
+
+# Keep at least one classical group so clients without ML-KEM still connect.
+pqc_nginx_tls_keep_classical: true
+
+# The operator's own files may already set these directives. With false the
+# role stops and names the lines. With true it changes those directive lines
+# in place (one line each, backed up first), never the file as a whole.
+pqc_nginx_tls_override_existing: false
+
+# The drop-in must be a .conf file below /etc/nginx (the root is fixed, not a
+# variable) that the http block includes.
+pqc_nginx_tls_dropin: /etc/nginx/conf.d/00-aac-pqc-tls.conf
+pqc_nginx_tls_backup_root: /var/lib/aac-pqc
+pqc_nginx_tls_service: nginx
+
+# The listener read after the change, from the managed host itself.
+pqc_nginx_tls_verify_host: 127.0.0.1
+pqc_nginx_tls_verify_port: 443
+pqc_nginx_tls_verify_servername: ""
