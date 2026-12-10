@@ -48,8 +48,8 @@ JKS, a PKCS#12 with no password and two that need a password), throwaway certifi
 `openssl s_server` listeners (one of them on a port that is not listed and bound to the container's own
 address), a plain HTTP server and a silent TCP listener. They are real
 output, not written from documentation; the first line of each says how it was made. The tasks were also
-run with `ansible-playbook` against `ubi9` and `ubi10` containers. They have not been run as an AAP job
-against a managed host.
+run with `ansible-playbook` against `ubi9` and `ubi10` containers, and the Linux collector has since run
+as an AAP job against a managed host. The key-store password path has not been run as an AAP job.
 
 Measured through the parser, the mapper and the policy (federal profile, every attestation true).
 "Before" is the same capture without the lines added on 2026-12-05:
