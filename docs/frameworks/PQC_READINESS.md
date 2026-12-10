@@ -308,10 +308,12 @@ plane and a migration plan can name a single path.
   `end:unreachable` and the playbook refuses to store a result. An endpoint that was refused is not
   evidence either. An API read that fails, answers with a redirect, or returns more than one page
   of 200 records, is a note.
-- **A path with no TLS is a row the policy evaluates.** A gateway service with
-  `is_service_https: false`, a receptor listener with `protocol: ws`, and a platform URL that is
-  plain HTTP each produce an inventory row on the path's asset with the algorithm `plaintext`,
-  beside a note that says where the fact came from. Nothing is connected to. The policy at the
+- **A path the platform records as having no TLS is a row the policy evaluates.** A gateway service
+  recorded by the gateway as `is_service_https: false`, a receptor listener recorded with
+  `protocol: ws`, and a platform URL that is plain HTTP each produce an inventory row on the path's
+  asset with the algorithm `plaintext`, beside a note that says where the fact came from. The row
+  states the platform's own record; nothing is connected to, so the connection itself was not
+  observed. The policy at the
   pinned library has no class for an unencrypted path, so it reports the row as an unrecognised
   algorithm on that asset and the result is not compliant; a dedicated finding is a library change.
   Such a row counts as evidence: a deployment with only plaintext paths still stores a result.
@@ -423,12 +425,16 @@ These fields are additive. A library pinned before module v1.1 ignores them.
 
 - Ansible Automation Platform: the plan and the parser are tested against a fixture written from
   the API field names (AWX serializers, the `ansible.platform` collection, the AAP 2.6
-  documentation). Run once as an AAP job on AAP 2.7 (controller 4.8.14, operator install,
+  documentation). Run as an AAP job on AAP 2.7 (controller 4.8.14, operator install,
   2026-12-07): the gateway and controller API paths answered, the token went to the job's own
-  controller, the gateway-to-service paths recorded with `is_service_https: false` became
-  `plaintext` rows the policy reported, and the SSH client settings were read. That execution
-  environment had no `openssl` command, so **no TLS endpoint has been read in an AAP job yet**;
-  the TLS reads are proven only against stand-in listeners. Still to confirm on a deployment: a
+  controller, the gateway-to-service paths were recorded by the gateway as
+  `is_service_https: false` (the connection itself was not observed) and became `plaintext` rows
+  the policy reported, and the SSH client settings were read. That execution environment had no
+  `openssl` command, so no TLS endpoint was read in that job. A later job on a rebuilt image read
+  the gateway's TLS with OpenSSL 3.1.4, which cannot offer `X25519MLKEM768`, so nothing is claimed
+  about whether the gateway accepts the hybrid. The other TLS paths (service nodes, mesh listeners,
+  database) and the hybrid offer are proven only against stand-in listeners. Still to confirm on a
+  deployment: a
   receptor listener's answer to a handshake without a client certificate, and an AWX or
   non-operator install. The NAT64 decoding is tested against the RFC 6052 example addresses, not
   against a NAT64 gateway.
