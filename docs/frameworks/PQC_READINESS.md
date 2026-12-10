@@ -310,8 +310,11 @@ plane and a migration plan can name a single path.
   of 200 records, is a note.
 - **A path the platform records as having no TLS is a row the policy evaluates.** A gateway service
   recorded by the gateway as `is_service_https: false`, a receptor listener recorded with
-  `protocol: ws`, and a platform URL that is plain HTTP each produce an inventory row on the path's
-  asset with the algorithm `plaintext`, beside a note that says where the fact came from. The row
+  `protocol: ws`, and a platform URL given as `http` each produce an inventory row on the path's
+  asset with the algorithm `plaintext`, beside a note that says where the fact came from
+  ("recorded by the gateway as is_service_https: false. The connection itself was not observed",
+  "recorded by the controller with protocol ws. The connection itself was not observed", "the
+  platform URL given is http"). The row
   states the platform's own record; nothing is connected to, so the connection itself was not
   observed. The policy at the
   pinned library has no class for an unencrypted path, so it reports the row as an unrecognised

@@ -824,7 +824,7 @@ def pqc_aap_token_target(url, job_id, controller_host):
     if parts is None:
         return {"send": False, "why": "the platform URL is not scheme://host with an optional port and nothing else"}
     if parts[0] != "https":
-        return {"send": False, "why": "the platform URL is plain HTTP and the token is sent over https only"}
+        return {"send": False, "why": "the platform URL given is http and the token is sent over https only"}
     if str(job_id or "").strip():
         own = str(controller_host or "").strip()
         m = re.match(r"^(?:(https?)://)?(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?(?:/[^?#\s]*)?$", own)
@@ -1055,7 +1055,8 @@ def pqc_aap_plan(api_results, settings):
 
     def add(role, host, port, starttls="", source="api", plaintext="", name=""):
         """Plan one endpoint, or put on record why it is not read. plaintext: the platform's own
-        record says this path has no TLS; nothing is connected to, the row states it. name: what
+        record says this path has no TLS; nothing is connected to, so the note states the record
+        and that the connection was not observed (no ';' in it: _Out.add hashes a field with one). name: what
         the record calls itself, used as the label when its address is a wildcard bind address."""
         role = _aap_role(role, "service")
         host = str(host or "").strip().lower()
@@ -1128,7 +1129,7 @@ def pqc_aap_plan(api_results, settings):
     if url is None:
         out.note("not_read", "aap", "platform url", "not scheme://host with an optional port and nothing else")
     elif url[0] == "http":
-        add("gateway", url[1], url[2], source="url", plaintext="the platform URL is plain HTTP: no TLS on this path")
+        add("gateway", url[1], url[2], source="url", plaintext="the platform URL given is http")
     else:
         add("gateway", url[1], url[2], source="url")
 
@@ -1164,7 +1165,7 @@ def pqc_aap_plan(api_results, settings):
                 continue
             for address, node_name in by_cluster[ref]:
                 add(role, address, s["service_port"], name=s.get("name") or node_name, plaintext=(
-                    "the gateway reaches this service over plain HTTP, is_service_https is false: no TLS on this path"
+                    "recorded by the gateway as is_service_https: false. The connection itself was not observed"
                     if s.get("is_service_https") is False else ""))
 
     # automation mesh: one receptor listener per instance that has a listener_port
@@ -1180,7 +1181,7 @@ def pqc_aap_plan(api_results, settings):
             if not settings.get("read_mesh", True):
                 continue
             add("mesh-" + kind, i.get("hostname") or i.get("ip_address"), i["listener_port"], plaintext=(
-                "the receptor listener is a plain WebSocket, protocol ws: no TLS on this path"
+                "recorded by the controller with protocol ws. The connection itself was not observed"
                 if str(i.get("protocol") or "") == "ws" else ""))
         out.add("info|aap_instances|%s, of which %d with a mesh listener%s" % (
             ", ".join("%d %s" % (kinds[k], k) for k in sorted(kinds)) or "none", listeners,

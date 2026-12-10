@@ -1028,11 +1028,11 @@ def test_aap_endpoints_come_from_the_api_records_and_the_variables():
     assert notes == [
         "unparsed|aap|gateway service node|no address or service_cluster",
         # a path the platform records as having no TLS: a note AND a row for the policy
-        "not_read|endpoint|tls:gateway:gw1.example.com:8446|the gateway reaches this service over plain HTTP, "
-        "is_service_https is false: no TLS on this path",
+        "not_read|endpoint|tls:gateway:gw1.example.com:8446|recorded by the gateway as is_service_https: false. "
+        "The connection itself was not observed",
         "tls|gateway:gw1.example.com:8446|plaintext|none",
-        "not_read|endpoint|tls:mesh-execution:exec3.example.com:27199|the receptor listener is a plain WebSocket, "
-        "protocol ws: no TLS on this path",
+        "not_read|endpoint|tls:mesh-execution:exec3.example.com:27199|recorded by the controller with protocol ws. "
+        "The connection itself was not observed",
         "tls|mesh-execution:exec3.example.com:27199|plaintext|none",
         "not_read|aap|credential:3|holds a private key. The API returns it encrypted, so its algorithm is read "
         "on the managed node from authorized_keys by the Linux collector, not here",
@@ -1258,8 +1258,9 @@ def test_aap_withheld_token_is_a_note_and_the_api_is_not_read():
     http = _aap_plan(api=[], url="http://aap.example.com", have_token=False,
                      token_note=plugin.pqc_aap_token_target("http://aap.example.com", "", "")["why"])
     assert "tls|gateway:aap.example.com:80|plaintext|none" in http["lines"]
+    assert "not_read|endpoint|tls:gateway:aap.example.com:80|the platform URL given is http" in http["lines"]
     assert "aap.example.com" not in [e["host"] for e in http["endpoints"]]
-    assert any(l.startswith("not_read|aap|api|the token was not sent: the platform URL is plain HTTP") for l in http["lines"])
+    assert any(l.startswith("not_read|aap|api|the token was not sent: the platform URL given is http") for l in http["lines"])
 
 
 def _aap_with_nodes(addresses, port=8443):
@@ -1559,8 +1560,8 @@ def test_aap_wildcard_bind_address_is_labelled_with_the_record_name_and_never_re
     assert _planned_hosts(plan) == ["aap.example.com", "db.example.com"]
     says = "the record gives the wildcard bind address %s, not an address the service is reached at"
     assert [l for l in plan["lines"] if l.startswith(("not_read|endpoint|", "tls|"))] == [
-        "not_read|endpoint|tls:gateway:gateway-api:8446|the gateway reaches this service over plain HTTP, "
-        "is_service_https is false: no TLS on this path. " + says % "0.0.0.0",
+        "not_read|endpoint|tls:gateway:gateway-api:8446|recorded by the gateway as is_service_https: false. "
+        "The connection itself was not observed. " + says % "0.0.0.0",
         "tls|gateway:gateway-api:8446|plaintext|none",
         "not_read|endpoint|tls:controller:controller-api:8443|" + says % "[::]",
         "tls|controller:controller-api:8443|unreadable|unknown",
