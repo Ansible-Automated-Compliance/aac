@@ -1,0 +1,89 @@
+---
+# aac.pqc.issue_certificate: replace a TLS certificate on a managed host with
+# one issued by the site's CA. Full description: README.md beside this role and
+# docs/frameworks/PQC_CERTIFICATE_ISSUANCE.md.
+#
+# No default here is an environment value. Secrets (pqc_vault_token,
+# pqc_acme_account_key_content, pqc_acme_eab_key, pqc_local_ca_key_passphrase)
+# come from an AAP credential or the vault, never from a file in this tree.
+
+# ---- what to issue (required, no defaults: nothing is chosen for the operator)
+pqc_ca_provider: ""               # acme | vault | local_ca
+pqc_cert_key_algorithm: ""        # ML-DSA-44 | ML-DSA-65 | ML-DSA-87 | RSA-2048 | RSA-3072 | RSA-4096 | ECDSA-P256 | ECDSA-P384 | ECDSA-P521
+pqc_cert_path: ""                 # certificate file the service reads
+pqc_cert_key_path: ""             # private key file the service reads
+pqc_cert_listener_port: 0         # the TLS port read back after the change
+
+# ---- subject
+pqc_cert_common_name: "{{ inventory_hostname }}"
+pqc_cert_subject_extra: {}        # further subject attributes after CN, e.g. {O: Example Corp}
+pqc_cert_san_dns: ["{{ pqc_cert_common_name }}"]
+pqc_cert_san_ip: []
+
+# ---- files on the managed host
+pqc_cert_install_fullchain: true  # pqc_cert_path = leaf + intermediates; false = leaf only
+pqc_cert_chain_path: ""           # optional separate file for the intermediates
+pqc_cert_owner: root
+pqc_cert_group: root
+pqc_cert_mode: "0644"
+pqc_cert_key_owner: root
+pqc_cert_key_group: root
+pqc_cert_key_mode: "0600"
+pqc_cert_openssl_bin: openssl
+pqc_cert_backup_dir: ""           # default: <directory of the key>/.aac-pqc-backup
+pqc_cert_keep_backup: true        # false = remove this run's backup after a verified install
+
+# ---- trust anchor the issued chain must verify against (exactly one)
+pqc_cert_trust_anchor_path: ""    # PEM file already on the managed host
+pqc_cert_trust_anchor_content: "" # PEM text (a certificate is not a secret)
+
+# ---- service
+pqc_cert_service_config_test: []  # argv of the service's own config test, e.g. [nginx, -t]
+pqc_cert_service_name: ""         # systemd unit to reload after the install
+pqc_cert_service_action: reloaded # reloaded | restarted
+pqc_cert_reload_command: []       # argv, for a service systemd does not manage
+pqc_cert_listener_host: 127.0.0.1 # address the listener is bound to, as seen from the host
+pqc_cert_listener_sni: "{{ pqc_cert_common_name }}"
+pqc_cert_listener_starttls: ""    # smtp | imap | pop3 | ldap | postgres | mysql | ftp | xmpp
+pqc_cert_listener_retries: 10
+pqc_cert_listener_delay: 3
+
+# ---- provider: acme (community.crypto.acme_certificate, run in the execution environment)
+pqc_acme_directory: ""            # the CA's ACME directory URL (https)
+pqc_acme_account_key_src: ""      # account key file in the execution environment (AAP credential file injector)
+pqc_acme_account_key_content: ""  # or the account key text, from the vault
+pqc_acme_challenge: http-01       # http-01 | dns-01 | no challenge
+pqc_acme_http01_webroot: ""       # http-01: directory on the managed host served at http://<name>/
+pqc_acme_dns01_tasks: ""          # dns-01: the operator's task file that publishes pqc_acme_dns_records
+pqc_acme_dns01_cleanup_tasks: ""  # dns-01: optional task file that removes them
+pqc_acme_eab_kid: ""              # external account binding, when the CA requires it
+pqc_acme_eab_key: ""              # base64url MAC key (secret)
+pqc_acme_eab_alg: HS256
+pqc_acme_contact: []              # e.g. ["mailto:pki@example.com"]
+pqc_acme_terms_agreed: false
+pqc_acme_modify_account: true     # false when the account already exists and must not be touched
+pqc_acme_validate_certs: true
+pqc_acme_request_timeout: 30
+
+# ---- provider: vault (HashiCorp Vault PKI, HTTP API from the execution environment)
+pqc_vault_addr: ""                # https://vault.example.com:8200
+pqc_vault_mount: pki
+pqc_vault_endpoint: sign          # sign | sign-verbatim
+pqc_vault_role: ""                # required for sign; optional for sign-verbatim
+pqc_vault_token: ""               # secret; a token allowed to update <mount>/<endpoint>/<role> and nothing else
+pqc_vault_namespace: ""
+pqc_vault_ttl: ""                 # e.g. 2160h; empty = the role's default
+pqc_vault_ca_cert: ""             # CA bundle file in the execution environment for Vault's own TLS
+pqc_vault_validate_certs: true
+pqc_vault_timeout: 30
+
+# ---- provider: local_ca (an operator-supplied CA on a designated CA host)
+pqc_local_ca_host: ""             # inventory name of the CA host
+pqc_local_ca_cert_path: ""        # CA certificate on the CA host
+pqc_local_ca_key_path: ""         # CA private key on the CA host; it is used there and never read
+pqc_local_ca_key_passphrase: ""   # secret, passed on standard input
+pqc_local_ca_chain_path: ""       # intermediates to hand out, when the CA is not itself the trust anchor
+pqc_local_ca_days: 90
+pqc_local_ca_digest: ""           # e.g. sha384 for an RSA or ECDSA CA; leave empty for an ML-DSA CA
+pqc_local_ca_become: true
+pqc_local_ca_openssl_bin: openssl

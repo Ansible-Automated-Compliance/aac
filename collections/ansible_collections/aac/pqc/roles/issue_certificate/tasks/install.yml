@@ -1,0 +1,147 @@
+---
+# Back up, install, test, reload, read back. Each file is replaced by a rename
+# on its own file system, so the service never reads a half-written file. Any
+# failure after the backup puts the previous files back and reloads.
+
+- name: Install, verify, roll back on failure
+  block:
+    - name: Create the backup directory
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ _pqc_backup_root }}"
+        - "{{ _pqc_backup_root }}/{{ _pqc_stamp }}"
+
+    - name: See which files exist now
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop: "{{ _pqc_managed_files }}"
+      loop_control:
+        label: "{{ item.what }}"
+      register: _pqc_live_stat
+
+    - name: Back up the current certificate and key
+      ansible.builtin.command:
+        argv: ["cp", "-a", "{{ item.item.path }}", "{{ _pqc_backup_root }}/{{ _pqc_stamp }}/{{ item.item.backup }}"]
+      loop: "{{ _pqc_live_stat.results }}"
+      loop_control:
+        label: "{{ item.item.what }}"
+      when: item.stat.exists
+      changed_when: true
+      no_log: true
+
+    - name: Remember the backup
+      ansible.builtin.set_fact:
+        _pqc_backup_dir: "{{ _pqc_backup_root }}/{{ _pqc_stamp }}"
+        _pqc_backed_up: "{{ _pqc_live_stat.results | selectattr('stat.exists') | map(attribute='item.what') | list }}"
+
+    - name: Install the new key and certificate (rename over the live files)
+      ansible.builtin.command:
+        argv: ["mv", "-f", "{{ item.staged }}", "{{ item.path }}"]
+      loop: "{{ _pqc_managed_files }}"
+      loop_control:
+        label: "{{ item.what }}"
+      changed_when: true
+      no_log: true
+
+    - name: Run the service's own configuration test
+      ansible.builtin.command:
+        argv: "{{ pqc_cert_service_config_test }}"
+      changed_when: false
+      when: pqc_cert_service_config_test | length > 0
+
+    - name: Reload the service
+      ansible.builtin.include_tasks: reload.yml
+
+    - name: Read the listener back over the network
+      ansible.builtin.command:
+        argv: >-
+          {{ [pqc_cert_openssl_bin, 's_client', '-connect', _pqc_listener, '-servername', pqc_cert_listener_sni]
+             + (['-starttls', pqc_cert_listener_starttls] if (pqc_cert_listener_starttls | length > 0) else []) }}
+        stdin: ""
+      timeout: 30
+      register: _pqc_served
+      changed_when: false
+      failed_when: (_pqc_served.stdout | default('') | aac.pqc.pqc_pem_fingerprint) != _pqc_issued_summary.fingerprint_sha256
+      until: (_pqc_served.stdout | default('') | aac.pqc.pqc_pem_fingerprint) == _pqc_issued_summary.fingerprint_sha256
+      retries: "{{ pqc_cert_listener_retries | int }}"
+      delay: "{{ pqc_cert_listener_delay | int }}"
+
+    - name: The listener serves the new certificate
+      ansible.builtin.set_fact:
+        _pqc_after: "{{ _pqc_issued_summary }}"
+        _pqc_outcome: replaced
+
+    - name: Remove this run's backup when the operator does not keep one
+      ansible.builtin.file:
+        path: "{{ _pqc_backup_dir }}"
+        state: absent
+      when: not (pqc_cert_keep_backup | bool)
+
+    - name: Forget the removed backup
+      ansible.builtin.set_fact:
+        _pqc_backup_dir: ""
+      when: not (pqc_cert_keep_backup | bool)
+
+  rescue:
+    - name: Remember why the install failed
+      ansible.builtin.set_fact:
+        _pqc_failure: >-
+          {{ ansible_failed_task.name | default('a task') }}:
+          {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('see the failed task')) }}
+        _pqc_outcome: rolled_back
+
+    - name: Put the previous files back beside the live ones
+      ansible.builtin.command:
+        argv: ["cp", "-a", "{{ _pqc_backup_dir }}/{{ item.backup }}", "{{ item.staged }}"]
+      loop: "{{ _pqc_managed_files }}"
+      loop_control:
+        label: "{{ item.what }}"
+      when:
+        - _pqc_backup_dir | length > 0
+        - item.what in (_pqc_backed_up | default([]))
+      changed_when: true
+      no_log: true
+
+    - name: Restore the previous files (rename over the failed ones)
+      ansible.builtin.command:
+        argv: ["mv", "-f", "{{ item.staged }}", "{{ item.path }}"]
+      loop: "{{ _pqc_managed_files }}"
+      loop_control:
+        label: "{{ item.what }}"
+      when:
+        - _pqc_backup_dir | length > 0
+        - item.what in (_pqc_backed_up | default([]))
+      changed_when: true
+      no_log: true
+
+    - name: Remove files that did not exist before this run
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _pqc_managed_files }}"
+      loop_control:
+        label: "{{ item.what }}"
+      when:
+        - _pqc_backup_dir | length > 0
+        - item.what not in (_pqc_backed_up | default([]))
+      no_log: true
+
+    - name: Reload the service on the restored files
+      ansible.builtin.include_tasks: reload.yml
+      when: _pqc_backup_dir | length > 0
+
+    - name: Remove the staged files
+      ansible.builtin.include_tasks: cleanup.yml
+
+    - name: Record the rollback
+      ansible.builtin.include_tasks: evidence.yml
+
+    - name: Fail after the rollback
+      ansible.builtin.fail:
+        msg: >-
+          The certificate replacement on {{ inventory_hostname }} failed and was rolled back
+          ({{ 'previous certificate and key restored from ' ~ _pqc_backup_dir if (_pqc_backup_dir | length > 0)
+              else 'the live files had not been touched' }}). {{ _pqc_failure }}

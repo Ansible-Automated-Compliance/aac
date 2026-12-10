@@ -1,0 +1,53 @@
+---
+# Provider: vault. In: _pqc_csr_pem. Out: _pqc_issued {leaf, chain}, _pqc_provider_detail.
+#
+# HashiCorp Vault PKI signs the CSR (POST <mount>/sign/<role> or
+# <mount>/sign-verbatim[/<role>]). Only the CSR goes to Vault; Vault never sees
+# or makes the private key. The token travels in a request header from the
+# execution environment, in a no_log task; the task after it reports Vault's
+# own error text.
+
+- name: Ask Vault to sign the CSR
+  ansible.builtin.uri:
+    url: >-
+      {{ pqc_vault_addr | regex_replace('/+$', '') }}/v1/{{ pqc_vault_mount }}/{{ pqc_vault_endpoint }}{{
+      ('/' ~ pqc_vault_role) if (pqc_vault_role | length > 0) else '' }}
+    method: POST
+    headers: >-
+      {{ {'X-Vault-Token': pqc_vault_token, 'X-Vault-Request': 'true'}
+         | combine({'X-Vault-Namespace': pqc_vault_namespace} if (pqc_vault_namespace | length > 0) else {}) }}
+    body_format: json
+    body: >-
+      {{ {'csr': _pqc_csr_pem, 'format': 'pem', 'common_name': pqc_cert_common_name,
+          'alt_names': pqc_cert_san_dns | join(','), 'ip_sans': pqc_cert_san_ip | join(',')}
+         | combine({'ttl': pqc_vault_ttl} if (pqc_vault_ttl | length > 0) else {}) }}
+    ca_path: "{{ pqc_vault_ca_cert | default(omit, true) }}"
+    validate_certs: "{{ pqc_vault_validate_certs | bool }}"
+    timeout: "{{ pqc_vault_timeout | int }}"
+    status_code: 200
+  delegate_to: localhost
+  become: false
+  no_log: true
+  ignore_errors: true
+  register: _pqc_vault_signed
+
+- name: Stop when Vault did not sign
+  ansible.builtin.fail:
+    msg: >-
+      Vault did not sign the CSR at {{ pqc_vault_mount }}/{{ pqc_vault_endpoint }}
+      (HTTP {{ _pqc_vault_signed.status | default('no response') }}):
+      {{ (_pqc_vault_signed.json.errors | default([]) | join('; ')) or (_pqc_vault_signed.msg | default('no message')) }}
+  when: _pqc_vault_signed is failed or (_pqc_vault_signed.json.data.certificate | default('') | length == 0)
+
+- name: Return the chain
+  ansible.builtin.set_fact:
+    _pqc_issued:
+      leaf: "{{ _pqc_vault_signed.json.data.certificate }}"
+      chain: >-
+        {{ (_pqc_vault_signed.json.data.ca_chain | default([]) | join('\n'))
+           or (_pqc_vault_signed.json.data.issuing_ca | default('')) }}
+    _pqc_provider_detail:
+      vault_mount: "{{ pqc_vault_mount }}"
+      vault_endpoint: "{{ pqc_vault_endpoint }}"
+      vault_role: "{{ pqc_vault_role }}"
+      vault_serial_number: "{{ _pqc_vault_signed.json.data.serial_number | default('') }}"

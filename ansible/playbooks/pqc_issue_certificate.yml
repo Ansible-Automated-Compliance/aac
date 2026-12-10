@@ -1,0 +1,69 @@
+---
+# PQC remediation: replace a TLS certificate on a managed host with one issued
+# by the site's own CA. The role is aac.pqc.issue_certificate
+# (collections/ansible_collections/aac/pqc/roles/issue_certificate); the full
+# description is docs/frameworks/PQC_CERTIFICATE_ISSUANCE.md.
+#
+#   key and CSR  generated on the managed host; the private key never leaves it
+#   provider     pqc_ca_provider: acme | vault | local_ca signs the CSR
+#   install      backup, rename into place, chain and key checks, the service's
+#                own config test, reload, the listener read back over the network;
+#                any failure restores the backup and reloads
+#   evidence     host fact pqc_certificate_issuance and job statistics of the
+#                same name (the workflow artifact)
+#
+# No compliance decision is made here: the playbook issues the key algorithm it
+# is asked for (pqc_cert_key_algorithm, no default) and stops when the host's
+# OpenSSL cannot generate it. Whether the algorithm is acceptable is the OPA
+# policy's decision at the next "AAC - PQC Readiness Assessment".
+#
+# AAP Job Template: "AAC - PQC Issue Certificate"
+# Job type: Run, or Check to see the plan with nothing changed and no CA contacted
+# Credentials: the machine credential of the target (and of the CA host for
+#   local_ca); the provider's secret from an AAP credential or the vault:
+#     acme      pqc_acme_account_key_src (file) or pqc_acme_account_key_content,
+#               pqc_acme_eab_key when the CA uses external account binding
+#     vault     pqc_vault_token
+#     local_ca  pqc_local_ca_key_passphrase, when the CA key has one
+# Extra vars / survey (required): target_hostname, pqc_ca_provider,
+#   pqc_cert_key_algorithm, pqc_cert_path, pqc_cert_key_path,
+#   pqc_cert_listener_port, a trust anchor (pqc_cert_trust_anchor_path or
+#   pqc_cert_trust_anchor_content), pqc_cert_service_name or
+#   pqc_cert_reload_command, and the provider's own variables. All variables:
+#   the role's defaults/main.yml.
+
+- name: PQC certificate issuance, refuse a run without a target
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Require target_hostname
+      ansible.builtin.assert:
+        that:
+          - target_hostname is defined
+          - target_hostname | length > 0
+        fail_msg: "target_hostname is required: the host (or group) whose certificate is replaced."
+        quiet: true
+
+- name: PQC certificate issuance
+  hosts: "{{ target_hostname | default('pqc_issue_no_target') }}"
+  become: true
+  gather_facts: false
+  # one host at a time: a certificate that does not work stops the run before the next host
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    # vault_secrets.yml is git-ignored and absent from a synced AAP project
+    # checkout; the provider's secret can equally arrive from an AAP credential.
+    - name: Load optional local secrets
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found:
+        - files: ["{{ playbook_dir }}/../vars/vault_secrets.yml"]
+          skip: true
+      no_log: true
+
+    - name: Issue and install the certificate
+      ansible.builtin.include_role:
+        name: aac.pqc.issue_certificate

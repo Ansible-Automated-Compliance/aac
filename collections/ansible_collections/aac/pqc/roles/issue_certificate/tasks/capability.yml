@@ -1,0 +1,27 @@
+---
+# Read-only, so it also runs under --check. The role never substitutes a
+# classical key when the host cannot make the one that was asked for.
+
+- name: Read the OpenSSL version on the host
+  ansible.builtin.command:
+    argv: ["{{ pqc_cert_openssl_bin }}", "version"]
+  register: _pqc_openssl_version
+  changed_when: false
+  check_mode: false
+
+- name: Read the key algorithms this OpenSSL can generate
+  ansible.builtin.command:
+    argv: ["{{ pqc_cert_openssl_bin }}", "list", "-key-managers"]
+  register: _pqc_key_managers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Stop when the host cannot generate the requested key
+  ansible.builtin.assert:
+    that: _pqc_key_managers.stdout | aac.pqc.pqc_openssl_can(pqc_cert_key_algorithm)
+    fail_msg: >-
+      {{ _pqc_openssl_version.stdout }} on {{ inventory_hostname }} cannot generate a {{ pqc_cert_key_algorithm }} key
+      (ML-DSA needs OpenSSL 3.5 or later). Nothing was changed. No other algorithm is substituted: upgrade
+      the platform, or ask for a classical algorithm explicitly and let the assessment report it.
+    quiet: true
