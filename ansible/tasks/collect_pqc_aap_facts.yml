@@ -1,0 +1,165 @@
+---
+# PQC Readiness: the cryptography of each connection path of an Ansible Automation Platform
+# deployment (or an AWX one), read from the platform API and from the network.
+#
+# Selected with pqc_platform: aap on ONE inventory host that stands for the deployment (it is
+# never logged in to: every task runs in the execution environment, delegate_to: localhost).
+# The connection paths, and where each endpoint comes from:
+#   gateway               the platform URL (pqc_aap_url, else the job's CONTROLLER_HOST, else aap_url)
+#   controller, eda, hub  the gateway's own records: each service (service_port, is_service_https)
+#                         on every node (address) of its service cluster (service_type)
+#   automation mesh       controller instances: hostname and listener_port of every control, hybrid,
+#                         hop and execution node that has a receptor listener
+#   database              pqc_aap_database_host / pqc_aap_database_port (PostgreSQL STARTTLS); the
+#                         API does not publish the database address
+#   anything else         pqc_aap_extra_endpoints: [{role, host, port, starttls}]
+#   SSH to managed nodes  the client side: the effective settings `ssh -G` prints in this execution
+#                         environment (key exchange, ciphers, MACs, host-key and public-key
+#                         algorithms), and what each machine credential holds, by id, from the API
+# Every TLS endpoint is read by collect_pqc_endpoint_facts.yml (the same handshakes, the same
+# lines) and refiled by aac.pqc.pqc_collector_lines('aap') on the asset
+# <inventory host>:tls:<role>:<host>:<port>. A planned endpoint that gives no handshake is a row
+# whose algorithm is `unreadable` plus a not_read note: it reaches the policy, it is not left out.
+# When no endpoint at all answers, the lines end in end:unreachable and the playbook refuses to
+# store a result.
+#
+# Credentials. The API token is aap_token (the "AAP Token (extra_vars)" credential, as in
+# aac_platform_readiness_check.yml); the task that carries it is no_log and follows no redirect.
+# The token is sent over https only, and inside a job only to the job's own controller
+# (CONTROLLER_HOST / AWX_HOST): a pqc_aap_url or aap_url that names any other host, or an http
+# URL, is read WITHOUT the token and a note says so. There is no setting that changes this
+# (aac.pqc.pqc_aap_token_target). Without a token the API is not read and the endpoints are
+# the URL and the variables.
+#
+# What the API names is not connected to blindly. An endpoint from an API record is read only
+# inside pqc_aap_allowed_endpoints (domain suffixes and address ranges; unset: exactly the
+# platform host and the hosts named in the variables above, so a deployment with more than one
+# node sets it), at most pqc_aap_max_endpoints of them (default 64). A loopback, link-local or
+# cloud metadata address is never read, whoever names it and in whatever IPv6 form. A name is
+# resolved once, by the plan; the reader is given that address and the name for the handshake. Each refusal is a not_read note and an `unreadable` row. A
+# path the platform records as having no TLS (http URL, is_service_https false, receptor
+# protocol ws) is a `plaintext` row for the policy to evaluate. The
+# credentials list is read for the names of the input fields that are set, nothing else: the
+# API returns $encrypted$ in place of every private key, certificate and password, and this
+# collector never asks for more. The algorithm of a credential's key is therefore not in the
+# API; it is read on the managed node (authorized_keys, the Linux collector).
+#
+# Expects: pqc_aap_url (optional), aap_token (optional), pqc_aap_gateway_api_path (default
+# /api/gateway/v1; '' on AWX), pqc_aap_controller_api_path (default /api/controller/v2;
+# /api/v2 on AWX), pqc_aap_read_mesh (default true), pqc_aap_database_host,
+# pqc_aap_database_port (default 5432), pqc_aap_extra_endpoints (default []),
+# pqc_aap_allowed_endpoints (default: see above), pqc_aap_max_endpoints (default 64),
+# pqc_aap_nat64_prefixes (default []: the site's NAT64 prefixes, RFC 6052 lengths; a NAT64
+# address outside them is refused). The execution environment needs the openssl command
+# (OpenSSL 3.5 or later to offer X25519MLKEM768) and openssh-clients.
+# Sets pqc_raw (rc, stdout_lines in the line protocol).
+
+- name: Require the platform URL (pqc_aap_url, the job environment, or aap_url)
+  ansible.builtin.assert:
+    that:
+      - _pqc_aap_url is match('^https?://(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$')
+      - _pqc_aap_gw is match('^(/[A-Za-z0-9._/-]*)?$')
+      - _pqc_aap_ctl is match('^/[A-Za-z0-9._/-]*$')
+    fail_msg: >-
+      {{ inventory_hostname }}: pqc_platform is aap and the platform URL is not set or is not
+      http(s)://<host>[:port] with no user, path, query or fragment. Set pqc_aap_url on this host, or aap_url; inside
+      an AAP job the URL is taken from CONTROLLER_HOST. pqc_aap_gateway_api_path and
+      pqc_aap_controller_api_path must be absolute URL paths.
+    quiet: true
+  vars: &pqc_aap_vars
+    _pqc_aap_url: >-
+      {{ (pqc_aap_url | default(
+            (lookup('env', 'CONTROLLER_HOST') | default(lookup('env', 'AWX_HOST'), true))
+            if (lookup('env', 'JOB_ID') | length > 0) else (aap_url | default('')), true))
+         | string | regex_replace('/+$', '') }}
+    _pqc_aap_gw: "{{ pqc_aap_gateway_api_path | default('/api/gateway/v1') | string | regex_replace('/+$', '') }}"
+    _pqc_aap_ctl: "{{ pqc_aap_controller_api_path | default('/api/controller/v2') | string | regex_replace('/+$', '') }}"
+    _pqc_aap_have_token: "{{ (aap_token | default('', true) | string | length) > 0 }}"
+    # https only, and inside a job only the job's own controller: see pqc_aap_token_target
+    _pqc_aap_token_target: >-
+      {{ _pqc_aap_url | aac.pqc.pqc_aap_token_target(
+           lookup('env', 'JOB_ID'),
+           lookup('env', 'CONTROLLER_HOST') | default(lookup('env', 'AWX_HOST'), true)) }}
+
+- name: Read the platform's own records of its services, mesh nodes and machine credentials (API, read-only)
+  ansible.builtin.uri:
+    url: "{{ _pqc_aap_url }}{{ item.path }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ aap_token }}"
+    validate_certs: "{{ aac_validate_certs | default(aap_validate_certs | default(true)) | bool }}"
+    follow_redirects: none
+    return_content: true
+    status_code: 200
+    timeout: 20
+  loop: >-
+    {{ ([{'key': 'gateway_services', 'path': _pqc_aap_gw ~ '/services/?page_size=200'},
+         {'key': 'gateway_service_nodes', 'path': _pqc_aap_gw ~ '/service_nodes/?page_size=200'},
+         {'key': 'gateway_service_clusters', 'path': _pqc_aap_gw ~ '/service_clusters/?page_size=200'}]
+        if (_pqc_aap_gw | length > 0) else [])
+       + [{'key': 'controller_ping', 'path': _pqc_aap_ctl ~ '/ping/'},
+          {'key': 'controller_instances', 'path': _pqc_aap_ctl ~ '/instances/?page_size=200'},
+          {'key': 'controller_instance_groups', 'path': _pqc_aap_ctl ~ '/instance_groups/?page_size=200'},
+          {'key': 'controller_credentials', 'path': _pqc_aap_ctl ~ '/credentials/?credential_type__namespace=ssh&page_size=200'}] }}
+  loop_control:
+    label: "{{ item.key }}"
+  vars: *pqc_aap_vars
+  when:
+    - _pqc_aap_have_token | bool
+    - _pqc_aap_token_target.send | bool
+    - _pqc_aap_url is match('^https://')
+  delegate_to: localhost
+  become: false
+  register: pqc_aap_api
+  changed_when: false
+  failed_when: false
+  no_log: "{{ aac_no_log | default(true) | bool }}"
+
+# The effective client settings, printed without connecting anywhere: -G resolves the
+# configuration (the system-wide file and the crypto policy) for a name and exits. The name is
+# under .invalid (RFC 2606), so no per-host block of a real target is matched.
+- name: Read the SSH client settings this execution environment offers a managed node (no connection)
+  ansible.builtin.command:
+    argv: ["ssh", "-G", "pqc-readiness-probe.invalid"]
+  delegate_to: localhost
+  become: false
+  register: pqc_aap_ssh_client
+  changed_when: false
+  failed_when: false
+  timeout: 30
+
+- name: Plan the endpoints to read (discovery only)
+  ansible.builtin.set_fact:
+    pqc_aap_reads: []
+    pqc_aap_plan: >-
+      {{ (pqc_aap_api.results | default([])) | aac.pqc.pqc_aap_plan({
+           'url': _pqc_aap_url,
+           'have_token': (_pqc_aap_have_token | bool) and (_pqc_aap_token_target.send | bool),
+           'token_note': _pqc_aap_token_target.why if (_pqc_aap_have_token | bool) else '',
+           'allowed_endpoints': pqc_aap_allowed_endpoints | default([]),
+           'max_endpoints': pqc_aap_max_endpoints | default(64),
+           'nat64_prefixes': pqc_aap_nat64_prefixes | default([]),
+           'read_mesh': pqc_aap_read_mesh | default(true) | bool,
+           'database_host': pqc_aap_database_host | default('', true),
+           'database_port': pqc_aap_database_port | default(5432),
+           'extra_endpoints': pqc_aap_extra_endpoints | default([])}) }}
+  vars: *pqc_aap_vars
+
+- name: Read each platform host with the endpoint reader (TLS handshakes, no login)
+  ansible.builtin.include_tasks: collect_pqc_aap_endpoint.yml
+  loop: "{{ pqc_aap_plan.endpoints }}"
+  loop_control:
+    loop_var: pqc_aap_ep
+    label: "{{ pqc_aap_ep.host }}"
+
+# Renames and refiling only; every planned port becomes a row (read, or unreadable).
+- name: File every connection path on the deployment (same line protocol)
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: 0
+      stdout_lines: >-
+        {{ {'plan': pqc_aap_plan,
+            'reads': pqc_aap_reads,
+            'ssh_client': (pqc_aap_ssh_client.stdout_lines | default([]))
+                          if (pqc_aap_ssh_client.rc | default(1)) == 0 else none}
+           | aac.pqc.pqc_collector_lines('aap') }}

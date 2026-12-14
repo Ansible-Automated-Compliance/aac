@@ -1,0 +1,428 @@
+{
+ "_comment": "WRITTEN FROM the field names in the AWX API serializers (InstanceSerializer, InstanceGroupSerializer, the ping view), the Machine credential type in awx-plugins, the Red Hat AAP 2.6 documentation (listener_port) and the option documentation of the ansible.platform collection (service, service_node, service_cluster). NOT CAPTURED FROM a deployment. Shape: the registered results of the uri loop in ansible/tasks/collect_pqc_aap_facts.yml. Names and addresses are placeholders; the ports are illustrative.",
+ "results": [
+  {
+   "item": {
+    "key": "gateway_services"
+   },
+   "status": 200,
+   "json": {
+    "count": 5,
+    "next": null,
+    "previous": null,
+    "results": [
+     {
+      "id": 1,
+      "name": "gateway api",
+      "api_slug": "gateway",
+      "service_cluster": 1,
+      "service_port": 8446,
+      "service_path": "/api/gateway/",
+      "is_service_https": false
+     },
+     {
+      "id": 2,
+      "name": "controller api",
+      "api_slug": "controller",
+      "service_cluster": 2,
+      "service_port": 8443,
+      "service_path": "/api/controller/",
+      "is_service_https": true
+     },
+     {
+      "id": 3,
+      "name": "hub api",
+      "api_slug": "galaxy",
+      "service_cluster": 3,
+      "service_port": 8444,
+      "service_path": "/api/galaxy/",
+      "is_service_https": true
+     },
+     {
+      "id": 4,
+      "name": "eda api",
+      "api_slug": "eda",
+      "service_cluster": 4,
+      "service_port": 8445,
+      "service_path": "/api/eda/",
+      "is_service_https": true
+     },
+     {
+      "id": 5,
+      "name": "eda event stream api",
+      "api_slug": "eda-event-stream",
+      "service_cluster": 4,
+      "service_port": 8445,
+      "service_path": "/api/eda-event-stream/",
+      "is_service_https": true
+     }
+    ]
+   }
+  },
+  {
+   "item": {
+    "key": "gateway_service_nodes"
+   },
+   "status": 200,
+   "json": {
+    "count": 6,
+    "next": null,
+    "previous": null,
+    "results": [
+     {
+      "id": 1,
+      "name": "gateway 1",
+      "address": "gw1.example.com",
+      "service_cluster": 1,
+      "tags": ""
+     },
+     {
+      "id": 2,
+      "name": "controller 1",
+      "address": "controller1.example.com",
+      "service_cluster": 2,
+      "tags": ""
+     },
+     {
+      "id": 3,
+      "name": "controller 2",
+      "address": "controller2.example.com",
+      "service_cluster": 2,
+      "tags": ""
+     },
+     {
+      "id": 4,
+      "name": "hub 1",
+      "address": "hub1.example.com",
+      "service_cluster": 3,
+      "tags": ""
+     },
+     {
+      "id": 5,
+      "name": "eda 1",
+      "address": "2001:db8::45",
+      "service_cluster": 4,
+      "tags": ""
+     },
+     {
+      "id": 6,
+      "name": "half-registered node",
+      "address": "",
+      "service_cluster": 4,
+      "tags": ""
+     }
+    ]
+   }
+  },
+  {
+   "item": {
+    "key": "gateway_service_clusters"
+   },
+   "status": 200,
+   "json": {
+    "count": 4,
+    "next": null,
+    "previous": null,
+    "results": [
+     {
+      "id": 1,
+      "name": "gateway",
+      "service_type": "gateway"
+     },
+     {
+      "id": 2,
+      "name": "controller",
+      "service_type": "controller"
+     },
+     {
+      "id": 3,
+      "name": "hub",
+      "service_type": "hub"
+     },
+     {
+      "id": 4,
+      "name": "eda",
+      "service_type": "eda"
+     }
+    ]
+   }
+  },
+  {
+   "item": {
+    "key": "controller_ping"
+   },
+   "status": 200,
+   "json": {
+    "ha": true,
+    "version": "4.7.2",
+    "active_node": "controller1.example.com",
+    "install_uuid": "00000000-0000-4000-8000-000000000000",
+    "instances": [
+     {
+      "node": "controller1.example.com",
+      "node_type": "control",
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "heartbeat": "2026-12-07T00:00:00Z",
+      "capacity": 100,
+      "version": "4.7.2"
+     }
+    ],
+    "instance_groups": [
+     {
+      "name": "controlplane",
+      "capacity": 200,
+      "instances": [
+       "controller1.example.com",
+       "controller2.example.com"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "item": {
+    "key": "controller_instances"
+   },
+   "status": 200,
+   "json": {
+    "count": 6,
+    "next": null,
+    "previous": null,
+    "results": [
+     {
+      "id": 1,
+      "type": "instance",
+      "url": "/api/controller/v2/instances/1/",
+      "hostname": "controller1.example.com",
+      "uuid": "00000000-0000-4000-8000-000000000001",
+      "node_type": "control",
+      "node_state": "ready",
+      "enabled": true,
+      "managed": true,
+      "ip_address": "192.0.2.11",
+      "peers": [],
+      "reverse_peers": [],
+      "listener_port": 27199,
+      "peers_from_control_nodes": false,
+      "protocol": "tcp"
+     },
+     {
+      "id": 2,
+      "type": "instance",
+      "url": "/api/controller/v2/instances/2/",
+      "hostname": "controller2.example.com",
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "node_type": "control",
+      "node_state": "ready",
+      "enabled": true,
+      "managed": true,
+      "ip_address": "192.0.2.12",
+      "peers": [],
+      "reverse_peers": [],
+      "listener_port": null,
+      "peers_from_control_nodes": false,
+      "protocol": ""
+     },
+     {
+      "id": 3,
+      "type": "instance",
+      "url": "/api/controller/v2/instances/3/",
+      "hostname": "hop1.example.com",
+      "uuid": "00000000-0000-4000-8000-000000000003",
+      "node_type": "hop",
+      "node_state": "ready",
+      "enabled": true,
+      "managed": false,
+      "ip_address": "192.0.2.21",
+      "peers": [],
+      "reverse_peers": [],
+      "listener_port": 27199,
+      "peers_from_control_nodes": true,
+      "protocol": "tcp"
+     },
+     {
+      "id": 4,
+      "type": "instance",
+      "url": "/api/controller/v2/instances/4/",
+      "hostname": "exec1.example.com",
+      "uuid": "00000000-0000-4000-8000-000000000004",
+      "node_type": "execution",
+      "node_state": "ready",
+      "enabled": true,
+      "managed": false,
+      "ip_address": "192.0.2.31",
+      "peers": [],
+      "reverse_peers": [],
+      "listener_port": 27199,
+      "peers_from_control_nodes": false,
+      "protocol": "tcp"
+     },
+     {
+      "id": 5,
+      "type": "instance",
+      "url": "/api/controller/v2/instances/5/",
+      "hostname": "exec2.example.com",
+      "uuid": "00000000-0000-4000-8000-000000000005",
+      "node_type": "execution",
+      "node_state": "ready",
+      "enabled": true,
+      "managed": false,
+      "ip_address": "192.0.2.32",
+      "peers": [],
+      "reverse_peers": [],
+      "listener_port": 27200,
+      "peers_from_control_nodes": false,
+      "protocol": "tcp"
+     },
+     {
+      "id": 6,
+      "type": "instance",
+      "url": "/api/controller/v2/instances/6/",
+      "hostname": "exec3.example.com",
+      "uuid": "00000000-0000-4000-8000-000000000006",
+      "node_type": "execution",
+      "node_state": "ready",
+      "enabled": true,
+      "managed": false,
+      "ip_address": "192.0.2.33",
+      "peers": [],
+      "reverse_peers": [],
+      "listener_port": 27199,
+      "peers_from_control_nodes": false,
+      "protocol": "ws"
+     }
+    ]
+   }
+  },
+  {
+   "item": {
+    "key": "controller_instance_groups"
+   },
+   "status": 200,
+   "json": {
+    "count": 3,
+    "next": null,
+    "previous": null,
+    "results": [
+     {
+      "id": 1,
+      "name": "controlplane",
+      "is_container_group": false
+     },
+     {
+      "id": 2,
+      "name": "default",
+      "is_container_group": false
+     },
+     {
+      "id": 3,
+      "name": "pods",
+      "is_container_group": true
+     }
+    ]
+   }
+  },
+  {
+   "item": {
+    "key": "controller_credentials"
+   },
+   "status": 200,
+   "json": {
+    "count": 4,
+    "next": null,
+    "previous": null,
+    "results": [
+     {
+      "id": 3,
+      "type": "credential",
+      "url": "/api/controller/v2/credentials/3/",
+      "name": "linux key",
+      "credential_type": 1,
+      "kind": "ssh",
+      "managed": false,
+      "cloud": false,
+      "kubernetes": false,
+      "summary_fields": {
+       "credential_type": {
+        "id": 1,
+        "name": "Machine",
+        "description": ""
+       }
+      },
+      "inputs": {
+       "username": "ansible",
+       "ssh_key_data": "$encrypted$"
+      }
+     },
+     {
+      "id": 4,
+      "type": "credential",
+      "url": "/api/controller/v2/credentials/4/",
+      "name": "linux signed key",
+      "credential_type": 1,
+      "kind": "ssh",
+      "managed": false,
+      "cloud": false,
+      "kubernetes": false,
+      "summary_fields": {
+       "credential_type": {
+        "id": 1,
+        "name": "Machine",
+        "description": ""
+       }
+      },
+      "inputs": {
+       "username": "ansible",
+       "ssh_key_data": "$encrypted$",
+       "ssh_public_key_data": "$encrypted$",
+       "ssh_key_unlock": "$encrypted$"
+      }
+     },
+     {
+      "id": 5,
+      "type": "credential",
+      "url": "/api/controller/v2/credentials/5/",
+      "name": "network password",
+      "credential_type": 1,
+      "kind": "ssh",
+      "managed": false,
+      "cloud": false,
+      "kubernetes": false,
+      "summary_fields": {
+       "credential_type": {
+        "id": 1,
+        "name": "Machine",
+        "description": ""
+       }
+      },
+      "inputs": {
+       "username": "netops",
+       "password": "$encrypted$"
+      }
+     },
+     {
+      "id": 6,
+      "type": "credential",
+      "url": "/api/controller/v2/credentials/6/",
+      "name": "looked up at launch",
+      "credential_type": 1,
+      "kind": "ssh",
+      "managed": false,
+      "cloud": false,
+      "kubernetes": false,
+      "summary_fields": {
+       "credential_type": {
+        "id": 1,
+        "name": "Machine",
+        "description": ""
+       }
+      },
+      "inputs": {
+       "username": "ansible"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

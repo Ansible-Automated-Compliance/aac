@@ -4,44 +4,393 @@
 **Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 
-The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
+> AAC is an independent open-source project. It is not a Red Hat product and is not supported by
+> Red Hat or by the Ansible project.
+
+The Rego library's `frameworks/federal/pqc` policy (v1.2 at the pinned commit; first in the library
+2026-10-06) evaluates
 post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Executive Order 14412
-with OMB M-26-15, and NSA CNSA 2.0. Until this release nothing in the product collected the facts
-it reads. This page is the contract between the collector, the site and the policy.
+with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
+the policy.
+
+AAC scans each target with Ansible fact gathering. Five collectors ship: one per platform that is
+logged in to, one that reads any endpoint over the network, and one that reads every connection
+path of an Ansible Automation Platform deployment. All five emit the same line protocol into the
+same mapper:
+
+| Platform | Collector | Reads with |
+|---|---|---|
+| Linux | `ansible/tasks/collect_pqc_crypto_facts.yml` | a read-only shell block (`openssl`, `ssh-keygen`, `sshd -T`, `ss`) |
+| Windows | `ansible/tasks/collect_pqc_windows_facts.yml` | `ansible.windows.win_powershell`: `Get-TlsCipherSuite`, `Get-TlsEccCurve`, the Schannel registry, the machine certificate store |
+| Cisco IOS / IOS-XE | `ansible/tasks/collect_pqc_ios_facts.yml` | `cisco.ios.ios_command`, show commands only |
+| Any endpoint that answers TLS or SSH | `ansible/tasks/collect_pqc_endpoint_facts.yml` | TLS, STARTTLS and SSH handshakes from the execution environment; no login, no credential |
+| Ansible Automation Platform or AWX control plane | `ansible/tasks/collect_pqc_aap_facts.yml` | the platform API (`ansible.builtin.uri`, read-only) to find the endpoints, the endpoint collector to read each one, `ssh -G` for the client settings |
+
+**No collector per technology.** The policy, the mapper and the line protocol are shared. A platform
+collector reads what is stored and configured on a target it can log in to. The endpoint collector
+is designed to read what any target shows on the network, whatever it is: an appliance, a mainframe,
+a load balancer, a SaaS service. It has been tested only against RHEL containers so far (see Known
+limits). Set `pqc_platform: endpoint` on the host or group to select it.
+
+The playbook picks the collector from the inventory: `ansible_network_os: cisco.ios.ios` selects
+IOS (no setup module runs on a network device); otherwise `ansible_os_family` from a minimal fact
+gather selects Windows or Linux. Other network operating systems are read the same way, with their
+own command module (`cisco.nxos.nxos_command`, `cisco.asa.asa_command`,
+`junipernetworks.junos.junos_command`) and a sibling parser in the `aac.pqc` collection; the mapper
+and the policy do not change.
+
+**Tested how.** What has run where, as of the date above:
+
+| Collector or path | Run | Not run |
+|---|---|---|
+| Linux, including listener discovery, authorised keys, NSS databases and key stores read without a password | as an AAP job against a managed host; with `ansible-playbook` against `ubi9` and `ubi10` containers; captured output through the mapper and the policy | |
+| Linux key-store password path (`pqc_keystore_passwords`) | with `ansible-playbook` against a RHEL 9.8 container | as an AAP job or against a managed host |
+| Windows | parser tested against documentation-derived fixtures (`tests/pqc_mapper/`), through the mapper and the policy | against a Windows host; the PowerShell script has not been executed |
+| Cisco IOS / IOS-XE | parser tested against documentation-derived fixtures, through the mapper and the policy | against a device |
+| Endpoint (`pqc_platform: endpoint`) | against RHEL 9.8 containers over a container network | as an AAP job with `pqc_platform: endpoint`; against an appliance or a non-OpenSSH SSH server |
+
+The policy-backed tests need `opa` and the library checkout; the repository's Python test workflow
+has neither, so it skips them and they are run locally.
 
 ## The division of labour
 
 | Input | Comes from | Who can change it |
 |---|---|---|
-| `input.pqc.crypto_inventory` | the host, read by `ansible/tasks/collect_pqc_crypto_facts.yml` | nobody; it is what the host is running |
-| `input.pqc.profile`, `inventory.*`, `agility.*`, `federal.*`, `nss.*` | the site, in `ansible/vars/pqc_attestations.yml` (gitignored; copy the `.example`) or extra_vars | a named person, recorded in `pqc_attested_by` |
+| `input.pqc.crypto_inventory` | the target, read by the collector for its platform | not set by the site; reported by the target |
+| `input.pqc.profile` | the site: `pqc_profile` in the survey / extra vars, or `pqc_attestations.profile` | the programme owner; required, no default |
+| `inventory.*`, `agility.*`, `federal.*`, `nss.*` | the site, in `ansible/vars/pqc_attestations.yml` (gitignored; copy the `.example`) or extra_vars | a named person, recorded in `pqc_attested_by` |
+| `federal.tls_1_3_supported` | the site, with one measured override (below) | a named person; a measured endpoint without TLS 1.3 sets it false |
 | `pqc_migration_planned` per asset | the site, `pqc_migration_planned_assets` / `pqc_migration_planned_default` | the migration programme |
 
 An attestation that is absent is absent in the input, and the policy reports it as a violation. The
 collector ends every run with `end:ok`; without that marker no `crypto_inventory` is emitted and the
-playbook refuses to store a result. Nothing is ever defaulted to a pass.
+playbook refuses to store a result. An absent value is not defaulted to a pass.
+
+## Two contract changes (v1.1)
+
+**The profile is required.** The policy now treats an absent `input.pqc.profile` as a finding and
+evaluates only the general checks when it is missing. The playbook therefore stops before reading
+any target unless the profile is stated as `general`, `federal` or `nss`: in the job template's
+survey (`pqc_profile`, no default), as an extra var, or as `pqc_attestations.profile`. Stated in two
+places with different values, it also stops. The mapper has no default of its own.
+
+**`federal.tls_1_3_supported`** (OMB M-26-15 section 4: TLS 1.3 or a successor on every endpoint,
+not later than 2030-01-02) is a programme attestation with a measured override:
+
+| Collector | What is measured | Line |
+|---|---|---|
+| Linux | each probed listening port: does `openssl s_client -tls1_3` complete a handshake | `tls13\|tls:<port>\|yes/no/unknown` |
+| Windows | Schannel: TLS 1.3 not disabled in the registry, a TLS 1.3 suite enabled, and a build that has TLS 1.3 (Windows Server 2022 / Windows 11 or later) | `tls13\|schannel\|yes/no/unknown` |
+| IOS | the HTTPS server's `TLS version` line lists `TLSv1.3` | `tls13\|https\|yes/no/unknown` |
+
+A measured **no** on any endpoint sets the fact false for that target whatever was attested. A
+measured **yes** proves that target only, so it never sets the fact true and never stands in for a
+missing attestation; it is recorded in `system_info.tls_1_3_measured` beside
+`system_info.tls_1_3_attested`.
 
 ## What the collector reads on a Linux host
 
-All read-only, as root, names and algorithms only. No private key, certificate body or key material
-leaves the host.
+All read-only, as root. What leaves the host: algorithm names and sizes, file paths, NSS nicknames,
+key-store entry positions, port numbers and the type and size of each SSH key. No private key,
+certificate body or key material leaves the host.
 
 | Line | Source | Becomes |
 |---|---|---|
 | `cert\|path\|alg\|bits\|curve\|sigalg` | every `*.crt` / `*.pem` in `/etc/pki/tls/certs` and `pqc_extra_cert_dirs`, through `openssl x509 -text` | one `signature` row (`RSA-2048`, `ECDSA-P-256`, `DSA-1024`, `ED25519`, `ML-DSA-65`, …) and one `hashing` row for the signature hash (`SHA-256`, `SHA-1`, `MD5`) |
 | `sshkey\|path\|type\|bits` | `/etc/ssh/ssh_host_*_key.pub` through `ssh-keygen -lf` | one `signature` row (`RSA-3072`, `ECDSA-P256`, `ED25519`) |
+| `sshkey\|file\|type\|bits` (authorized keys) | each user's `authorized_keys` file, at the paths sshd's `AuthorizedKeysFile` setting names, through `ssh-keygen -lf` | one `signature` row per distinct key type and size in the file, on asset `<host>:<file>`. These are the keys that can log in to the host; only type and size are kept. The file belongs to its user and the collector runs as root, so each file is read with that user's privileges (`runuser`), up to 1 MB and for 10 seconds at most; a file that cannot be read that way, or holds no key, is a collector note |
+| `cert\|nssdir#nickname\|…` | every certificate in an NSS database (`/etc/pki/nssdb`, `/etc/ipsec.d`, `/var/lib/ipsec/nss`, `/etc/httpd/alias`, `/etc/ipa/nssdb`, `/etc/dirsrv/slapd-*`, `pqc_extra_nss_db_dirs`), through `certutil -L`. Listing certificates needs no password | the same two rows as a certificate file, on asset `<host>:<directory>#<nickname>` |
+| `cert\|keystore#n\|…` | Java and PKCS#12 key stores under `pqc_keystore_dirs` (default `/etc /opt /srv /usr/local`; files named `*.jks *.jceks *.p12 *.pfx *.keystore *.truststore`): every certificate, read with `openssl pkcs12` (then again with the legacy provider, for stores written with RC2 or 3DES) and then `keytool -list -rfc`. Each store is first read **without a password**: a JKS store lists without one, a PKCS#12 store usually does not. A store that stays closed is tried with the password in `pqc_keystore_passwords`, when one is set for its path or for `*` | the same two rows, on asset `<host>:<file>#<n>` (n = position in the store) |
+| `not_read\|kind\|path\|why` | an NSS database or key store that exists and could not be read (password needed, `certutil` or `keytool` not installed) | a collector note in the stored evidence, so the store is on record as not assessed. The empty system database that ships with the `nss` package gives no note. No password is sent to a host unless `pqc_keystore_passwords` is set (see below) |
 | `kex\|alg` | sshd's effective list, `sshd -T` → `kexalgorithms` | one `key_establishment` row per algorithm on asset `<host>:sshd`; `diffie-hellman-group*` is renamed `DH-group*` so the policy's finite-field DH prefix matches |
 | `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
 | `openssl`, `mlkem_available`, `crypto_policy`, `fips` | `openssl version`, `openssl list -kem-algorithms`, `update-crypto-policies --show`, `/proc/sys/crypto/fips_enabled` | `system_info` in the stored evidence; informational |
 
+**Listener discovery.** A TLS service is not always on a well-known port, so the collector does not
+rely on the port list alone. It reads the listening TCP ports from `ss`, offers each port that is not
+in `pqc_tls_probe_ports` one TLS handshake (4 seconds at most, 40 ports at most), and reads the ones
+that answer exactly as it reads a listed port. A port that does not answer TLS produces no row. A
+listed port is always reported, including when its handshake fails. The probe connects to loopback
+when the port listens on a wildcard or loopback address, and otherwise to the address the port is
+bound to. `system_info.collector_info.tls_discovery` records whether discovery ran, how many ports
+were listening and how many were read. A service that does not speak TLS receives one connection it
+cannot parse and may log it; set `pqc_tls_discover_listeners: false` to probe the listed ports only.
+Services that start TLS inside another protocol (STARTTLS on SMTP, LDAP, PostgreSQL) are not read.
+
+### Key stores that need a password
+
+By default the collector sends no password to any host, and a protected store is on record as not
+read. To read those stores, give their passwords from the vault, in host or group variables:
+
+```yaml
+# group_vars/java_hosts/vault.yml (ansible-vault encrypted), or an AAP credential that injects it
+vault_pqc_keystore_passwords:
+  /opt/app/conf/server.p12: "<store password>"
+  "*": "<password tried on any other store that stays closed>"
+
+# group_vars/java_hosts/vars.yml
+pqc_keystore_passwords: "{{ vault_pqc_keystore_passwords }}"
+```
+
+- **Which host gets which password:** the collector first reads every store without a password.
+  Only then is a host sent the password of each store that stayed closed on it: the entry for that
+  path, else the `*` entry. A password for a path the host does not have, or for a store that
+  opened without one, never leaves the controller. Prefer path entries; a `*` entry is sent to
+  every host in the run that has a closed store with no entry of its own.
+- **Where the password goes:** to the host on the standard input of a second task, then on a pipe
+  to `openssl pkcs12 -passin stdin` or `keytool`. It is never in the task environment or on a
+  command line. Ansible carries it in the module arguments like any task input: with
+  pipelining on they stay in memory, otherwise they are in a temporary file in the remote user's
+  private Ansible directory, removed when the task ends.
+- **What is hidden:** that second task always runs with `no_log`, so the job output and the host's
+  module log show nothing of it. The first pass stays visible. The inventory rows and notes are
+  stored as usual.
+- **What is read:** certificates only (`-nokeys`, `keytool -list`). Private keys are not exported.
+- **What is recorded:** `collector_info.keystore_passwords` says for how many stores a password was
+  sent and how many opened. A password that does not open its store leaves the note
+  `not_read|keystore|<path>|the supplied store password did not open it`.
+- A path must be absolute, and a password must be one line.
+
+## What the collector reads on a Windows host
+
+All read-only (`Get-*` cmdlets, registry reads, public certificate properties). Nothing is written,
+no private key is opened or exported, and no certificate subject or issuer leaves the host: a
+certificate is identified by its store path and thumbprint.
+
+| Source | Becomes |
+|---|---|
+| `Get-TlsCipherSuite` | per suite, on asset `<host>:schannel:suite:<name>`: the key exchange the name states (`RSA` key transport, `DHE`) as `key_establishment`, the cipher (`AES-256-GCM`, `3DES-CBC`, `RC4`) as `symmetric`, the hash (`SHA384`, `SHA1`, `MD5`) as `hashing` |
+| `Get-TlsEccCurve` | one `key_establishment` row per curve on `<host>:schannel:ecc_curves` (`NistP384`, `curve25519`). These rows carry ECDHE: with the curve list collected, a suite's bare `ECDHE` is not repeated per suite |
+| Schannel `Protocols` registry keys, OS build | `system_info.collector_info.schannel_protocols`, and the TLS 1.3 measurement |
+| `Cert:\LocalMachine\My` | per certificate: one `signature` row for the key (`RSA-2048`, `ECDSA-P-384`) and one `hashing` row for the signature hash |
+| RDP listener (`Win32_TSGeneralSetting`), WinRM HTTPS listeners (`WSMan:\localhost\Listener`) | the same two rows for the listener's certificate, on `<host>:rdp-listener:<thumbprint>` / `<host>:winrm-https:<thumbprint>` |
+| OpenSSH for Windows, when installed (`sshd -T`, `ssh-keygen -lf`) | key exchange, cipher, MAC and host-key algorithm rows on `<host>:sshd` / `<host>:ssh:*`, host keys as on Linux |
+
+A suite's authentication part (`_RSA_`, `_ECDSA_`) is not a row: the key that signs is the
+certificate's, and the certificate rows carry it with its size.
+
+## What the collector reads on a Cisco IOS / IOS-XE device
+
+Show commands only; the list is fixed in the task file and nothing enters configuration mode.
+The text is parsed on the controller by `aac.pqc.pqc_collector_lines('ios')`.
+
+| Command | Becomes |
+|---|---|
+| `show ip ssh` | the KEX, host-key, encryption and MAC algorithm lists as printed (`key_establishment`, `signature`, `symmetric`, `hashing`), and the RSA host key size |
+| `show crypto key mypubkey all` | one row per key pair: `RSA-<bits>` / `ECDSA-P<curve>` (public part only; an `Encryption Key` is `key_establishment`, otherwise `signature`) |
+| `show crypto ikev2 proposal` | encryption (`AES-CBC-256` → `AES-256-CBC`), integrity (`SHA96` → `HMAC-SHA1-96`), PRF, and DH groups by IANA number (`Group 14` → `MODP-2048`, `Group 20` → `ECP-384`) |
+| `show crypto isakmp policy` | IKEv1 encryption, hash, RSA / ECDSA authentication and DH group, renamed the same way |
+| `show crypto ipsec transform-set` | `esp-gcm 256` → `AES-256-GCM`, `esp-aes 256` / `esp-256-aes` → `AES-256`, `esp-sha256-hmac` → `HMAC-SHA-256`, `esp-3des` → `3DES` |
+| `show crypto pki certificates verbose` | per certificate (trustpoint and serial number): key row and signature-hash row; subject and issuer are not read |
+| `show ip http server secure status` | per HTTPS cipher suite, the parts its name states; the TLS versions, and the TLS 1.3 measurement |
+
+The renames are spelling only. IKE group numbers follow the IANA IKEv2 Transform Type 4 registry;
+a number that is not in it is emitted as printed (`group99`), which the policy reports as
+unrecognised, with a collector note. A size the device did not print is never filled in:
+`esp-aes` with no key size is emitted as `AES` with an `unsized` note, and a suite hash printed as
+`sha2` produces a note and no row. A command the device refuses is recorded as `missing_cmd`; the
+collector ends in `end:ok` when at least one command answered.
+
+## What the collector reads from an endpoint (no login)
+
+`pqc_platform: endpoint` reads a target from the outside. The handshakes run in the execution
+environment (`delegate_to: localhost`) and connect to the inventory host. Nothing runs on the target
+and no machine credential is used.
+
+```yaml
+# inventory: group_vars/appliances.yml
+pqc_platform: endpoint
+pqc_endpoint_tls_ports: [443, 8443, "25/smtp", "5432/postgres"]   # port, or port/protocol for STARTTLS
+pqc_endpoint_ssh_port: 22                                         # 0 (the default) = no SSH read
+# pqc_endpoint_host: name or address to connect to; default ansible_host, else the inventory name
+```
+
+| Line | Read from | Inventory rows |
+|---|---|---|
+| `tls`, `tlssuite`, `tls13`, `cert\|tls:<port>` | the same four handshakes the Linux collector makes against a local listener (the probe function is shared between the two task files, and a test keeps the copies identical): negotiated group, whether the ML-KEM hybrid is negotiated when offered, cipher suite, TLS 1.3, served certificate | as on Linux, on asset `<host>:tls:<port>` |
+| the same, after STARTTLS | a `port/protocol` entry: `smtp lmtp pop3 imap ftp xmpp xmpp-server irc nntp sieve ldap postgres mysql` | the same |
+| `kex`, `sshcfg\|ciphers/macs/hostkeyalgorithms` | the algorithm lists the SSH server sends in its key-exchange message, before any authentication | as on Linux: `<host>:sshd`, `<host>:ssh:encryption`, `<host>:ssh:mac`, `<host>:ssh:hostkey_algorithms` |
+| `sshkey\|ssh:<port>:hostkey:<type>` | `ssh-keyscan`: the type and size of each host key | one signature row per key |
+| `not_read\|endpoint\|<port>\|…` | a listed port that accepted no TCP connection from the execution environment | a collector note |
+
+- **Fail closed.** When no listed port accepts a connection, the block ends in `end:unreachable` and
+  the playbook refuses to store a result.
+- **What the target sees.** A few TLS handshakes per port, and for SSH one connection that asks for
+  no authentication method as user `pqc-readiness-probe`, plus the `ssh-keyscan` connections. An
+  SSH server logs these as connections closed before authentication.
+- **Settings are checked first.** The host must be a host name, an IPv4 address or a bracketed IPv6
+  address, and the ports must be numbers, before anything reaches the shell.
+- **The execution environment needs** `openssl` and, for SSH, `openssh-clients` (see "What the
+  execution environment needs" below). Offering the ML-KEM hybrid needs OpenSSL 3.5 or later there;
+  `collector_info.probed_from` records the version used. With an older OpenSSL the row carries no
+  claim about the hybrid.
+- **What it does not show:** certificates and keys at rest, client-side settings, and every group or
+  suite an endpoint would accept (a handshake shows the one chosen for this client). A target with a
+  platform collector is read more fully by it; both can be run against the same host under two
+  inventory names.
+
+## What the collector reads from an Ansible Automation Platform deployment
+
+`pqc_platform: aap` answers one question with evidence: which cryptography protects each connection
+of the automation control plane, and does each one have a post-quantum path. It is set on one
+inventory host that stands for the deployment. Nothing logs in to that host: every task runs in
+the execution environment. The same collector reads an AWX deployment.
+
+```yaml
+# inventory: host_vars/aap-control-plane.yml
+pqc_platform: aap
+pqc_aap_url: "https://aap.example.com"          # optional in an AAP job: CONTROLLER_HOST is used
+pqc_aap_database_host: "db.example.com"         # the API does not publish the database address
+# pqc_aap_database_port: 5432
+# pqc_aap_extra_endpoints:                      # anything the API does not list
+#   - {role: loadbalancer, host: "192.0.2.10", port: 443}
+# pqc_aap_read_mesh: true
+# pqc_aap_allowed_endpoints: ["example.com", "192.0.2.0/24"]   # which API-named endpoints may be read
+# pqc_aap_max_endpoints: 64
+# AWX: pqc_aap_gateway_api_path: ""  and  pqc_aap_controller_api_path: "/api/v2"
+```
+
+The API token is `aap_token`, from the "AAP Token (extra_vars)" credential, as in "AAC - Platform
+Readiness Check". An auditor-level token is enough: every call is a `GET`.
+
+**Where the token goes.** The task that sends it is `no_log` and follows no redirect. The token is
+sent over `https` only. Inside a job it is sent only to the job's own controller: the host and port
+of the platform URL must equal those of `CONTROLLER_HOST`. A `pqc_aap_url` or `aap_url` that names
+another host, another port or an `http` URL is read without the token, and a note says so. No
+setting changes this. The platform URL must be `scheme://host[:port]` with no user, path, query or
+fragment.
+
+**What may be connected to.** A record in the API is data, not an instruction to connect.
+
+| Rule | Applies to | Result when it stops an endpoint |
+|---|---|---|
+| Inside `pqc_aap_allowed_endpoints`: domain suffixes (`example.com` covers the name and everything under it) and address ranges (CIDR). A name is covered by a range only when every address it resolves to is inside it | endpoints taken from the API | `not_read` note and an `unreadable` row |
+| At most `pqc_aap_max_endpoints` (default 64) | endpoints taken from the API | the same, for as many again; then one `truncated` note with the count |
+| Never a loopback, link-local, unspecified, multicast or cloud metadata address (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `192.0.0.192`), by address, by a name that resolves to one, or inside an IPv6 form that carries one (IPv4-mapped, IPv4-compatible, 6to4 `2002::/16`, Teredo `2001::/32`) | every endpoint, including the platform URL and the ones the operator names | `not_read` note and an `unreadable` row |
+| Never a NAT64 address (`64:ff9b::/96`, `64:ff9b:1::/48`) unless its prefix is listed in `pqc_aap_nat64_prefixes`. Under a listed prefix the IPv4 address inside is decoded for that prefix length (RFC 6052: 32, 40, 48, 56, 64 or 96 bits, skipping bits 64 to 71) and held to the rule above | every endpoint | the same; the note says the address is a NAT64 form |
+| A record whose address is the wildcard bind address (`0.0.0.0`, `::`) names where a service listens, not where it is reached | endpoints taken from the API | a row labelled with the record's service name (`<role>:<service-name>:<port>`), `plaintext` when the record says the path has no TLS and `unreadable` otherwise, with a note that says so |
+| A name must resolve when the plan is made | every endpoint | the same |
+
+**The address that is checked is the address that is read.** Each name is resolved once, when the
+plan is made. Every address it resolves to must pass the rules above; the reader is then given the
+first of them as a literal address and never resolves the name itself. The name is used only as
+the TLS server name in the handshake and in the asset label. `collector_info.aap_pinned_addresses`
+records which address each name was read at.
+
+**A deployment with more than one node must set `pqc_aap_allowed_endpoints` for its nodes to be
+read.** When the variable is not set, the allowlist is exactly the platform host and the hosts
+named in `pqc_aap_database_host` and `pqc_aap_extra_endpoints`. Nothing is inferred from the
+platform host: not its parent domain, not its subdomains. Every service node and mesh instance the
+API names outside the allowlist is an `unreadable` row with a `not_read` note, never silence, so a
+first run without the variable shows each node that still has to be allowed. List the domain the
+nodes are under, or their address range:
+
+```yaml
+pqc_aap_allowed_endpoints: ["example.com", "192.0.2.0/24"]
+# only where the platform nodes are reached through NAT64: the site's own prefix, with its length
+# pqc_aap_nat64_prefixes: ["64:ff9b:1:abcd::/64"]
+```
+
+`pqc_aap_nat64_prefixes` is empty by default, and every NAT64 address is then refused. The layout
+of an address under `64:ff9b:1::/48` depends on the prefix length the site chose, which only the
+site knows, so nothing is guessed. An entry must be an IPv6 prefix of an RFC 6052 length; any other
+entry is a note and permits nothing.
+
+When the variable is set, it replaces the default. What was in force is stored in
+`collector_info.aap_allowed_endpoints`.
+
+| Connection path | How the endpoint is found | What is read |
+|---|---|---|
+| Client to platform gateway | the platform URL | TLS version, key-exchange group, whether `X25519MLKEM768` is negotiated when offered, cipher suite, TLS 1.3, the served certificate's key and signature algorithm |
+| Gateway to automation controller, Event-Driven Ansible and automation hub | `GET <gateway>/services/`, `/service_nodes/`, `/service_clusters/`: each service's `service_port` on every node `address` of its cluster, named by the cluster's `service_type` | the same |
+| Automation mesh (receptor) | `GET <controller>/instances/`: `hostname` and `listener_port` of every control, hybrid, hop and execution node that has a listener | the same, from the network side |
+| Platform to its database | `pqc_aap_database_host` (PostgreSQL STARTTLS) | the same |
+| Platform to managed nodes over SSH, client side | `ssh -G` in the execution environment: the effective `KexAlgorithms`, `Ciphers`, `MACs`, `HostKeyAlgorithms` and `PubkeyAcceptedAlgorithms`, with no connection made | one row per algorithm on `<host>:ssh_client:kex`, `:encryption`, `:mac`, `:hostkey_algorithms`, `:pubkey_algorithms` |
+| Machine credentials | `GET <controller>/credentials/?credential_type__namespace=ssh` | per credential id, which inputs are set (private key, signed certificate, password). A count in `collector_info.aap_machine_credentials`, and a `not_read` note for each credential that holds a key |
+
+Each TLS endpoint is read by the endpoint collector, not by a copy of it, and is filed on the
+asset `<inventory host>:tls:<role>:<host>:<port>` (for example
+`aap-control-plane:tls:mesh-hop:hop1.example.com:27199`), so one result carries the whole control
+plane and a migration plan can name a single path.
+
+- **Fail closed.** Every planned endpoint becomes a row. One that gives no handshake is a row whose
+  algorithm is `unreadable`, beside a `not_read` note with the reason; the policy reports it as an
+  unrecognised algorithm on that asset. When no endpoint answers at all, the lines end in
+  `end:unreachable` and the playbook refuses to store a result. An endpoint that was refused is not
+  evidence either. An API read that fails, answers with a redirect, or returns more than one page
+  of 200 records, is a note.
+- **A path the platform records as having no TLS is a row the policy evaluates.** A gateway service
+  recorded by the gateway as `is_service_https: false`, a receptor listener recorded with
+  `protocol: ws`, and a platform URL given as `http` each produce an inventory row on the path's
+  asset with the algorithm `plaintext`, beside a note that says where the fact came from
+  ("recorded by the gateway as is_service_https: false. The connection itself was not observed",
+  "recorded by the controller with protocol ws. The connection itself was not observed", "the
+  platform URL given is http"). The row
+  states the platform's own record; nothing is connected to, so the connection itself was not
+  observed. The policy at the
+  pinned library has no class for an unencrypted path, so it reports the row as an unrecognised
+  algorithm on that asset and the result is not compliant; a dedicated finding is a library change.
+  Such a row counts as evidence: a deployment with only plaintext paths still stores a result.
+- **No secret is read.** The controller API returns the literal `$encrypted$` in place of a
+  private key, a signed certificate and a password, and the collector keeps only the credential id
+  and which of those inputs are set. Credential names and user names are not kept.
+- **The key algorithm of a machine credential is read on the managed node.** The API does not
+  expose it. The Linux collector reads each `authorized_keys` file (`ssh-keygen -l`), which is where
+  the public half of every credential key that can log in is; run it against the managed nodes for
+  that evidence. A signed certificate's algorithm is printed by `ssh-keygen -L -f <certificate>`
+  where the certificate was issued.
+- **SSH client settings are those of the execution environment the job runs in.** Launch the
+  template with the execution environment whose settings are wanted. `ssh -G` resolves the
+  system-wide configuration and crypto policy; `ansible_ssh_common_args` set in an inventory are
+  not part of it. A job that uses another connection plugin (`ansible.netcommon.network_cli` with
+  `ansible-pylibssh`, WinRM) is read with the Cisco or Windows collector on the target side.
+- **Not collected by this collector, and what reads it:** Redis and the Event-Driven Ansible event
+  stream listeners are read by naming them in `pqc_aap_extra_endpoints`; certificates and keys at
+  rest on the platform nodes (the receptor CA, the gateway and service certificates) are read by
+  the Linux collector run against those nodes with `pqc_extra_cert_dirs`; on OpenShift the routes
+  are read as the platform URL and extra endpoints.
+
+## What the execution environment needs
+
+The endpoint collector and the Ansible Automation Platform collector run in the execution
+environment, not on a target, and call two commands there: `openssl` (every TLS read) and `ssh`
+with `ssh-keyscan` and `ssh-keygen` (package `openssh-clients`; the SSH reads and `ssh -G`).
+
+| Definition | Where the packages are installed |
+|---|---|
+| `ansible/execution-environments/aac-compliance-ee` | the `microdnf install` build step in `execution-environment.yml`. Its `bindep.txt` lists them too, but that definition has no `dependencies.system` entry, so `bindep.txt` is not read by the build |
+| `install/existing-aap/extended/ee` | `bindep.txt`, which that definition reads |
+
+An `aac-compliance-ee` image built from the definition as it was before 2026-12-07 was not given
+the `openssl` package by its build; rebuild it.
+
+| In the execution environment | What the reader reports |
+|---|---|
+| no `openssl` command | The reader prints `missing_cmd\|openssl` and reads nothing. For an endpoint host the run is refused. For the platform, every TLS endpoint is an `unreadable` row whose note says "the endpoint reader did not run: the execution environment has no openssl command", `collector_info.aap_reader` says the same and that it is not a network fault, and `collector_info.aap_endpoints` counts the hosts not read for that reason |
+| OpenSSL older than 3.5 | Everything except the hybrid offer is read: negotiated group, cipher suite, TLS 1.3, served certificate. The second probe cannot offer `X25519MLKEM768` (`openssl s_client -groups` rejects the name), so the row carries `client_offered_pqc: false`: nothing is claimed about whether the endpoint would accept the hybrid, and the row is not used as evidence against it. A hybrid-capable endpoint is therefore reported with the classical group this client negotiated |
+| OpenSSL 3.5 or later | The hybrid is offered: `negotiated` (the row carries the hybrid group) or `refused` |
+
+`collector_info.probed_from` records the OpenSSL version that made the read. On a UBI 9 base,
+OpenSSL 3.5 arrives with RHEL 9.7 (Red Hat Enterprise Linux 9.7 release notes, "OpenSSL rebased to
+3.5"); an image on an earlier UBI 9 minor release has an older OpenSSL and reports as the second
+row. The version in an image on another base is whatever that base ships; read it from
+`collector_info.probed_from` after the first run.
+
+## What the policy does with the rows
+
 The policy classifies each row itself: a quantum-vulnerable public-key algorithm with no migration
-planned is a NIST IR 8547 violation, a broken hash is a FIPS 180-4 violation, a malformed row is an
-input-contract violation, and anything carrying a FIPS PQC marker (ML-KEM, ML-DSA, SLH-DSA, LMS,
-XMSS, Kyber hybrids) counts as protected. The mapper only renames; it never reclassifies.
+planned is a finding against the NIST IR 8547 transition timeline, a broken hash (SHA-1, MD5) is a
+finding citing IR 8547 Table 8, a malformed row is an input-contract violation, and anything carrying
+a NIST-approved PQC marker (FIPS 203/204/205: ML-KEM, ML-DSA, SLH-DSA; SP 800-208: LMS, XMSS) counts
+as protected; pre-standard names (Kyber, Dilithium and the others listed under module v1.2 below)
+are not. The mapper renames and
+does not reclassify, with two stated exceptions: a measured endpoint without TLS 1.3 sets
+`federal.tls_1_3_supported` false, and a listener whose suite below TLS 1.3 has no key-exchange part
+has its `tls` row named `RSA`.
 
 ## Scoring
 
-The policy reports `controls_evaluated` (10 on the general profile, 14 federal, 18 nss) and a
+The policy reports `controls_evaluated` for the profile (the count depends on the library commit) and a
 violation list in which the data-driven checks produce one entry per offending asset. The stored
 row caps `failed_controls` at `controls_evaluated`, so a host with twenty vulnerable assets scores
 the control class as failed once rather than going negative; the asset counts
@@ -55,7 +404,15 @@ in the row's metadata and in the report file, and every violation entry is kept.
 3. Seed the template once: "AAC - Seed PQC Readiness Template".
 4. Copy `ansible/vars/pqc_attestations.yml.example` to `pqc_attestations.yml` and have the
    programme owner set what is true, or pass the same keys as extra_vars.
-5. Launch "AAC - PQC Readiness Assessment" with a LIMIT of the Linux hosts to assess.
+5. Launch "AAC - PQC Readiness Assessment" with a LIMIT, the credential for the platform in that
+   LIMIT (SSH, WinRM or network), and the profile in the survey. One job reads one platform's
+   credential: launch once per platform, or keep the connection variables per group in the
+   inventory. IOS devices carry `ansible_connection: ansible.netcommon.network_cli` and
+   `ansible_network_os: cisco.ios.ios`; the execution environment needs `cisco.ios`
+   (`aac-compliance-ee/requirements.yml` carries it; rebuild an image that predates the line).
+
+For the Ansible Automation Platform control plane, the LIMIT is the one host that carries
+`pqc_platform: aap`, and the credential is "AAP Token (extra_vars)"; no machine credential is used.
 
 Prove the contract without a host: `tests/pqc_mapper/README.md`.
 

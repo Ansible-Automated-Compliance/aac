@@ -56,7 +56,9 @@ pqc_attestations:
 
 # Migration plan per asset. The policy flags a quantum-vulnerable algorithm
 # with no migration planned; list the collected asset names (as the evidence
-# shows them: "<host>:<path>", "<host>:sshd", "<host>:tls:<port>") that are
+# shows them: "<host>:<path>", "<host>:sshd", "<host>:tls:<port>"; on Windows
+# "<host>:Cert:\LocalMachine\My\<thumbprint>", "<host>:schannel:suite:<name>";
+# on IOS "<device>:ssh:kex", "<device>:ikev2:proposal:<name>", ...) that are
 # covered by the plan, or set the default to true once the plan covers the
 # whole estate.
 pqc_migration_planned_default: false
