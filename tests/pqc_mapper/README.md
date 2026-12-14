@@ -28,46 +28,15 @@ appears in `system_info.collector_notes`.
 Against a library pinned before module v1.1 the same input evaluates as before:
 the added fields are ignored.
 
-For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
-classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
-
-## Endpoint: TLS, STARTTLS and SSH read over the network
-
-`captured/endpoint_rhel9.txt` is the endpoint collector's own shell block, run in one RHEL 9.8
-container against a second one over the container network (first line of the file says what was
-listening). Through the mapper and the policy at the pinned library commit, federal profile:
-44 inventory rows, 22 quantum-vulnerable, none unrecognised, one `not_read` note for the port
-nothing listened on.
-
-## Linux: sshd lists, authorised keys, NSS databases, key stores, TLS listeners
-
-`captured/linux_rhel9.txt` and `captured/linux_rhel10.txt` are the collector's own shell block, run as root
-in `ubi9` and `ubi10` containers (2026-12-05). Each container had sshd running, generated host keys,
-`authorized_keys` files for root and one user, two certificates in `/etc/pki/nssdb`, four key stores (a
-JKS, a PKCS#12 with no password and two that need a password), throwaway certificates, four
-`openssl s_server` listeners (one of them on a port that is not listed and bound to the container's own
-address), a plain HTTP server and a silent TCP listener. They are real
-output, not written from documentation; the first line of each says how it was made. The tasks were also
-run with `ansible-playbook` against `ubi9` and `ubi10` containers. They have not been run as an AAP job
-against a managed host.
-
-Measured through the parser, the mapper and the policy (federal profile, every attestation true).
-"Before" is the same capture without the lines added on 2026-12-05:
-
-| Capture | Rows before | Rows now | Quantum-vulnerable rows | Unrecognised |
-|---|---|---|---|---|
-| RHEL 9.8 | 17 | 77 | 15 → 46 | 1 → 0 |
-| RHEL 10.3 | 20 | 76 | 14 → 42 | 1 → 1 |
-
-Where the added rows come from: 29 sshd rows (5 ciphers, 8 MACs, 16 host-key algorithms); a cipher and a
-hash row per listener that completed a handshake; a key row and a signature-hash row per served
-certificate; the listener on 10443, which only discovery finds; 4 rows for the keys in the two
-`authorized_keys` files; and two rows for each of the 2 NSS and 3 key-store certificates. The two
-password-protected stores give no row and one `not_read` note each. The non-TLS listeners (22, 8080, 7000)
-produce no row. The row still unrecognised on RHEL 10 is the listed port 9443, which offers only RSA key
-transport: RHEL 10's DEFAULT policy will not negotiate it, so the probe saw no handshake. New findings on
-both: sshd's default MAC list accepts `hmac-sha1` (IR 8547 Table 8), and `chacha20-poly1305` and `umac-128`
-are reported as not NIST-approved.
+`test_partial_collection.py` (run by `pytest tests`) holds the completeness rule: the inventory is
+complete only when the block ended in `end:ok` (once, last), nothing was truncated and every required
+section was read. The Linux collector requires all four sections (`certificates`, `ssh_host_keys`,
+`ssh_kex`, `tls_listeners`); a collector for another platform passes its own `pqc_required_sections`
+and, for its own commands, `pqc_section_of_command`. An incomplete inventory has `collector_ok: false`,
+its reasons in `system_info.collector_incomplete`, and no `crypto_inventory` row; the playbook refuses
+the host. The policy contract has no way to mark one asset class as not collected, which is why the
+whole inventory is withheld. A TLS listener whose group could not be read is `tls_unprobed|<port>`,
+never a row with the algorithm `unknown`.
 
 The fixture is synthetic (no lab identifiers, no secrets, no key material).
 The harness also proves a hostile payload (`{{ lookup('pipe','id') }}`) placed

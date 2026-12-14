@@ -38,7 +38,7 @@
       file:
         path: "{{ report_dir }}"
         state: directory
-        mode: '0755'
+        mode: '0700'
 
     # ── Collect VyOS config via podman exec ───────────────────────────────────
     # Play runs on the AAC host, which owns the container. `show configuration json`
@@ -87,6 +87,7 @@
       copy:
         content: "{{ opa_input | to_nice_json }}"
         dest: "{{ report_dir }}/{{ vyos_hostname }}_vyos_facts_{{ timestamp }}.json"
+        mode: '0600'
 
     # ── OPA Evaluation ─────────────────────────────────────────────────────────
 

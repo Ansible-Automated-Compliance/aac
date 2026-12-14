@@ -1,14 +1,26 @@
 # aac.pqc
 
+Two things: the controller-side parsers for the PQC Readiness cryptographic
+inventory (below), and the role `aac.pqc.issue_certificate`, which replaces a
+TLS certificate on a managed host with one issued by the site's CA
+(`roles/issue_certificate/README.md`, `docs/frameworks/PQC_CERTIFICATE_ISSUANCE.md`).
+
+## Parsers
+
 Controller-side parsers for the PQC Readiness cryptographic inventory
 (`ansible/playbooks/pqc_readiness_assessment.yml`, policy
 `policies/frameworks/federal/pqc`).
 
+> AAC is an independent open-source project. It is not a Red Hat product and is not supported by
+> Red Hat or by the Ansible project.
+
 One filter, one parser per platform:
 
 ```yaml
+stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('linux') }}"   # the Linux collector's own lines
 stdout_lines: "{{ by_command | aac.pqc.pqc_collector_lines('ios') }}"       # {show command: output}
 stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('windows') }}"
+stdout_lines: "{{ {'plan': plan, 'reads': reads, 'ssh_client': lines} | aac.pqc.pqc_collector_lines('aap') }}"
 ```
 
 Each parser returns lines in the protocol `ansible/tasks/pqc_build_opa_input.yml`
@@ -27,24 +39,20 @@ Rules the parsers keep:
   keys and signature algorithms → `signature`; ciphers → `symmetric`; MACs,
   hashes and PRFs → `hashing`.
 
-## CycloneDX 1.6 CBOM
+## Ansible Automation Platform
 
-`plugins/filter/pqc_cbom.py` (see `docs/frameworks/PQC_READINESS.md`):
-
-```yaml
-content: "{{ opa_input | aac.pqc.pqc_cbom_export(compliance_result, assessment_timestamp) | to_nice_json }}"
-imported: "{{ cbom_document | aac.pqc.pqc_cbom_import(inventory_hostname, today, max_age_days) }}"   # rows, lines
-imported: "{{ pqc_crypto_report | aac.pqc.pqc_snapshot_import(today, max_age_days) }}"               # pqc.ansible crypto_posture_snapshot
-```
-
-`plugins/lookup/raw_var.py` returns a variable as JSON text without templating it. The import task
-uses it for a document handed over as a variable (`pqc_import_document`, a workflow artifact), so
-text inside an untrusted document is never evaluated.
-
-The export writes the inventory AAC's collectors read, with the policy's
-classification copied beside each row. The import returns the rows another
-tool's CBOM describes, for the same mapper and policy; an asset it cannot read
-in full stays an incomplete row, which the policy reports. Neither classifies.
+`aac.pqc.pqc_aap_plan` turns the platform's own API records (gateway services, service nodes and
+service clusters; controller instances, instance groups, ping and machine credentials) and the
+site's variables into the list of TLS endpoints to read, grouped by host. It discovers; it does
+not judge. An endpoint the API names is planned only inside the operator's allowlist and under a
+limit, never at a loopback, link-local or cloud metadata address, and each refusal is a note and
+an `unreadable` row. Each name is resolved once and the reader is handed that address, so what was
+checked is what is read; a path on record as having no TLS is a `plaintext` row.
+`aac.pqc.pqc_aap_token_target` says whether the API token may be sent to a URL: over https only,
+and inside a job only to the job's own controller. The `aap` parser then refiles what `collect_pqc_endpoint_facts.yml` read for each host
+on `tls:<role>:<host>:<port>`, adds a row marked `unreadable` for a planned port that gave no
+handshake, and files the `ssh -G` client lists by usage. See
+`ansible/tasks/collect_pqc_aap_facts.yml`.
 
 ## Adding a platform
 
@@ -60,4 +68,5 @@ it in `PARSERS`. The mapper and the policy do not change.
 `tests/pqc_mapper/test_pqc_collectors.py` runs the parsers over fixtures
 written from vendor documentation, renders the mapper and evaluates the result
 with OPA. The parsers have not been run against a real Windows host or Cisco
-device.
+device. The `aap` plan and parser are tested against a fixture written from the
+documented API fields; they have not been run against a deployment.
