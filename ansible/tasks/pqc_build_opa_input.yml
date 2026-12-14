@@ -33,7 +33,7 @@
 # commands to sections. A missing_cmd for a command that is in no map is
 # treated as required: an unknown gap is not a pass.
 # The other collectors (pqc_platform_resolved, set by the playbook, is not
-# "linux") keep the completeness contract each one states in its own file: its
+# "linux"; without it, the info|platform|<name> line their parser writes) keep the completeness contract each one states in its own file: its
 # end marker. Windows ends in end:partial when a Schannel or certificate store
 # read threw, IOS in end:skipped when no command answered, the endpoint reader
 # in end:unreachable when no listed port accepted a connection. For them the
@@ -110,7 +110,17 @@
   vars:
     _lines: "{{ pqc_raw.stdout_lines | default([]) }}"
     _ended: "{{ (_lines | select('equalto', 'end:ok') | list | length) == 1 and (_lines | last | default('')) == 'end:ok' }}"
-    _platform_in: "{{ pqc_platform_resolved | default('linux') }}"
+    # info|<key>|<value> lines: what the platform parser recorded beside the rows
+    _info: >-
+      {%- set o = {} -%}
+      {%- for l in _lines if l.startswith('info|') -%}
+        {%- set p = l.split('|') -%}
+        {%- if (p | length) >= 3 and p[1] -%}{%- set _ = o.update({p[1]: p[2:] | join('|')}) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ o }}
+    # the playbook's own choice of collector when it is set; else what the platform parser wrote
+    # (info|platform|<name>, which the Linux collector never writes)
+    _platform_in: "{{ pqc_platform_resolved | default(_info.platform | default('linux')) }}"
     _required: >-
       {{ pqc_required_sections
          | default(['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners'] if _platform_in == 'linux'
@@ -212,14 +222,6 @@
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
         {%- if p[0] in ['openssl', 'mlkem_available', 'crypto_policy', 'fips'] -%}{%- set _ = o.update({p[0]: p[1]}) -%}{%- endif -%}
-      {%- endfor -%}
-      {{ o }}
-    # info|<key>|<value> lines: what the platform parser recorded beside the rows
-    _info: >-
-      {%- set o = {} -%}
-      {%- for l in _lines if l.startswith('info|') -%}
-        {%- set p = l.split('|') -%}
-        {%- if (p | length) >= 3 and p[1] -%}{%- set _ = o.update({p[1]: p[2:] | join('|')}) -%}{%- endif -%}
       {%- endfor -%}
       {{ o }}
     # tls13|<asset>|yes|no|unknown: measured TLS 1.3 support per endpoint

@@ -267,3 +267,15 @@ def test_an_rsa_key_transport_listener_is_named_rsa_not_unprobed():
     assert rendered["system_info"]["collector_ok"] is True
     assert {"asset": "fixture-host.example.net:tls:9443", "algorithm": "RSA"}.items() <= next(
         r for r in rendered["pqc"]["crypto_inventory"] if r["asset"].endswith(":tls:9443") and r["usage"] == "key_establishment").items()
+
+
+def test_the_aap_reader_files_an_unprobed_port_as_unreadable_like_any_port_it_did_not_read():
+    """The control-plane collector keeps its own contract: every planned port ends as a row, and
+    one the endpoint reader could not read is `unreadable` beside a not_read note."""
+    plan = {"lines": [], "endpoints": [{"host": "aap.example.com", "roles": {"443": "gateway"}}]}
+    reads = [{"host": "aap.example.com", "lines": ["info|platform|endpoint", "tls_unprobed|443|unknown",
+                                                   "tls13|tls:443|unknown", "end:ok"]}]
+    lines = list(_plugin().pqc_collector_lines({"plan": plan, "reads": reads, "ssh_client": None}, "aap"))
+    assert "tls|gateway:aap.example.com:443|unreadable|unknown" in lines
+    assert any(l.startswith("not_read|endpoint|tls:gateway:aap.example.com:443|") for l in lines)
+    assert not any(l.startswith(("tls_unprobed", "unparsed|")) for l in lines)
