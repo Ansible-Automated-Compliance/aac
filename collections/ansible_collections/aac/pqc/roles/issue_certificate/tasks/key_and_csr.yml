@@ -1,0 +1,53 @@
+---
+# The private key is generated on the managed host, beside the key it will
+# replace, and is never read back, copied or printed. Every task that touches
+# it is no_log.
+
+- name: Create a working directory on the host
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: .aac-pqc
+  register: _pqc_work
+
+- name: Create the new key file with its final owner and mode before the key is written
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ _pqc_key_new }}"
+    owner: "{{ pqc_cert_key_owner }}"
+    group: "{{ pqc_cert_key_group }}"
+    mode: "{{ pqc_cert_key_mode }}"
+  no_log: true
+
+- name: Generate the private key on the host
+  ansible.builtin.command:
+    argv: "{{ [pqc_cert_openssl_bin, 'genpkey'] + _pqc_key_spec.genpkey_args + ['-out', _pqc_key_new] }}"
+  changed_when: true
+  no_log: true
+
+- name: Keep the owner and mode of the new key
+  ansible.builtin.file:
+    path: "{{ _pqc_key_new }}"
+    owner: "{{ pqc_cert_key_owner }}"
+    group: "{{ pqc_cert_key_group }}"
+    mode: "{{ pqc_cert_key_mode }}"
+  no_log: true
+
+- name: Create the certificate signing request
+  ansible.builtin.command:
+    argv: "{{ [pqc_cert_openssl_bin, 'req', '-new', '-key', _pqc_key_new, '-subj', _pqc_subject, '-addext', 'subjectAltName=' ~ _pqc_san, '-out', _pqc_work.path ~ '/request.csr'] }}"
+  changed_when: true
+  no_log: true
+
+- name: Check the request's own signature
+  ansible.builtin.command:
+    argv: ["{{ pqc_cert_openssl_bin }}", "req", "-in", "{{ _pqc_work.path }}/request.csr", "-noout", "-verify"]
+  changed_when: false
+
+- name: Read the request (public)
+  ansible.builtin.slurp:
+    src: "{{ _pqc_work.path }}/request.csr"
+  register: _pqc_csr_file
+
+- name: Hand the request to the provider
+  ansible.builtin.set_fact:
+    _pqc_csr_pem: "{{ _pqc_csr_file.content | b64decode }}"

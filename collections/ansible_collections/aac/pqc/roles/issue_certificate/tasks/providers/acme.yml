@@ -1,0 +1,182 @@
+---
+# Provider: acme. In: _pqc_csr_pem. Out: _pqc_issued {leaf, chain}, _pqc_provider_detail.
+#
+# community.crypto.acme_certificate runs in the execution environment with the
+# ACME account key; only the CSR goes to the CA. The challenge is answered on
+# the managed host (http-01) or by the operator's task file (dns-01).
+#
+# Tasks that carry the account key or the binding key are no_log. Their result
+# is checked by the task after them, so the CA's error message is still shown.
+
+- name: Create a working directory in the execution environment
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: .aac-pqc-acme
+  delegate_to: localhost
+  become: false
+  register: _pqc_acme_work
+
+- name: Order, answer the challenge, collect the chain
+  block:
+    - name: Register the ACME account with the CA's external account binding
+      community.crypto.acme_account:
+        acme_directory: "{{ pqc_acme_directory }}"
+        acme_version: 2
+        account_key_src: "{{ pqc_acme_account_key_src | default(omit, true) }}"
+        account_key_content: "{{ pqc_acme_account_key_content | default(omit, true) }}"
+        state: present
+        allow_creation: true
+        contact: "{{ pqc_acme_contact }}"
+        terms_agreed: "{{ pqc_acme_terms_agreed | bool }}"
+        external_account_binding:
+          kid: "{{ pqc_acme_eab_kid }}"
+          alg: "{{ pqc_acme_eab_alg }}"
+          key: "{{ pqc_acme_eab_key }}"
+        validate_certs: "{{ pqc_acme_validate_certs | bool }}"
+        request_timeout: "{{ pqc_acme_request_timeout | int }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+      ignore_errors: true
+      register: _pqc_acme_account
+      when: pqc_acme_eab_kid | length > 0
+
+    - name: Stop when the account could not be registered
+      ansible.builtin.fail:
+        msg: "ACME account registration at {{ pqc_acme_directory }} failed: {{ _pqc_acme_account.msg | default('no message') }}"
+      when: _pqc_acme_account is failed
+
+    - name: Place the order (first pass)
+      community.crypto.acme_certificate: &pqc_acme_order
+        acme_directory: "{{ pqc_acme_directory }}"
+        acme_version: 2
+        account_key_src: "{{ pqc_acme_account_key_src | default(omit, true) }}"
+        account_key_content: "{{ pqc_acme_account_key_content | default(omit, true) }}"
+        modify_account: "{{ (pqc_acme_modify_account | bool) and (pqc_acme_eab_kid | length == 0) }}"
+        terms_agreed: "{{ pqc_acme_terms_agreed | bool }}"
+        challenge: "{{ pqc_acme_challenge }}"
+        csr_content: "{{ _pqc_csr_pem }}"
+        dest: "{{ _pqc_acme_work.path }}/leaf.pem"
+        chain_dest: "{{ _pqc_acme_work.path }}/chain.pem"
+        force: true
+        validate_certs: "{{ pqc_acme_validate_certs | bool }}"
+        request_timeout: "{{ pqc_acme_request_timeout | int }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+      ignore_errors: true
+      register: _pqc_acme_first
+
+    - name: Stop when the order was refused
+      ansible.builtin.fail:
+        msg: "The ACME order at {{ pqc_acme_directory }} failed: {{ _pqc_acme_first.msg | default('no message') }}"
+      when: _pqc_acme_first is failed
+
+    - name: Refuse a challenge path that is not an ACME token
+      ansible.builtin.assert:
+        that: item.value['http-01'].resource is match('^\.well-known/acme-challenge/[A-Za-z0-9_-]+$')
+        fail_msg: "The CA sent an http-01 path that is not a token under .well-known/acme-challenge. Refusing to write it."
+        quiet: true
+      loop: "{{ _pqc_acme_first.challenge_data | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: pqc_acme_challenge == 'http-01'
+
+    - name: Create the http-01 challenge directory on the host
+      ansible.builtin.file:
+        path: "{{ pqc_acme_http01_webroot }}/.well-known/acme-challenge"
+        state: directory
+        mode: "0755"
+      when:
+        - pqc_acme_challenge == 'http-01'
+        - _pqc_acme_first.challenge_data | default({}) | length > 0
+
+    - name: Publish the http-01 challenge on the host
+      ansible.builtin.copy:
+        dest: "{{ pqc_acme_http01_webroot }}/{{ item.value['http-01'].resource }}"
+        content: "{{ item.value['http-01'].resource_value }}"
+        mode: "0644"
+      loop: "{{ _pqc_acme_first.challenge_data | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: pqc_acme_challenge == 'http-01'
+
+    - name: Publish the dns-01 records with the operator's task file
+      ansible.builtin.include_tasks: "{{ pqc_acme_dns01_tasks }}"
+      vars:
+        # {record name: [TXT values]}
+        pqc_acme_dns_records: "{{ _pqc_acme_first.challenge_data_dns | default({}) }}"
+      when: pqc_acme_challenge == 'dns-01'
+
+    - name: Let the CA validate and collect the certificate (second pass)
+      community.crypto.acme_certificate:
+        <<: *pqc_acme_order
+        data: "{{ _pqc_acme_first }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+      ignore_errors: true
+      register: _pqc_acme_second
+
+    - name: Stop when the CA did not issue
+      ansible.builtin.fail:
+        msg: "The CA at {{ pqc_acme_directory }} did not issue the certificate: {{ _pqc_acme_second.msg | default('no message') }}"
+      when: _pqc_acme_second is failed
+
+    - name: Read the issued certificate
+      ansible.builtin.slurp:
+        src: "{{ _pqc_acme_work.path }}/leaf.pem"
+      delegate_to: localhost
+      become: false
+      register: _pqc_acme_leaf
+
+    - name: Look for intermediates
+      ansible.builtin.stat:
+        path: "{{ _pqc_acme_work.path }}/chain.pem"
+      delegate_to: localhost
+      become: false
+      register: _pqc_acme_chain_stat
+
+    - name: Read the intermediates
+      ansible.builtin.slurp:
+        src: "{{ _pqc_acme_work.path }}/chain.pem"
+      delegate_to: localhost
+      become: false
+      register: _pqc_acme_chain
+      when: _pqc_acme_chain_stat.stat.exists
+
+    - name: Return the chain
+      ansible.builtin.set_fact:
+        _pqc_issued:
+          leaf: "{{ _pqc_acme_leaf.content | b64decode }}"
+          chain: "{{ (_pqc_acme_chain.content | b64decode) if _pqc_acme_chain_stat.stat.exists else '' }}"
+        _pqc_provider_detail:
+          acme_directory: "{{ pqc_acme_directory }}"
+          challenge: "{{ pqc_acme_challenge }}"
+          order_uri: "{{ _pqc_acme_second.order_uri | default(_pqc_acme_first.order_uri | default('')) }}"
+  always:
+    - name: Remove the http-01 challenge from the host
+      ansible.builtin.file:
+        path: "{{ pqc_acme_http01_webroot }}/{{ item.value['http-01'].resource }}"
+        state: absent
+      loop: "{{ _pqc_acme_first.challenge_data | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - pqc_acme_challenge == 'http-01'
+        - item.value['http-01'].resource | default('') is match('^\.well-known/acme-challenge/[A-Za-z0-9_-]+$')
+
+    - name: Remove the dns-01 records with the operator's task file
+      ansible.builtin.include_tasks: "{{ pqc_acme_dns01_cleanup_tasks }}"
+      vars:
+        pqc_acme_dns_records: "{{ _pqc_acme_first.challenge_data_dns | default({}) }}"
+      when:
+        - pqc_acme_challenge == 'dns-01'
+        - pqc_acme_dns01_cleanup_tasks | length > 0
+
+    - name: Remove the working directory in the execution environment
+      ansible.builtin.file:
+        path: "{{ _pqc_acme_work.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
