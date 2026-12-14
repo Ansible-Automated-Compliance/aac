@@ -2,37 +2,6 @@
 
 ## Unreleased
 
-### Changed — policy library pinned to `847596d7` (from `60e7cc9f`, 20 library commits)
-
-**Results change with this pin for PCI DSS, DORA, 23 NYCRR Part 500 and PQC Readiness.** Library changes between the two pins are in the library's CHANGELOG; the effects on this repository are:
-
-- **PCI DSS requirement 12, DORA and 23 NYCRR Part 500 now need `input.pqc`.** Each new check reports "evidence missing" for the cryptographic inventory, its review date and the assessment date when `input.pqc` is absent. The playbook for these three frameworks (`generic_framework_assessment.yml`) posts `assessment_input` unchanged and does not send `pqc`, so a run with the shipped playbooks reports those findings, and a PCI DSS requirement 12 that passed before now fails. Control totals on empty input: DORA 300 → 303, NY DFS Part 500 45 → 47, PCI DSS 12 (requirement 12 has 21 gating checks, was 20). To clear them, supply the PQC readiness document as `input.pqc` with `inventory.reviewed_date`. Measured on empty input only; no input that passed requirement 12 before was tested.
-- **23 NYCRR Part 500 findings are re-keyed to the amended paragraphs** (39 of 46), and the two 500.6(b) retention periods, which were reversed in the module, are corrected. `cra.*` and `csa_ccm.*` finding ids also change. Stored findings from before the pin carry the old ids.
-- **PQC Readiness module v1.2**: pre-standard post-quantum names (Kyber, Dilithium, SPHINCS+, Falcon, HQC, sntrup761) are no longer counted as post-quantum, DSA fails under the federal and nss profiles, and under nss a hybrid is not judged against CNSA 2.0. Control counts are unchanged; on the repository's PQC fixture the result is identical (22 controls, 8 failed, 13 violations). `pqc_policy_version` stored with PQC results is now "PQC Readiness v1.2".
-- **Stricter CIS values**: CIS Microsoft 365 v7, Debian 11, Ubuntu 20.04, MySQL 8.0 and Oracle 19c were corrected against the benchmark text; checks whose facts the collectors do not send yet report "evidence missing". On the repository's Oracle 19c fixture the result is unchanged (43 of 96).
-- **NIST SP 800-171 Rev 3, ISO/IEC 27001, NIST CSF 2.0 and CMMC Level 2** read benchmark results through the compliance spine when `input.reports` or `input.findings` are supplied; a benchmark gap fails the control. Unchanged when none are supplied.
-- **New in the library**: 37 DISA STIG platforms. They are not catalog keys in this repository.
-- Measured at the new pin: 107 of 107 catalog keys return a control count; 1,236 policy files (STIG 285, was 136). Coverage figures regenerated (`scripts/framework_coverage.py --write`). Python tests: 407 passed, 4 skipped.
-
-### Changed — policy library pinned to `60e7cc9f` (from `98c3291f`, 57 library commits)
-
-**Results change with this pin. Read this before you update.** The collector changes this pin needs are in the same release: numeric limits sent as numbers and reports read by their own counts (the entries below), and the PQC collector change.
-
-- **Missing or malformed evidence no longer passes.** Across the library only a boolean `true` passes a yes/no fact, a numeric limit is accepted only as a number, and a fact that was not collected is reported as "evidence missing". A control that passed for one of those reasons now fails with a message naming the fact. A rise in findings after this pin is the corrected result.
-- **Control totals are restated for 31 of the 107 catalog keys**, because a total is now a property of the standard and not of the input. Larger: NIST SP 800-53 266 → 546, DISA STIG RHEL 9 104 → 445 (the full V2 rule set), SOC 2 28 → 61, TISAX 51 → 77, and the CIS Linux and Windows benchmarks (CIS RHEL 9 263 → 352 when no profile is sent; with `level1_server` it is still 263). Smaller: NERC CIP 33 → 14 (one per standard, CIP-002 to CIP-015), IEC 62443 100 → 55, DORA 399 → 300, ISO/IEC 27701 134 → 108, SOX 35 → 31. Percentages stored after this pin are against the new totals, so compare trends across the pin with care. The full table is `docs/reference/FRAMEWORK_COVERAGE.md`.
-- **CIS benchmarks need a profile.** A CIS Linux assessment with no `profile` evaluates every recommendation and reports "PROFILE NOT SELECTED". The playbooks send it from `cis_rhel9_profile` and its siblings; check the variable is set for your hosts.
-- **DISA STIG RHEL 9 evaluates all 445 rules.** The Linux STIG collector does not yet send every fact those rules read, so expect "evidence missing" findings there until the collector work is complete.
-- **PQC Readiness module v1.1**: deadlines on the assessment date, row context, measured TLS evidence. Under the federal and nss profiles set `pqc_system_criticality` for your hosts.
-- **New in the library**: SWIFT CSCF v2026, ISO/IEC 27018:2025, ISO/IEC 27701:2025, Spain ENS, GovRAMP, TX-RAMP, OWASP ASVS 5.0.0, ISO/IEC 27017:2026. They are not yet catalog keys in this repository.
-- Measured on the repository's fixtures at both pins: CIS RHEL 9 with `level1_server` 234 of 263 pass at both; Oracle Database 19c STIG 43 of 96 pass at both; the PQC fixture goes from 18 controls and 11 violations (module v1.0) to 22 and 13 (v1.1).
-
-### Added — PQC collector sends row context, the assessment date and host evidence (policy module v1.1)
-
-- `collect_pqc_crypto_facts.yml`: the TLS probe reads the key-exchange group and not the key type (OpenSSL 3.5 prints "Peer Temp Key"), and each TLS listener gets a second probe that offers only `X25519MLKEM768`; the `tls` line carries the result (`negotiated`, `refused` or `no`).
-- `pqc_build_opa_input.yml`: every inventory row carries `protocol`; TLS rows carry `client_offered_pqc`; rows carry `criticality`, `system` and `data_lifetime_years` when the site declares `pqc_system_criticality`, `pqc_system_id` and `pqc_data_lifetime_years`; the input carries `assessment_date` and, on hosts with a system-wide cryptographic policy, `host.crypto_policy`, `host.pqc_capable` and `host.openssl_version`.
-- `pqc_attestations.yml.example`: `federal.tls_1_3_supported` added, the system context variables documented, and the note that an absent profile means "general" removed (the profile is required).
-- Additive: a library pinned before module v1.1 ignores the new fields.
-
 ### Fixed — stored results: the policy's own counts, the IEC 62443 report, stored-facts profiles
 
 - **Generic framework store.** `generic_framework_assessment.yml` derived `passed`, `failed` and the percentage from the number of findings (`total_controls - violation_count`). The library fixes `total_controls` as a property of the standard and counts distinct failed controls, so a report with more findings than controls stored a negative passed count and percentage (306 findings over 55 controls: passed -251, percentage -456.4). It now stores the report's own `total_controls`, `passed_controls` and `failed_controls`, fails the job naming the framework and the missing field when the report does not state them, stores a null `compliance_percentage` as NULL (never 0), and gives a report with no percentage key the share of its applicable controls it says passed. The finding count stays the finding count (`violation_count`, `violations`).
