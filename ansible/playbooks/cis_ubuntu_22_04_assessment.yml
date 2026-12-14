@@ -31,7 +31,7 @@
       file:
         path: "{{ assessment_report_dir }}"
         state: directory
-        mode: '0755'
+        mode: '0700'
       delegate_to: localhost
       become: no
 
@@ -250,6 +250,7 @@
       copy:
         content: "{{ compliance_facts | to_nice_json }}"
         dest: "{{ assessment_report_dir }}/{{ ansible_hostname }}_ubuntu_22_04_facts_{{ ansible_date_time.iso8601_basic_short }}.json"
+        mode: '0600'
       delegate_to: localhost
       become: no
 
@@ -289,6 +290,7 @@
       copy:
         content: "{{ opa_assessment.json.result | to_nice_json }}"
         dest: "{{ assessment_report_dir }}/{{ ansible_hostname }}_ubuntu_22_04_compliance_report_{{ ansible_date_time.iso8601_basic_short }}.json"
+        mode: '0600'
       delegate_to: localhost
       become: no
       when: opa_policy_available | bool

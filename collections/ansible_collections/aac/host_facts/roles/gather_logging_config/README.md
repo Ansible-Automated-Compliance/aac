@@ -234,22 +234,22 @@ host_logging_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 4.2.1.x - Configure rsyslog (7 controls):**
-- **4.2.1.1**: Ensure rsyslog is installed
-- **4.2.1.2**: Ensure rsyslog service is enabled and active
-- **4.2.1.3**: Ensure journald is configured to send logs to rsyslog
-- **4.2.1.4**: Ensure rsyslog default file permissions are configured
-- **4.2.1.5**: Ensure logging is configured
-- **4.2.1.6**: Ensure rsyslog is configured to send logs to a remote log host
-- **4.2.1.7**: Ensure rsyslog is not configured to receive logs from a remote client (informational)
+- **4.2.1.1**: whether the rsyslog package is installed (rpm query)
+- **4.2.1.2**: the enabled and active states of the rsyslog service
+- **4.2.1.3**: the ForwardToSyslog value in journald.conf
+- **4.2.1.4**: the $FileCreateMode directive read from /etc/rsyslog.conf
+- **4.2.1.5**: the logging rules (selector and destination lines) parsed from /etc/rsyslog.conf
+- **4.2.1.6**: remote-forwarding directives found in /etc/rsyslog.conf and the files under /etc/rsyslog.d
+- **4.2.1.7**: not read by any task at present; the role does not look for rsyslog listener modules (informational)
 
 **Section 4.2.2.x - Configure journald (4 controls):**
-- **4.2.2.1**: Ensure journald is configured to compress large log files
-- **4.2.2.2**: Ensure journald is configured to write logs to persistent disk
-- **4.2.2.3**: Ensure journald service is active
-- **4.2.2.4**: Ensure journald is not configured to send logs to rsyslog (opposite of 4.2.1.3, depends on strategy)
+- **4.2.2.1**: the Compress value in journald.conf
+- **4.2.2.2**: the Storage value in journald.conf
+- **4.2.2.3**: the enabled and active states of systemd-journald
+- **4.2.2.4**: the ForwardToSyslog value in journald.conf, read the opposite way to 4.2.1.3 (which of the two applies depends on the site's logging strategy)
 
-**Section 4.2.3 - Ensure permissions on all logfiles are configured (1 control):**
-- **4.2.3**: Ensure permissions on all logfiles are configured
+**Section 4.2.3 - Log file permissions (1 control):**
+- **4.2.3**: owner, group and mode of the critical log files and of the log directories, plus any file under /var/log whose mode is looser than the configured limit
 
 **Additional Log Security Controls (~5 controls):**
 - Log directory permissions

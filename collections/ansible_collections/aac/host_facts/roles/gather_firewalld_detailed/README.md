@@ -186,13 +186,13 @@ host_firewalld_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 3.5.1.x - Firewall Configuration:**
-- **3.5.1.1**: Ensure firewalld is installed
-- **3.5.1.2**: Ensure iptables-services not installed with firewalld
-- **3.5.1.3**: Ensure nftables either not installed or masked with firewalld
-- **3.5.1.4**: Ensure firewalld service enabled and running
-- **3.5.1.5**: Ensure firewalld default zone is set
-- **3.5.1.6**: Ensure network interfaces are assigned to appropriate zone
-- **3.5.1.7**: Ensure firewalld drops unnecessary services and ports
+- **3.5.1.1**: whether the firewalld package is installed (rpm query)
+- **3.5.1.2**: whether iptables-services is installed, from the conflicting-package query
+- **3.5.1.3**: whether nftables is installed, from the same conflicting-package query
+- **3.5.1.4**: the enabled and active states of the firewalld service
+- **3.5.1.5**: the default zone reported by firewall-cmd --get-default-zone
+- **3.5.1.6**: the zone each network interface is assigned to, with interfaces that have no zone listed as unassigned
+- **3.5.1.7**: the services enabled in every zone, with services on the role's potentially-dangerous list flagged
 
 **Total: 7 controls** (Note: CIS has 7 firewall controls, we gather facts for 6 main ones)
 

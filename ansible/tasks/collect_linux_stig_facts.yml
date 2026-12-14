@@ -24,7 +24,11 @@
 # fails the play (failed_when: false): a command that is absent on a platform
 # leaves its raw value empty, and the mapper (stig_linux_build_opa_input.yml)
 # derives nothing from an empty value — the policy then reports the control as
-# Open, never as a pass.
+# Open, never as a pass. For every fact where "nothing found" is the passing
+# answer (a list of offenders), the block prints a section header or a
+# "<name>_read:yes" sentinel when its source answered, so the mapper can tell
+# "collected, none found" from "not collected" (timed out, unreadable, command
+# absent) and send the key only in the first case.
 #
 # PRIVACY: /etc/shadow is read only to list account NAMES with an empty
 # password field; no hash leaves the host. sssd.conf is grepped for the four
@@ -69,12 +73,16 @@
   changed_when: false
   failed_when: false
 
+# "repos_read:yes" is printed only when /etc/yum.repos.d could be listed. Without it
+# the mapper sends no yum_repos (not collected), never an empty list that reads as
+# "every repository checks signatures".
 - name: STIG — repository enabled and gpgcheck flags
   shell: |
+    [ -d /etc/yum.repos.d ] && [ -r /etc/yum.repos.d ] && echo "repos_read:yes"
     awk 'FNR==1{sec=""} /^\[.*\]$/{sec=substr($0,2,length($0)-2); en[sec]=""; gc[sec]=""; next}
          sec!="" && /^[[:space:]]*enabled[[:space:]]*=/{split($0,a,"="); gsub(/[[:space:]]/,"",a[2]); en[sec]=a[2]}
          sec!="" && /^[[:space:]]*gpgcheck[[:space:]]*=/{split($0,a,"="); gsub(/[[:space:]]/,"",a[2]); gc[sec]=a[2]}
-         END{for (s in en) print s"|"en[s]"|"gc[s]}' /etc/yum.repos.d/*.repo 2>/dev/null || echo ""
+         END{for (s in en) print s"|"en[s]"|"gc[s]}' /etc/yum.repos.d/*.repo 2>/dev/null || true
   register: stig_repos_raw
   changed_when: false
   failed_when: false
@@ -187,25 +195,40 @@
   changed_when: false
   failed_when: false
 
+# A section header is printed only when its source file could be read. No header
+# means not collected: the mapper leaves the key out and the policy reports the
+# control Open (an unreadable /etc/shadow must not read as "no empty passwords").
 - name: STIG — account hygiene (names only, no hashes)
   shell: |
-    echo "=== empty_password ==="; awk -F: '($2 == "") {print $1}' /etc/shadow 2>/dev/null || true
-    echo "=== duplicate_uid ==="; cut -d: -f3 /etc/passwd | sort | uniq -d || true
-    echo "=== duplicate_gid ==="; cut -d: -f3 /etc/group | sort | uniq -d || true
-    echo "=== invalid_group ==="; awk -F: 'NR==FNR{g[$3]=1; next} !($4 in g){print $1":"$4}' /etc/group /etc/passwd 2>/dev/null || true
+    [ -r /etc/shadow ] && { echo "=== empty_password ==="; awk -F: '($2 == "") {print $1}' /etc/shadow 2>/dev/null || true; }
+    [ -r /etc/passwd ] && { echo "=== duplicate_uid ==="; cut -d: -f3 /etc/passwd | sort | uniq -d || true; }
+    [ -r /etc/group ] && { echo "=== duplicate_gid ==="; cut -d: -f3 /etc/group | sort | uniq -d || true; }
+    [ -r /etc/group ] && [ -r /etc/passwd ] && { echo "=== invalid_group ==="; awk -F: 'NR==FNR{g[$3]=1; next} !($4 in g){print $1":"$4}' /etc/group /etc/passwd 2>/dev/null || true; }
+    true
   register: stig_accounts_raw
   changed_when: false
   failed_when: false
 
+# The two interface lists carry a "<name>_read:yes" sentinel, printed only when the
+# source answered (/sys/class/net exists; `ip -o link` returned links). Without it the
+# mapper sends no list: "no wireless / no promiscuous interface" is a statement the
+# host has to make, not the absence of output.
 - name: STIG — FIPS, module signing, GRUB password, firewall, wireless and promiscuous interfaces
   shell: |
     echo "fips:$(cat /proc/sys/crypto/fips_enabled 2>/dev/null || echo unknown)"
     echo "module_sig_enforce:$(cat /sys/module/module/parameters/sig_enforce 2>/dev/null || echo unknown)"
     echo "grub_password_entries:$(cat /boot/grub2/user.cfg /boot/efi/EFI/redhat/user.cfg 2>/dev/null | grep -c '^GRUB2_PASSWORD=' || true)"
     echo "firewalld_state:$(firewall-cmd --state 2>/dev/null || echo not_running)"
-    for d in /sys/class/net/*; do [ -d "$d/wireless" ] && echo "wireless:$(basename "$d")"; done
+    if [ -d /sys/class/net ]; then
+      echo "wireless_read:yes"
+      for d in /sys/class/net/*; do [ -d "$d/wireless" ] && echo "wireless:$(basename "$d")"; done
+    fi
     nmcli -t -f TYPE,DEVICE device 2>/dev/null | awk -F: '$1=="wifi"{print "wireless:"$2}'
-    ip -o link 2>/dev/null | awk '/PROMISC/{sub(/:$/,"",$2); print "promisc:"$2}'
+    if links=$(ip -o link 2>/dev/null) && [ -n "$links" ]; then
+      echo "promisc_read:yes"
+      printf '%s\n' "$links" | awk '/PROMISC/{sub(/:$/,"",$2); print "promisc:"$2}'
+    fi
+    true
   register: stig_system_raw
   changed_when: false
   failed_when: false
@@ -227,8 +250,18 @@
   failed_when: false
   timeout: 180
 
+# "unsigned_read:yes" is printed only when the package query itself returned rows;
+# each unsigned package is then one "unsigned:<name>" row. A query that timed out,
+# failed or printed nothing leaves no sentinel, and the mapper sends no
+# unsigned_packages (not collected) instead of an empty list.
 - name: STIG — packages without a GPG signature
-  shell: rpm -qa --qf '%{NAME}|%{SIGPGP:pgpsig}\n' 2>/dev/null | awk -F'|' '$2 == "(none)" {print $1}' || echo ""
+  shell: |
+    out=$(rpm -qa --qf '%{NAME}|%{SIGPGP:pgpsig}\n' 2>/dev/null); rc=$?
+    if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
+      echo "unsigned_read:yes"
+      printf '%s\n' "$out" | awk -F'|' '$2 == "(none)" {print "unsigned:" $1}'
+    fi
+    true
   register: stig_unsigned_raw
   changed_when: false
   failed_when: false
