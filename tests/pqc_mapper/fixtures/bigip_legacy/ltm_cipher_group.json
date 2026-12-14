@@ -1,0 +1,19 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:ltm:cipher:group:groupcollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/ltm/cipher/group?ver=16.1.4",
+  "items": [
+    {
+      "name": "f5-default",
+      "partition": "Common",
+      "fullPath": "/Common/f5-default",
+      "ordering": "default",
+      "allow": [
+        {
+          "name": "f5-default",
+          "partition": "Common"
+        }
+      ]
+    }
+  ]
+}

@@ -64,7 +64,27 @@ def _windows_raw(name):
     return (FIX / (name + ".txt")).read_text().splitlines()
 
 
+def _bigip_raw(name):
+    raw = {}
+    for ep in plugin.BIGIP_ENDPOINTS:
+        f = FIX / name / (ep.replace("/", "_") + ".json")
+        raw[ep] = json.loads(f.read_text()) if f.exists() else None
+    return raw
+
+
+def _panos_raw(name):
+    raw = {}
+    for cmd in plugin.PANOS_COMMANDS:
+        f = FIX / name / (cmd.replace(" ", "_") + ".xml")
+        raw[cmd] = f.read_text() if f.exists() else None
+    return raw
+
+
 def _lines(fixture):
+    if fixture.startswith("bigip"):
+        return lines_for(_bigip_raw(fixture), "bigip")
+    if fixture.startswith("panos"):
+        return lines_for(_panos_raw(fixture), "panos")
     if fixture.startswith("ios"):
         return lines_for(_ios_raw(fixture), "ios")
     return lines_for(_windows_raw(fixture), "windows")

@@ -7,6 +7,18 @@ Rego library's `frameworks/federal/pqc`. This is how "the playbook really sends
 what the policy reads" is proven without an AAP job — the same method as
 `tests/stig_mapper/` and `tests/cis_mapper/`.
 
+F5 BIG-IP and Palo Alto PAN-OS are covered the same way:
+
+```
+fixtures/bigip_legacy/, fixtures/bigip_pqc/   one JSON file per iControl REST endpoint
+fixtures/panos_legacy/, fixtures/panos_pqc/   show_config_running.xml, show_system_info.xml
+```
+
+These fixtures were built from the vendors' documented API output (F5's iControl REST API
+reference; Palo Alto Networks' object specifications and CLI guide) and say so in their
+`_comment` / first line. The two collectors have not run against a device. The certificates in
+the PAN-OS fixtures are synthetic, generated for the fixture; their private keys were discarded.
+
 ```bash
 PY=$(head -1 "$(command -v ansible-playbook)" | sed 's/^#!//')   # the interpreter that has ansible
 $PY tests/pqc_mapper/render_pqc_mapper.py tests/pqc_mapper/fixture_pqc_raw.json /tmp/pqc_input.json
