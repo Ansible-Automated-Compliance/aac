@@ -385,6 +385,10 @@
       delegate_to: localhost
       become: false
 
+    - name: Write the collected inventory as a CycloneDX 1.6 CBOM (optional)
+      ansible.builtin.include_tasks: ../tasks/pqc_export_cbom.yml
+      when: pqc_export_cbom | default(false) | bool
+
     - name: Display compliance summary
       debug:
         msg: |

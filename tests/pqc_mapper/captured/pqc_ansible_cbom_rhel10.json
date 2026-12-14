@@ -1,0 +1,1105 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:00000000-0000-4000-8000-000000000001",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-07T21:19:25Z",
+    "lifecycles": [
+      {
+        "phase": "operations"
+      }
+    ],
+    "component": {
+      "type": "device",
+      "bom-ref": "host-000000000001",
+      "name": "host.example.com"
+    },
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "pqc.ansible",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-8c8f232f5649",
+      "name": "RSA",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "pke",
+          "parameterSetIdentifier": "3072",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sshkey-000000000001",
+      "name": "SSH host key: RSA",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "algorithmRef": "algo-8c8f232f5649",
+          "state": "active",
+          "format": "SSH",
+          "size": 3072
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-3c50911f6f20",
+      "name": "ECDSA",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "256",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sshkey-000000000002",
+      "name": "SSH host key: ECDSA",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "algorithmRef": "algo-3c50911f6f20",
+          "state": "active",
+          "format": "SSH",
+          "size": 256
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-1dbcd9c7a64b",
+      "name": "ED25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "256",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ]
+        },
+        "oid": "1.3.101.112"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sshkey-000000000003",
+      "name": "SSH host key: ED25519",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "algorithmRef": "algo-1dbcd9c7a64b",
+          "state": "active",
+          "format": "SSH",
+          "size": 256
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-3243a610d9ac",
+      "name": "TLS_AES_256_GCM_SHA384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "256",
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-bf2d08161fdb",
+      "name": "X25519MLKEM768",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "25519",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 3,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:algorithm-class",
+          "value": "pqc"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-8ed3fec84683",
+      "name": "mldsa65",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "65",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:algorithm-class",
+          "value": "pqc"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "tls-000000000001",
+      "name": "TLS service on port 8443",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "algorithms": [
+                "algo-3243a610d9ac",
+                "algo-bf2d08161fdb",
+                "algo-8ed3fec84683"
+              ]
+            }
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:key-exchange",
+          "value": "X25519MLKEM768"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-45f067db7cf3",
+      "name": "mlkem768x25519-sha256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "768",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 3,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:algorithm-class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ae63cadbadde",
+      "name": "mlkem768nistp256-sha256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "768",
+          "nistQuantumSecurityLevel": 3,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:algorithm-class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-9028361a8003",
+      "name": "mlkem1024nistp384-sha384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "1024",
+          "nistQuantumSecurityLevel": 5,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:algorithm-class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-6150e79d4e2a",
+      "name": "curve25519-sha256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "25519",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ee684ad62970",
+      "name": "curve25519-sha256@libssh.org",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "25519",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-f16b763ad341",
+      "name": "ecdh-sha2-nistp256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "2",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-5fbba22f2cc4",
+      "name": "ecdh-sha2-nistp384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "2",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-8f83bd4a2b6b",
+      "name": "ecdh-sha2-nistp521",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "2",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-7183fd05d28d",
+      "name": "diffie-hellman-group-exchange-sha256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "256",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-534737cc5d71",
+      "name": "diffie-hellman-group14-sha256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "14",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-d1990b5ccd7e",
+      "name": "diffie-hellman-group16-sha512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "16",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-4d783fcdd21c",
+      "name": "diffie-hellman-group18-sha512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "18",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-d66698fe2361",
+      "name": "aes256-gcm@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "256",
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-9694e1ce677d",
+      "name": "chacha20-poly1305@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "20",
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-c87871d8e4d7",
+      "name": "aes256-ctr",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "256",
+          "mode": "ctr",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-162bb58ee258",
+      "name": "aes128-gcm@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "128",
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-0e9e90346623",
+      "name": "aes128-ctr",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "128",
+          "mode": "ctr",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-e631b6b2d351",
+      "name": "hmac-sha2-256-etm@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "unknown",
+          "parameterSetIdentifier": "2",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-03353c637108",
+      "name": "hmac-sha1-etm@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "1",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "digest"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-41fdcdbe0c42",
+      "name": "umac-128-etm@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "unknown",
+          "parameterSetIdentifier": "128",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-5257d63f5411",
+      "name": "hmac-sha2-512-etm@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "unknown",
+          "parameterSetIdentifier": "2",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-b1097acc7a78",
+      "name": "hmac-sha2-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "unknown",
+          "parameterSetIdentifier": "2",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-11049ee3c2d0",
+      "name": "hmac-sha1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "1",
+          "nistQuantumSecurityLevel": 0,
+          "cryptoFunctions": [
+            "digest"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-165f9bdd795b",
+      "name": "umac-128@openssh.com",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "unknown",
+          "parameterSetIdentifier": "128",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-fcae8ec139d1",
+      "name": "hmac-sha2-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "unknown",
+          "parameterSetIdentifier": "2",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "ssh-000000000001",
+      "name": "SSH service (sshd)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "ssh",
+          "cryptoRefArray": [
+            "algo-45f067db7cf3",
+            "algo-ae63cadbadde",
+            "algo-9028361a8003",
+            "algo-6150e79d4e2a",
+            "algo-ee684ad62970",
+            "algo-f16b763ad341",
+            "algo-5fbba22f2cc4",
+            "algo-8f83bd4a2b6b",
+            "algo-7183fd05d28d",
+            "algo-534737cc5d71",
+            "algo-d1990b5ccd7e",
+            "algo-4d783fcdd21c",
+            "algo-d66698fe2361",
+            "algo-9694e1ce677d",
+            "algo-c87871d8e4d7",
+            "algo-162bb58ee258",
+            "algo-0e9e90346623",
+            "algo-e631b6b2d351",
+            "algo-03353c637108",
+            "algo-41fdcdbe0c42",
+            "algo-5257d63f5411",
+            "algo-b1097acc7a78",
+            "algo-11049ee3c2d0",
+            "algo-165f9bdd795b",
+            "algo-fcae8ec139d1"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "pqc:algorithms",
+          "value": "mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group14-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512"
+        },
+        {
+          "name": "pqc:service",
+          "value": "ssh"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib-000000000001",
+      "name": "OpenSSL",
+      "version": "3.5.5",
+      "properties": [
+        {
+          "name": "pqc:openssl-meets-3.5",
+          "value": "true"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "algo-ae63cadbadde",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-8ed3fec84683",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-41fdcdbe0c42",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-4d783fcdd21c",
+      "dependsOn": []
+    },
+    {
+      "ref": "ssh-000000000001",
+      "dependsOn": [
+        "algo-03353c637108",
+        "algo-0e9e90346623",
+        "algo-11049ee3c2d0",
+        "algo-162bb58ee258",
+        "algo-165f9bdd795b",
+        "algo-41fdcdbe0c42",
+        "algo-45f067db7cf3",
+        "algo-4d783fcdd21c",
+        "algo-5257d63f5411",
+        "algo-534737cc5d71",
+        "algo-5fbba22f2cc4",
+        "algo-6150e79d4e2a",
+        "algo-7183fd05d28d",
+        "algo-8f83bd4a2b6b",
+        "algo-9028361a8003",
+        "algo-9694e1ce677d",
+        "algo-ae63cadbadde",
+        "algo-b1097acc7a78",
+        "algo-c87871d8e4d7",
+        "algo-d1990b5ccd7e",
+        "algo-d66698fe2361",
+        "algo-e631b6b2d351",
+        "algo-ee684ad62970",
+        "algo-f16b763ad341",
+        "algo-fcae8ec139d1"
+      ]
+    },
+    {
+      "ref": "algo-d1990b5ccd7e",
+      "dependsOn": []
+    },
+    {
+      "ref": "sshkey-000000000001",
+      "dependsOn": [
+        "algo-8c8f232f5649"
+      ]
+    },
+    {
+      "ref": "lib-000000000001",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-1dbcd9c7a64b",
+      "dependsOn": []
+    },
+    {
+      "ref": "tls-000000000001",
+      "dependsOn": [
+        "algo-3243a610d9ac",
+        "algo-8ed3fec84683",
+        "algo-bf2d08161fdb"
+      ]
+    },
+    {
+      "ref": "host-000000000001",
+      "dependsOn": [
+        "lib-000000000001",
+        "ssh-000000000001",
+        "sshkey-000000000001",
+        "sshkey-000000000002",
+        "sshkey-000000000003",
+        "tls-000000000001"
+      ]
+    },
+    {
+      "ref": "algo-9028361a8003",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-9694e1ce677d",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-534737cc5d71",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-e631b6b2d351",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-f16b763ad341",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-0e9e90346623",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-bf2d08161fdb",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-45f067db7cf3",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-11049ee3c2d0",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-162bb58ee258",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-3243a610d9ac",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-d66698fe2361",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-5fbba22f2cc4",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-ee684ad62970",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-8c8f232f5649",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-165f9bdd795b",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-c87871d8e4d7",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-3c50911f6f20",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-7183fd05d28d",
+      "dependsOn": []
+    },
+    {
+      "ref": "sshkey-000000000003",
+      "dependsOn": [
+        "algo-1dbcd9c7a64b"
+      ]
+    },
+    {
+      "ref": "algo-fcae8ec139d1",
+      "dependsOn": []
+    },
+    {
+      "ref": "sshkey-000000000002",
+      "dependsOn": [
+        "algo-3c50911f6f20"
+      ]
+    },
+    {
+      "ref": "algo-03353c637108",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-8f83bd4a2b6b",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-5257d63f5411",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-6150e79d4e2a",
+      "dependsOn": []
+    },
+    {
+      "ref": "algo-b1097acc7a78",
+      "dependsOn": []
+    }
+  ],
+  "properties": [
+    {
+      "name": "fixture:note",
+      "value": "REAL OUTPUT, SANITISED: produced by the generate_cbom module of github.com/ansible-tmm/pqc.ansible (commit c3f4051c) from the crypto_posture_snapshot of a RHEL 10.2 host, as an AAP job on 2026-12-07. Sanitised: the host name is host.example.com, the serial number is fixed, and the bom-refs of the host, key, protocol and library components are renumbered. This property was added; nothing else was changed."
+    },
+    {
+      "name": "pqc:scanner:tier",
+      "value": "1"
+    },
+    {
+      "name": "rhel:crypto-policy:profile",
+      "value": "DEFAULT"
+    },
+    {
+      "name": "rhel:crypto-policy:fips-enabled",
+      "value": "false"
+    },
+    {
+      "name": "rhel:crypto-policy:backend:openssl",
+      "value": "absent"
+    },
+    {
+      "name": "rhel:crypto-policy:backend:openssh",
+      "value": "hybrid"
+    },
+    {
+      "name": "rhel:crypto-policy:backend:gnutls",
+      "value": "hybrid"
+    },
+    {
+      "name": "rhel:crypto-policy:backend:nss",
+      "value": "hybrid"
+    },
+    {
+      "name": "rhel:crypto-policy:backend:java",
+      "value": "classical"
+    },
+    {
+      "name": "ssh:first-kex",
+      "value": "mlkem768x25519-sha256"
+    },
+    {
+      "name": "ssh:first-kex:posture",
+      "value": "hybrid"
+    },
+    {
+      "name": "rhel:os-release:id",
+      "value": "rhel"
+    },
+    {
+      "name": "rhel:os-release:version-id",
+      "value": "10.2"
+    },
+    {
+      "name": "rhel:os-release:id-like",
+      "value": "centos fedora"
+    }
+  ]
+}

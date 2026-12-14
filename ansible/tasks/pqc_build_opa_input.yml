@@ -156,6 +156,11 @@
           {%- set _ = rows.append(r) -%}
         {%- endif -%}
       {%- endfor -%}
+      {#- rows read from a CBOM (aac.pqc.pqc_cbom_import): already in the row shape, copied as they are.
+          A row the document left incomplete stays incomplete, so the policy reports it as malformed -#}
+      {%- for r in (pqc_imported_rows | default([])) if r is mapping -%}
+        {%- set _ = rows.append(r) -%}
+      {%- endfor -%}
       {%- endif -%}
       {{ rows }}
     # the site's migration plan, per asset (true only when declared)
