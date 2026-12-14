@@ -1,0 +1,83 @@
+---
+# aac.pqc.issue_certificate
+#
+#   validate     refuse an unknown provider, a missing input or a value that is not a plain name
+#   capability   the host's OpenSSL must be able to generate the requested key; no fallback
+#   read_current what is installed now (the "old" side of the evidence)
+#   --check      stops here: reports what would happen, changes nothing
+#   prepare      key and CSR on the host, the provider signs the CSR, the chain is verified;
+#                the live files are not touched, a failure removes the staged files
+#   install      back up, install, service config test, reload, read the listener back;
+#                any failure restores the backup and reloads
+#   evidence     the structured record, as a host fact and as job statistics
+#
+# No compliance decision is made here. The role issues the algorithm it is
+# asked for; the OPA policy decides whether it is acceptable at the next
+# assessment.
+
+- name: Validate the request
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Check what this host's OpenSSL can generate
+  ansible.builtin.include_tasks: capability.yml
+
+- name: Read the certificate installed now
+  ansible.builtin.include_tasks: read_current.yml
+
+- name: Start from a clean record
+  ansible.builtin.set_fact:
+    _pqc_after: {}
+    _pqc_outcome: "{{ 'check_mode' if ansible_check_mode else 'not_issued' }}"
+    _pqc_backup_dir: ""
+    _pqc_provider_detail: {}
+    _pqc_stamp: "{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
+
+- name: Check mode, report the plan only
+  ansible.builtin.debug:
+    msg: >-
+      CHECK MODE on {{ inventory_hostname }}: would generate a {{ pqc_cert_key_algorithm }} key on the host,
+      have the '{{ pqc_ca_provider }}' provider sign a CSR for {{ _pqc_subject }} ({{ _pqc_san }}),
+      back up and replace {{ pqc_cert_path }} and {{ pqc_cert_key_path }}
+      (now: {{ _pqc_before.key_algorithm | default('no certificate') }}, serial {{ _pqc_before.serial | default('none') }}),
+      reload {{ pqc_cert_service_name | default('the service', true) }} and read {{ _pqc_listener }} back.
+      Nothing was changed and no CA was contacted.
+  when: ansible_check_mode
+
+- name: Issue and install
+  when: not ansible_check_mode
+  block:
+    - name: Prepare the new key and certificate beside the live ones
+      block:
+        - name: Generate the key and the CSR on the host
+          ansible.builtin.include_tasks: key_and_csr.yml
+
+        - name: Have the provider sign the CSR
+          ansible.builtin.include_tasks: "providers/{{ pqc_ca_provider }}.yml"
+
+        - name: Verify and stage what the provider returned
+          ansible.builtin.include_tasks: stage_and_verify.yml
+      rescue:
+        - name: Remember why nothing was issued
+          ansible.builtin.set_fact:
+            _pqc_failure: "{{ ansible_failed_result.msg | default('see the failed task') }}"
+
+        - name: Remove the staged files
+          ansible.builtin.include_tasks: cleanup.yml
+
+        - name: Record that nothing was issued
+          ansible.builtin.include_tasks: evidence.yml
+
+        - name: Fail, nothing was installed
+          ansible.builtin.fail:
+            msg: >-
+              No certificate was issued for {{ inventory_hostname }} and the installed certificate and key
+              were not touched: {{ _pqc_failure }}
+
+    - name: Install with a backup to return to
+      ansible.builtin.include_tasks: install.yml
+  always:
+    - name: Remove the staged files
+      ansible.builtin.include_tasks: cleanup.yml
+
+- name: Record the result
+  ansible.builtin.include_tasks: evidence.yml

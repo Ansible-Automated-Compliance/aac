@@ -1,0 +1,18 @@
+---
+# Staged files and the working directory. A staged key that was not installed
+# is deleted here: it never left the host and is not kept.
+
+- name: Remove staged files
+  ansible.builtin.file:
+    path: "{{ item.staged }}"
+    state: absent
+  loop: "{{ _pqc_managed_files }}"
+  loop_control:
+    label: "{{ item.what }}"
+  no_log: true
+
+- name: Remove the working directory on the host
+  ansible.builtin.file:
+    path: "{{ _pqc_work.path }}"
+    state: absent
+  when: _pqc_work.path is defined

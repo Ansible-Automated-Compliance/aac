@@ -425,6 +425,17 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
+## Closing a certificate finding (v1.2)
+
+A certificate row the policy reports is closed by replacing the certificate, and the replacement
+comes from the site's own CA. `ansible/playbooks/pqc_issue_certificate.yml` (role
+`aac.pqc.issue_certificate`) generates the key and the CSR on the managed host, has the CA sign the
+CSR through one of three providers (`acme`, `vault`, `local_ca`), installs the pair with a backup to
+return to, and reads the listener back. It issues the algorithm it is asked for and makes no
+compliance decision: the next run of this assessment reads the new certificate and the policy
+decides. Providers, what each CA can sign, and what was run:
+[PQC_CERTIFICATE_ISSUANCE.md](PQC_CERTIFICATE_ISSUANCE.md).
+
 ## What module v1.2 changes in the report (library pin 847596d7)
 
 The collector sends the same input; the report reads it more strictly. Control counts are unchanged

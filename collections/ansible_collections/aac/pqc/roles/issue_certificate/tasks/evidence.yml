@@ -1,0 +1,35 @@
+---
+# The product has no role that stores remediation evidence (aac_store_results
+# and aac_store_certification write assessment results and certifications), and
+# playbooks do not carry SQL. So the record is published two ways and stored by
+# whatever runs next: as the host fact pqc_certificate_issuance, and as job
+# statistics (set_stats), which AAP keeps as the job's artifacts and hands to
+# the next workflow node. The algorithm change itself reaches compliance_results
+# through the next "AAC - PQC Readiness Assessment" of the host.
+
+- name: Build the evidence record
+  ansible.builtin.set_fact:
+    pqc_certificate_issuance: >-
+      {{ _pqc_before | aac.pqc.pqc_issuance_record(
+           _pqc_after,
+           outcome=_pqc_outcome,
+           host=inventory_hostname,
+           provider=pqc_ca_provider,
+           requested_key_algorithm=pqc_cert_key_algorithm,
+           cert_path=pqc_cert_path,
+           listener=_pqc_listener,
+           openssl_version=_pqc_openssl_version.stdout,
+           timestamp=_pqc_stamp,
+           backup_dir=_pqc_backup_dir,
+           detail=_pqc_provider_detail) }}
+
+- name: Publish the record to the job and the workflow
+  ansible.builtin.set_stats:
+    data:
+      pqc_certificate_issuance: "{{ {inventory_hostname: pqc_certificate_issuance} }}"
+    aggregate: true
+    per_host: false
+
+- name: Show the record
+  ansible.builtin.debug:
+    var: pqc_certificate_issuance
