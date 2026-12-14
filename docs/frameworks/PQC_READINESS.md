@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-10-21
+**Version:** v1.2
+**Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -83,7 +83,19 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
-## Known limits (v1.1)
+## What module v1.2 changes in the report (library pin 847596d7)
+
+The collector sends the same input; the report reads it more strictly. Control counts are unchanged
+(general 14, federal 21, nss 20). A pre-standard post-quantum name (Kyber, Dilithium, SPHINCS+,
+Falcon, HQC, and `sntrup761`) is no longer counted as post-quantum: its row has class
+`post_quantum_not_nist_approved` (`hybrid_not_nist_approved` when combined with a classical
+algorithm) and is counted in `inventory_assets_post_quantum_not_nist_approved`, so
+`inventory_assets_pqc` can fall where such names are deployed. DSA is not NIST-approved and fails
+the approved-only control under federal and nss. Under nss a hybrid is never a pass; it gets a
+finding that it is not judged against CNSA 2.0. A consumer that reads `class` must accept the two
+new values. Source: the library's CHANGELOG entry of 2026-12-10.
+
+## Known limits (v1.2)
 
 - Linux only. Windows (`certutil`, Schannel) and network devices are not collected yet.
 - The TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the
@@ -91,8 +103,8 @@ These fields are additive. A library pinned before module v1.1 ignores them.
   does not enumerate every group the listener offers.
 - Only certificate files in the directories listed are read; certificates inside keystores (Java,
   NSS databases) and application-embedded certificates are not.
-- OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a FIPS PQC algorithm,
-  so the policy counts it as neither vulnerable nor protected. Under NIST IR 8547 the migration
+- OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
+  so module v1.2 gives it the class `hybrid_not_nist_approved` and does not count it as post-quantum. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.
 - A certificate or host key the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed — policy library pinned to `847596d7` (from `60e7cc9f`, 20 library commits)
+
+**Results change with this pin for PCI DSS, DORA, 23 NYCRR Part 500 and PQC Readiness.** Library changes between the two pins are in the library's CHANGELOG; the effects on this repository are:
+
+- **PCI DSS requirement 12, DORA and 23 NYCRR Part 500 now need `input.pqc`.** Each new check reports "evidence missing" for the cryptographic inventory, its review date and the assessment date when `input.pqc` is absent. The playbook for these three frameworks (`generic_framework_assessment.yml`) posts `assessment_input` unchanged and does not send `pqc`, so a run with the shipped playbooks reports those findings, and a PCI DSS requirement 12 that passed before now fails. Control totals on empty input: DORA 300 → 303, NY DFS Part 500 45 → 47, PCI DSS 12 (requirement 12 has 21 gating checks, was 20). To clear them, supply the PQC readiness document as `input.pqc` with `inventory.reviewed_date`. Measured on empty input only; no input that passed requirement 12 before was tested.
+- **23 NYCRR Part 500 findings are re-keyed to the amended paragraphs** (39 of 46), and the two 500.6(b) retention periods, which were reversed in the module, are corrected. `cra.*` and `csa_ccm.*` finding ids also change. Stored findings from before the pin carry the old ids.
+- **PQC Readiness module v1.2**: pre-standard post-quantum names (Kyber, Dilithium, SPHINCS+, Falcon, HQC, sntrup761) are no longer counted as post-quantum, DSA fails under the federal and nss profiles, and under nss a hybrid is not judged against CNSA 2.0. Control counts are unchanged; on the repository's PQC fixture the result is identical (22 controls, 8 failed, 13 violations). `pqc_policy_version` stored with PQC results is now "PQC Readiness v1.2".
+- **Stricter CIS values**: CIS Microsoft 365 v7, Debian 11, Ubuntu 20.04, MySQL 8.0 and Oracle 19c were corrected against the benchmark text; checks whose facts the collectors do not send yet report "evidence missing". On the repository's Oracle 19c fixture the result is unchanged (43 of 96).
+- **NIST SP 800-171 Rev 3, ISO/IEC 27001, NIST CSF 2.0 and CMMC Level 2** read benchmark results through the compliance spine when `input.reports` or `input.findings` are supplied; a benchmark gap fails the control. Unchanged when none are supplied.
+- **New in the library**: 37 DISA STIG platforms. They are not catalog keys in this repository.
+- Measured at the new pin: 107 of 107 catalog keys return a control count; 1,236 policy files (STIG 285, was 136). Coverage figures regenerated (`scripts/framework_coverage.py --write`). Python tests: 407 passed, 4 skipped.
+
 ### Changed — policy library pinned to `60e7cc9f` (from `98c3291f`, 57 library commits)
 
 **Results change with this pin. Read this before you update.** The collector changes this pin needs are in the same release: numeric limits sent as numbers and reports read by their own counts (the entries below), and the PQC collector change.
