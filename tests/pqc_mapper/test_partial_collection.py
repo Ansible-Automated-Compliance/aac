@@ -156,3 +156,96 @@ def test_the_collector_reports_an_unreadable_tls_group_as_unprobed():
     shell = tasks[0]["shell"]
     assert 'echo "tls_unprobed|$p|' in shell
     assert not re.search(r'echo "tls\|\$p\|\$\(nm "\$\{grp:-', shell), "a missing group must not get a default value"
+
+
+# ── where the fail-closed rule meets the collectors added after it ──
+# (Linux discovery and the fifth tls field, the authorised keys, the other platforms)
+
+def _plugin():
+    import importlib.util
+    path = ROOT / "collections" / "ansible_collections" / "aac" / "pqc" / "plugins" / "filter" / "pqc_collector_lines.py"
+    spec = importlib.util.spec_from_file_location("pqc_collector_lines_partial", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+INCOMPLETENESS_MARKERS = ["missing_cmd|ss", "truncated|cert", "sshd_t_unavailable|", "tls_unprobed|9443|unknown",
+                          "tls_unprobed|8443|TLSv1.3", "sshkey|/etc/ssh/ssh_host_dsa_key.pub|unparsable|"]
+
+
+@pytest.mark.parametrize("platform", ["linux", "endpoint"])
+def test_the_line_parser_passes_every_incompleteness_marker_through_unchanged(platform):
+    raw = INCOMPLETENESS_MARKERS + ["end:ok"]
+    assert list(_plugin().pqc_collector_lines(raw, platform)) == raw
+
+
+def test_the_line_parser_still_notes_a_malformed_sshcfg_or_tlssuite_line():
+    out = list(_plugin().pqc_collector_lines(["sshcfg|ciphers|", "tlssuite|443|TLSv1.3|", "tls_unprobed|443|TLSv1.3", "end:ok"], "linux"))
+    assert out == ["malformed|sshcfg", "malformed|tlssuite", "tls_unprobed|443|TLSv1.3", "end:ok"]
+
+
+def test_an_unprobed_listener_keeps_the_lines_that_were_read_and_is_still_incomplete():
+    """The probe prints tls_unprobed and then the suite, TLS 1.3 and certificate lines it could
+    read; none of them turns the listener into a row, and the collection stays incomplete."""
+    lines = list(_plugin().pqc_collector_lines(
+        ["tls_unprobed|9443|unknown", "tls13|tls:9443|unknown", "end:ok"], "linux"))
+    out = _render(lambda fixture: _before_end(fixture, *lines[:-1]))
+    assert out["system_info"]["collector_incomplete"] == ["tls_unprobed|9443|unknown"]
+    assert out["pqc"]["crypto_inventory"] == [] and not _playbook_accepts(out)
+
+
+def test_a_tls_row_keeps_the_second_probe_result():
+    out = _render(lambda lines: _before_end(lines, "tls|9443|X25519MLKEM768|TLSv1.3|negotiated", "tls|9444|X25519|TLSv1.3|refused"))
+    rows = {r["asset"]: r for r in out["pqc"]["crypto_inventory"] if ":tls:944" in r["asset"]}
+    assert rows["fixture-host.example.net:tls:9443"]["client_offered_pqc"] is True
+    assert rows["fixture-host.example.net:tls:9444"]["client_offered_pqc"] is True
+    assert out["system_info"]["collector_ok"] is True
+
+
+def test_the_probe_prints_nothing_for_a_discovered_port_that_does_not_answer_tls():
+    """Static: the found-port return comes before any line the probe prints, and a listed port
+    (cfg) falls through to tls or tls_unprobed. Same function in the endpoint reader."""
+    for name in ("collect_pqc_crypto_facts.yml", "collect_pqc_endpoint_facts.yml"):
+        text = (TASKS / name).read_text()
+        body = text[text.index("probe() {"):]
+        body = body[:body.index("\n      seen=") if "\n      seen=" in body else body.index("# ── TLS and STARTTLS endpoints")]
+        ret = body.index('if [ "$3" = found ] && [ -z "$ver" ]; then return 0; fi')
+        assert ret < body.index("echo "), name
+        assert 'echo "tls_unprobed|$p|' in body and 'echo "tlssuite|$p|' in body and 'echo "tls13|tls:$p|' in body
+        assert not re.search(r'echo "tls\|\$p\|\$\(nm "\$\{grp:-', body), name
+
+
+def test_an_authorized_keys_file_with_no_readable_key_is_a_note_and_a_host_key_is_not():
+    out = _render(lambda lines: _before_end(lines, "sshkey|/home/bob/.ssh/authorized_keys|unparsable|"))
+    assert out["system_info"]["collector_ok"] is True
+    assert "unparsable|sshkey|/home/bob/.ssh/authorized_keys" in out["system_info"]["collector_notes"]
+    out = _render(lambda lines: _before_end(lines, "sshkey|/etc/ssh/ssh_host_rsa_key.pub|unparsable|"))
+    assert out["system_info"]["collector_incomplete"] == ["unparsable|sshkey|/etc/ssh/ssh_host_rsa_key.pub"]
+    out = _render(lambda lines: _before_end(lines, r"sshkey|C:\ProgramData\ssh\ssh_host_rsa_key.pub|unparsable|"))
+    assert out["system_info"]["collector_ok"] is False
+
+
+@pytest.mark.parametrize("platform", ["windows", "ios", "endpoint"])
+def test_another_collector_keeps_its_end_marker_as_its_contract(platform):
+    """A refused show command or an absent cmdlet is a note there, as each collector states;
+    truncation is incomplete everywhere, and a site list of required sections is honoured."""
+    out = _render(lambda lines: _before_end(lines, "missing_cmd|show crypto ikev2 proposal", "missing_cmd|ssh-keygen"),
+                  pqc_platform_resolved=platform)
+    si = out["system_info"]
+    assert si["collector_ok"] is True and si["collector_incomplete"] == []
+    assert "missing_cmd|show crypto ikev2 proposal" in si["collector_notes"]
+    assert si["required_sections"] == (["tls_listeners"] if platform == "endpoint" else [])
+    out = _render(lambda lines: _before_end(lines, "truncated|cert_store"), pqc_platform_resolved=platform)
+    assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+    out = _render(lambda lines: lines.remove("end:ok"), pqc_platform_resolved=platform)
+    assert out["system_info"]["collector_ok"] is False and not _playbook_accepts(out)
+    out = _render(lambda lines: _before_end(lines, "missing_cmd|show crypto ikev2 proposal"),
+                  pqc_platform_resolved=platform, pqc_required_sections=["certificates"])
+    assert out["system_info"]["collector_incomplete"] == ["missing_cmd|show crypto ikev2 proposal"]
+
+
+def test_the_endpoint_reader_must_deliver_the_listeners_it_reached():
+    out = _render(lambda lines: _before_end(lines, "tls_unprobed|8443|unknown"), pqc_platform_resolved="endpoint")
+    assert out["system_info"]["collector_incomplete"] == ["tls_unprobed|8443|unknown"]
+    assert out["pqc"]["crypto_inventory"] == [] and not _playbook_accepts(out)
