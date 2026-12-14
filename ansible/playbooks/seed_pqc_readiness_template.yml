@@ -19,7 +19,11 @@
 # that platform's machine / network credential at launch
 # (ask_credential_on_launch). The IOS collector needs the cisco.ios collection
 # in the execution environment (aac-compliance-ee/requirements.yml carries it;
-# an image built before that line was added must be rebuilt).
+# an image built before that line was added must be rebuilt). F5 BIG-IP and
+# PAN-OS devices are read over their management API with ansible.builtin.uri:
+# attach the credential that injects bigip_user / bigip_password or
+# panos_api_key (ansible/tasks/collect_pqc_bigip_facts.yml,
+# collect_pqc_panos_facts.yml); no vendor collection is needed.
 #
 # The survey asks for the profile (general / federal / nss) with no default:
 # the policy requires input.pqc.profile and the playbook refuses to run

@@ -1,0 +1,6 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:ltm:profile:server-ssl:serversslcollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/ltm/profile/server-ssl?ver=17.5.1",
+  "items": []
+}

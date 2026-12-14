@@ -21,6 +21,8 @@ stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('linux') }}"   #
 stdout_lines: "{{ by_command | aac.pqc.pqc_collector_lines('ios') }}"       # {show command: output}
 stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('windows') }}"
 stdout_lines: "{{ {'plan': plan, 'reads': reads, 'ssh_client': lines} | aac.pqc.pqc_collector_lines('aap') }}"
+stdout_lines: "{{ uri_results | aac.pqc.pqc_api_replies('json') | aac.pqc.pqc_collector_lines('bigip') }}"     # iControl REST
+stdout_lines: "{{ uri_results | aac.pqc.pqc_api_replies('content') | aac.pqc.pqc_collector_lines('panos') }}"  # PAN-OS XML API
 ```
 
 Each parser returns lines in the protocol `ansible/tasks/pqc_build_opa_input.yml`
@@ -100,6 +102,6 @@ it in `PARSERS`. The mapper and the policy do not change.
 
 `tests/pqc_mapper/test_pqc_collectors.py` runs the parsers over fixtures
 written from vendor documentation, renders the mapper and evaluates the result
-with OPA. The parsers have not been run against a real Windows host or Cisco
-device. The `aap` plan and parser are tested against a fixture written from the
+with OPA. The parsers have not been run against a real Windows host, Cisco
+device, F5 BIG-IP or Palo Alto firewall. The `aap` plan and parser are tested against a fixture written from the
 documented API fields; they have not been run against a deployment.

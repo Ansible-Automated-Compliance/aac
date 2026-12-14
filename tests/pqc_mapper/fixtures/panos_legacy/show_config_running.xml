@@ -1,0 +1,36 @@
+<!-- FIXTURE WRITTEN FROM PALO ALTO NETWORKS DOCUMENTATION (pan-os-codegen object specifications, PAN-OS 11.1 CLI Quick Start, Quantum Security administration guide) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses; the secrets are placeholders. The IKEv2 pq-ppk, pq-kem and ake element names and the spelling of a KEM in an ake round are NOT confirmed by vendor documentation. -->
+<response status="success"><result><config version="11.2.0">
+<shared>
+ <certificate><entry name="mgmt-cert"><algorithm>RSA</algorithm><not-valid-after>Dec  7 12:00:00 2027 GMT</not-valid-after><common-name>fixture-rsa.example.net</common-name>
+  <public-key>-----BEGIN CERTIFICATE-----
+MIIDJTCCAg2gAwIBAgIUB/MzqIuCZBaOxbUwHQElqAzobMswDQYJKoZIhvcNAQEL
+BQAwIjEgMB4GA1UEAwwXZml4dHVyZS1yc2EuZXhhbXBsZS5uZXQwHhcNMjYxMjA3
+MjA0MDQxWhcNMjcxMjA3MjA0MDQxWjAiMSAwHgYDVQQDDBdmaXh0dXJlLXJzYS5l
+eGFtcGxlLm5ldDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBANyiF4MG
+3wuHn8AWlwQtC7ATLaLekiDNeWGjNVISUrlEWwgX6dORAtIFdYb7GyhgSgQT0rzw
+Fzqz1B5V1HnKSv5465Siw/ACBmaihUIkUIlRCiS7cD05KDzvPvKMViNncUDLAtp1
+uBEtJxUucJNuyN+wm5G7hVUzaoEqwE+sRBDfiiUMeGgzBnJ321tS/yEWiy6Tfauo
+FMy2V6P7HKLiLEsybh8Spkm9r0Q1Cs0CNy4E5YV80Gui3mLb62F5uAeNgND3fxl/
+LZQbieL6aLVj1+uGQ5TZmwWiyFuBTo98RAks2GrJG0kvf7WfRiwPVXg5aH9Tp/B+
+sdyiSqjwDKDDhAECAwEAAaNTMFEwHQYDVR0OBBYEFL9W3AZxo6Zd9uRZPzH8nHBI
+pUqUMB8GA1UdIwQYMBaAFL9W3AZxo6Zd9uRZPzH8nHBIpUqUMA8GA1UdEwEB/wQF
+MAMBAf8wDQYJKoZIhvcNAQELBQADggEBAMNLiv4qovE6PLTJf4mPB3n2EkMMjQpg
+F0og5r7iKg44vPjq2H/9yR8ckhjAFa00CAJJZZi0Q6eJGgXzJYCVd9nmrh2aTsMT
+RdkvSSRADSW6XNH6M64mDqy7IeGcfPmDxzQZbBj9zail/fmHN0VWCPJpFEkQj8ow
+B6Q79BEV23EMbFw1yXrGu/oGocJZQgpQG60hobKJ56PWkUnwWhAeDbqnAttcvI9u
+3nqvA4JZue/3Ub7dxhI4qNM0YoQGS7ori6w/fDHYIGHzOtlHCZimTTjNPtoJ0wgm
+cEOjl3vOBC7lcd3yXvmwR2tzEw1WMfT7v4iOv5cCKZnr762dxmgGw1w=
+-----END CERTIFICATE-----</public-key><private-key>-AQ==PLACEHOLDER-NOT-A-KEY</private-key></entry>
+  <entry name="old-cert"><algorithm>RSA</algorithm><common-name>old.example.net</common-name></entry></certificate>
+ <ssl-tls-service-profile><entry name="mgmt-tls"><certificate>mgmt-cert</certificate><protocol-settings><min-version>tls1-1</min-version><max-version>tls1-2</max-version><keyxchg-algo-rsa>yes</keyxchg-algo-rsa><keyxchg-algo-dhe>yes</keyxchg-algo-dhe><keyxchg-algo-ecdhe>yes</keyxchg-algo-ecdhe><enc-algo-3des>yes</enc-algo-3des><enc-algo-rc4>no</enc-algo-rc4><enc-algo-aes-128-cbc>yes</enc-algo-aes-128-cbc><enc-algo-aes-256-cbc>yes</enc-algo-aes-256-cbc><enc-algo-aes-128-gcm>yes</enc-algo-aes-128-gcm><enc-algo-aes-256-gcm>yes</enc-algo-aes-256-gcm><auth-algo-sha1>yes</auth-algo-sha1><auth-algo-sha256>yes</auth-algo-sha256><auth-algo-sha384>yes</auth-algo-sha384></protocol-settings></entry>
+  <entry name="portal-tls"><certificate>mgmt-cert</certificate></entry></ssl-tls-service-profile></shared>
+<devices><entry name="localhost.localdomain">
+<deviceconfig><system><hostname>fw-fixture</hostname><ssl-tls-service-profile>mgmt-tls</ssl-tls-service-profile></system></deviceconfig>
+<network><ike>
+ <crypto-profiles><ike-crypto-profiles><entry name="default"><encryption><member>aes-128-cbc</member><member>3des</member></encryption><hash><member>sha1</member></hash><dh-group><member>group2</member></dh-group><lifetime><hours>8</hours></lifetime></entry></ike-crypto-profiles>
+ <ipsec-crypto-profiles><entry name="default"><esp><encryption><member>aes-128-cbc</member><member>3des</member></encryption><authentication><member>sha1</member></authentication></esp><dh-group>group2</dh-group><lifetime><hours>1</hours></lifetime></entry></ipsec-crypto-profiles></crypto-profiles>
+ <gateway><entry name="gw-branch"><authentication><pre-shared-key><key>-AQ==PLACEHOLDER-NOT-A-KEY</key></pre-shared-key></authentication><protocol><version>ikev1</version><ikev1><ike-crypto-profile>default</ike-crypto-profile></ikev1></protocol><peer-address><ip>192.0.2.50</ip></peer-address></entry></gateway></ike></network>
+<vsys><entry name="vsys1">
+ <profiles><decryption><entry name="decrypt-default"><ssl-protocol-settings><min-version>tls1-0</min-version><max-version>tls1-2</max-version><keyxchg-algo-rsa>yes</keyxchg-algo-rsa><keyxchg-algo-dhe>yes</keyxchg-algo-dhe><keyxchg-algo-ecdhe>yes</keyxchg-algo-ecdhe><enc-algo-3des>yes</enc-algo-3des><enc-algo-rc4>yes</enc-algo-rc4><enc-algo-aes-128-cbc>yes</enc-algo-aes-128-cbc><enc-algo-aes-256-cbc>yes</enc-algo-aes-256-cbc><enc-algo-aes-128-gcm>yes</enc-algo-aes-128-gcm><enc-algo-aes-256-gcm>yes</enc-algo-aes-256-gcm><enc-algo-chacha20-poly1305>no</enc-algo-chacha20-poly1305><auth-algo-md5>yes</auth-algo-md5><auth-algo-sha1>yes</auth-algo-sha1><auth-algo-sha256>yes</auth-algo-sha256><auth-algo-sha384>yes</auth-algo-sha384></ssl-protocol-settings></entry></decryption></profiles></entry></vsys>
+</entry></devices>
+</config></result></response>
