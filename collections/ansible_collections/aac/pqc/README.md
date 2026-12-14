@@ -68,6 +68,25 @@ are in `plugins/filter/pqc_remediation.py`. Variables: each role's `meta/argumen
 What was verified in vendor documentation, and that the roles have not yet run on a host:
 `docs/frameworks/PQC_READINESS.md`, Remediation. Tests: `tests/pqc_remediation/`.
 
+## CycloneDX 1.6 CBOM
+
+`plugins/filter/pqc_cbom.py` (see `docs/frameworks/PQC_READINESS.md`):
+
+```yaml
+content: "{{ opa_input | aac.pqc.pqc_cbom_export(compliance_result, assessment_timestamp) | to_nice_json }}"
+imported: "{{ cbom_document | aac.pqc.pqc_cbom_import(inventory_hostname, today, max_age_days) }}"   # rows, lines
+imported: "{{ pqc_crypto_report | aac.pqc.pqc_snapshot_import(today, max_age_days) }}"               # pqc.ansible crypto_posture_snapshot
+```
+
+`plugins/lookup/raw_var.py` returns a variable as JSON text without templating it. The import task
+uses it for a document handed over as a variable (`pqc_import_document`, a workflow artifact), so
+text inside an untrusted document is never evaluated.
+
+The export writes the inventory AAC's collectors read, with the policy's
+classification copied beside each row. The import returns the rows another
+tool's CBOM describes, for the same mapper and policy; an asset it cannot read
+in full stays an incomplete row, which the policy reports. Neither classifies.
+
 ## Adding a platform
 
 NX-OS, ASA and Junos are read the same way: run the platform's command module

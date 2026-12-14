@@ -235,7 +235,12 @@ def test_another_collector_keeps_its_end_marker_as_its_contract(platform):
     si = out["system_info"]
     assert si["collector_ok"] is True and si["collector_incomplete"] == []
     assert "missing_cmd|show crypto ikev2 proposal" in si["collector_notes"]
-    assert si["required_sections"] == (["tls_listeners"] if platform == "endpoint" else [])
+    assert si["required_sections"] == ["certificates", "ssh_host_keys", "ssh_kex", "tls_listeners"]
+    out = _render(lambda lines: _before_end(lines, "missing_cmd|openssl"), pqc_platform_resolved=platform)
+    assert out["system_info"]["collector_ok"] is True
+    out = _render(lambda lines: _before_end(lines, r"sshkey|C:\ProgramData\ssh\ssh_host_rsa_key.pub|unparsable|"),
+                  pqc_platform_resolved=platform)
+    assert out["system_info"]["collector_ok"] is False
     out = _render(lambda lines: _before_end(lines, "truncated|cert_store"), pqc_platform_resolved=platform)
     assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
     out = _render(lambda lines: lines.remove("end:ok"), pqc_platform_resolved=platform)
@@ -245,8 +250,9 @@ def test_another_collector_keeps_its_end_marker_as_its_contract(platform):
     assert out["system_info"]["collector_incomplete"] == ["missing_cmd|show crypto ikev2 proposal"]
 
 
-def test_the_endpoint_reader_must_deliver_the_listeners_it_reached():
-    out = _render(lambda lines: _before_end(lines, "tls_unprobed|8443|unknown"), pqc_platform_resolved="endpoint")
+@pytest.mark.parametrize("platform", ["endpoint", "windows"])
+def test_an_unprobed_listener_is_incomplete_on_every_platform(platform):
+    out = _render(lambda lines: _before_end(lines, "tls_unprobed|8443|unknown"), pqc_platform_resolved=platform)
     assert out["system_info"]["collector_incomplete"] == ["tls_unprobed|8443|unknown"]
     assert out["pqc"]["crypto_inventory"] == [] and not _playbook_accepts(out)
 
