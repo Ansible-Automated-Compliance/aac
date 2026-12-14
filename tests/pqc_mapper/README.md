@@ -25,7 +25,7 @@ $PY tests/pqc_mapper/render_pqc_mapper.py tests/pqc_mapper/fixture_pqc_raw.json 
 opa eval -f pretty -d policies/frameworks/federal/pqc -i /tmp/pqc_input.json 'data.pqc.main.compliance_report'
 ```
 
-Expected with the shipped fixture (2026-12-04, library module v1.1, rego #385):
+Expected with the shipped fixture (measured at library module v1.1 on 2026-12-04 and again at module v1.2, pin 847596d7, on 2026-12-14; the counts are the same):
 profile `federal`, 22 controls evaluated, 17 inventory rows, 3 PQC assets, 10
 quantum-vulnerable assets, 8 failed controls and 13 violations. The row for the
 `X25519` TLS listener carries `client_offered_pqc: true` (the collector line

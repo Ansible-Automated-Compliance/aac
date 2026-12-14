@@ -94,6 +94,20 @@ def _algs(lines):
     return {tuple(l.split("|")[1:4]) for l in lines if l.startswith("alg|")}
 
 
+def never_a_template(text):
+    """True when Ansible will not evaluate this string as a template.
+
+    Up to ansible-core 2.18 that is the AnsibleUnsafe mark. From 2.19 a string is a template only
+    when it is marked as trusted, and wrap_var returns it without that mark.
+    """
+    try:
+        from ansible.template import is_trusted_as_template
+    except ImportError:
+        from ansible.utils.unsafe_proxy import AnsibleUnsafe
+        return isinstance(text, AnsibleUnsafe)
+    return not is_trusted_as_template(text)
+
+
 # ── fixtures are labelled ────────────────────────────────────────────────────
 
 def test_every_fixture_says_it_was_written_from_documentation():
@@ -287,12 +301,10 @@ def test_template_text_from_a_device_never_leaves_the_parser():
 def test_filter_output_is_marked_unsafe_for_ansible():
     """Rebuilding strings in a filter drops Ansible's unsafe mark; the filter must put it back."""
     pytest.importorskip("ansible", reason="ansible-core is not installed here")
-    from ansible.utils.unsafe_proxy import AnsibleUnsafe
-
     out = plugin.pqc_collector_lines(_ios_raw("ios_legacy"), "ios")
-    assert len(out) > 0 and all(isinstance(l, AnsibleUnsafe) for l in out)
+    assert len(out) > 0 and all(never_a_template(l) for l in out)
     out = plugin.pqc_collector_lines(_windows_raw("windows_legacy"), "windows")
-    assert len(out) > 0 and all(isinstance(l, AnsibleUnsafe) for l in out)
+    assert len(out) > 0 and all(never_a_template(l) for l in out)
 
 
 def test_unknown_platform_is_refused():
@@ -472,8 +484,12 @@ def _evaluate(opa_input, tmp_path):
     opa, d = _policy()
     f = tmp_path / "input.json"
     f.write_text(json.dumps(opa_input))
-    cmd = [opa, "eval", "-f", "json", "-d", str(d / "pqc_main.rego"), "-d", str(d / "cswp39_crypto_agility.rego"),
-           "-i", str(f), "data.pqc.main.compliance_report"]
+    # every module in the policy directory, not a fixed list: module v1.2 added pqc_regulation_evidence.rego,
+    # which pqc_main.rego reads, and a missing module makes the report undefined
+    cmd = [opa, "eval", "-f", "json"]
+    for module in sorted(d.glob("*.rego")):
+        cmd += ["-d", str(module)]
+    cmd += ["-i", str(f), "data.pqc.main.compliance_report"]
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     return json.loads(res.stdout)["result"][0]["expressions"][0]["value"]
 
@@ -514,8 +530,11 @@ def test_legacy_fixture_is_not_compliant_under_nss(fixture, expected, tmp_path):
     cnsa = [v for v in report["violations"] if v.startswith("PQC CNSA (CNSS Policy 15)")]
     for name in expected:
         assert any("uses '%s'" % name in v for v in cnsa), name
-    # the measured endpoint without TLS 1.3 fails the federal control although it was attested
-    assert "federal.tls_1_3_supported" in report["failed_control_ids"]
+    # library module v1.2 does not apply the EO 14412 / OMB M-26-15 controls to a national security system
+    assert not [c for c in report["failed_control_ids"] if c.startswith("federal.")]
+    # under the federal profile the measured endpoint without TLS 1.3 fails the control although it was attested
+    federal = _evaluate(_render(_lines(fixture), _attested("federal")), tmp_path)
+    assert "federal.tls_1_3_supported" in federal["failed_control_ids"]
 
 
 def test_unstated_profile_is_a_finding(tmp_path):
@@ -1312,5 +1331,9 @@ def test_policy_decides_on_the_device_rows(tmp_path):
         assert {"data.undersized_public_key", "data.disallowed_symmetric_or_hash", "data.cnsa_suite_algorithms"} <= set(r["failed_control_ids"])
         for name in expected:
             assert any("'%s'" % name in v for v in r["violations"]), name
-        # a profile on a virtual server, or a service profile, without TLS 1.3 overrides the attestation
-        assert "federal.tls_1_3_supported" in r["failed_control_ids"]
+        # library module v1.2 does not apply the EO 14412 / OMB M-26-15 controls to a national security system
+        assert not [c for c in r["failed_control_ids"] if c.startswith("federal.")]
+        # under the federal profile, a profile on a virtual server, or a service profile, without TLS 1.3
+        # overrides the attestation
+        federal = _evaluate(_render(_lines(fixture), _attested("federal")), tmp_path)
+        assert "federal.tls_1_3_supported" in federal["failed_control_ids"]
