@@ -11,6 +11,10 @@
 #   tls|<port>|<group>|<protocol>        the key-exchange group a local TLS listener
 #                                        negotiates, for each port in pqc_tls_probe_ports
 #                                        that is actually listening (openssl s_client)
+#   tls_unprobed|<port>|<protocol>       the port is listening and the group could not be
+#                                        read (handshake failed, timed out, or the listener
+#                                        is not on 127.0.0.1): evidence missing for that
+#                                        listener, never a row with a made-up group
 #   openssl|<version>  mlkem_available|yes/no  crypto_policy|<name>  fips|<0/1>
 #
 # EVIDENCE INTEGRITY — same contract as collect_linux_compliance_facts.yml:
@@ -21,6 +25,11 @@
 #     truncated|<tag>; the block ends in end:ok only when it ran to the end.
 #     Without end:ok the mapper emits NO crypto_inventory and the policy fails
 #     closed (evidence missing), never a clean result.
+#   * end:ok says the script ran to the end, not that every asset class was
+#     read. missing_cmd, truncated, sshd_t_unavailable, tls_unprobed and an
+#     unparsable SSH host key each mean a class was not (fully) collected; the
+#     mapper then marks the whole collection incomplete and the playbook refuses
+#     to evaluate or store the host (pqc_build_opa_input.yml explains why).
 #
 # Expects (set by the playbook): pqc_extra_cert_dirs (list), pqc_tls_probe_ports
 # (list of ints). Registers pqc_raw.
@@ -87,7 +96,11 @@
         grp=$(printf '%s\n' "$out" | sed -n 's/.*Negotiated TLS1.3 group: \([A-Za-z0-9_-]*\).*/\1/p' | head -1)
         [ -z "$grp" ] && grp=$(printf '%s\n' "$out" | sed -n 's/^Server Temp Key: \([A-Za-z0-9_-]*\).*/\1/p' | head -1)
         ver=$(printf '%s\n' "$out" | sed -n 's/^Protocol version: \(.*\)$/\1/p' | head -1)
-        echo "tls|$p|$(nm "${grp:-unknown}" tls)|$(nm "${ver:-unknown}" tls)"
+        if [ -n "$grp" ]; then
+          echo "tls|$p|$(nm "$grp" tls)|$(nm "${ver:-unknown}" tls)"
+        else
+          echo "tls_unprobed|$p|$(nm "${ver:-unknown}" tls)"
+        fi
       done
     fi
     kill "$wd" 2>/dev/null; echo "end:ok"

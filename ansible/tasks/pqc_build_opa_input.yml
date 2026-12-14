@@ -8,6 +8,33 @@
 # the input, so the policy reports it as a violation (fail-closed). Without
 # the collector's end:ok marker no crypto_inventory is emitted at all.
 #
+# PARTIAL COLLECTION IS NOT A COLLECTION. The collector still ends in end:ok
+# when part of the host was not read. The inventory is complete only when
+#   (1) the block ended in end:ok, exactly once and as its last line,
+#   (2) nothing was truncated (truncated|<tag>: a cap was hit, more exists), and
+#   (3) every REQUIRED section was read.
+# The sections, and the lines that say one was not read:
+#   certificates    missing_cmd|find
+#   ssh_host_keys   missing_cmd|ssh-keygen, sshkey|<path>|unparsable
+#   ssh_kex         missing_cmd|sshd, sshd_t_unavailable|
+#   tls_listeners   missing_cmd|ss, tls_unprobed|<port> (also a tls row whose
+#                   group is empty or "unknown", the collector's older spelling)
+#   (every section) missing_cmd|openssl
+# pqc_required_sections names the sections this platform must deliver; the
+# default is all four, which is what the Linux collector
+# (collect_pqc_crypto_facts.yml) reads. A collector for a platform that
+# legitimately has no such section (a switch with no SSH server certificate
+# store, say) passes its own list, and pqc_section_of_command maps its
+# commands to sections. A missing_cmd for a command that is in no map is
+# treated as required: an unknown gap is not a pass.
+# The policy's contract (input.pqc.crypto_inventory: one flat list of rows) has
+# no way to say "this class was not collected": rows that are missing are simply
+# not judged, and a host could pass on the classes that were read. So an
+# incomplete inventory sets collector_ok false, names the reasons in
+# system_info.collector_incomplete, and sends NO crypto_inventory row (the
+# policy then reports evidence missing). The playbook refuses to evaluate or
+# store that host. A gap in a section that is not required stays a note.
+#
 # Algorithm tokens are normalised to the single-token spellings the policy
 # classifies (frameworks/federal/pqc/pqc_main.rego: _vulnerable_prefixes,
 # _pqc_markers, _broken_hashes). Only renames, never reclassification:
@@ -15,8 +42,11 @@
 #   SSH host keys                 → RSA-<bits> / ECDSA-P<bits> / ED25519 / DSA-<bits>
 #   sshd diffie-hellman-group*    → DH-group* (finite-field DH, which it is)
 #   everything else               → as the host printed it (spaces → '-')
-# A certificate or key the host could not parse becomes a collector note
-# (unparsable|cert|<path>), never a row with a made-up algorithm. OpenSSH's
+# A certificate the host could not parse becomes a collector note
+# (unparsable|cert|<path>), never a row with a made-up algorithm: a *.pem or
+# *.crt file that is not a certificate is not evidence of an asset. The same
+# holds for a TLS listener whose group could not be read (never a row with the
+# algorithm "unknown"). OpenSSH's
 # sntrup761x25519 hybrid is left as printed: quantum-resistant but not a FIPS
 # PQC algorithm, so the policy classifies it as neither vulnerable nor
 # protected, which is the correct reading under NIST IR 8547.
@@ -24,13 +54,36 @@
 #
 # Expects: pqc_raw (registered by collect_pqc_crypto_facts.yml), opa_hostname,
 # optional pqc_attestations / pqc_migration_planned_assets /
-# pqc_migration_planned_default (ansible/vars/pqc_attestations.yml).
+# pqc_migration_planned_default (ansible/vars/pqc_attestations.yml),
+# optional pqc_required_sections / pqc_section_of_command (see above).
 # Sets: opa_input
 
 - name: Build PQC OPA input from the collected cryptographic inventory (no fabricated values)
   vars:
     _lines: "{{ pqc_raw.stdout_lines | default([]) }}"
-    _ok: "{{ 'end:ok' in _lines }}"
+    _ended: "{{ (_lines | select('equalto', 'end:ok') | list | length) == 1 and (_lines | last | default('')) == 'end:ok' }}"
+    _required: "{{ pqc_required_sections | default(['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']) }}"
+    _section_of_command: >-
+      {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
+          'openssl': ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']}
+         | combine(pqc_section_of_command | default({})) }}
+    # every reason the inventory is incomplete (see the header); empty = complete
+    _incomplete: >-
+      {%- set n = [] -%}
+      {%- for l in _lines if '|' in l -%}
+        {%- set p = l.split('|') -%}
+        {%- if p[0] == 'truncated' -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'missing_cmd' -%}
+          {%- set secs = _section_of_command.get(p[1], none) -%}
+          {%- if secs is none or (secs | select('in', _required) | list | length) > 0 -%}{%- set _ = n.append(l) -%}{%- endif -%}
+        {%- elif p[0] == 'sshd_t_unavailable' and 'ssh_kex' in _required -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'tls_unprobed' and 'tls_listeners' in _required -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
+        {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ n }}
+    _ok: "{{ (_ended | bool) and (_incomplete | length) == 0 }}"
     _host: "{{ opa_hostname }}"
     _att: "{{ pqc_attestations | default({}) }}"
     _planned: "{{ pqc_migration_planned_assets | default([]) }}"
@@ -74,8 +127,9 @@
           {%- set a = p[1] -%}
           {%- set tok = ('DH-' ~ a[15:]) if (a | lower).startswith('diffie-hellman-') else a -%}
           {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
-        {%- elif p[0] == 'tls' and (p | length) >= 4 -%}
-          {%- set _ = rows.append({'asset': _host ~ ':tls:' ~ p[1], 'algorithm': (p[2] if p[2] else 'unknown') | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
+        {%- elif p[0] == 'tls' and (p | length) >= 4 and p[2] not in ['', 'unknown'] -%}
+          {#- a group that could not be read never reaches here: it makes the collection incomplete (_incomplete) -#}
+          {%- set _ = rows.append({'asset': _host ~ ':tls:' ~ p[1], 'algorithm': p[2] | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
         {%- endif -%}
       {%- endfor -%}
       {%- endif -%}
@@ -99,7 +153,8 @@
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
-        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable'] -%}{%- set _ = n.append(l) -%}
+        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'tls_unprobed'] -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
         {%- elif p[0] in ['cert', 'sshkey'] and (p | length) >= 3 and p[2] == 'unparsable' -%}{%- set _ = n.append('unparsable|' ~ p[0] ~ '|' ~ p[1]) -%}
         {%- endif -%}
       {%- endfor -%}
@@ -117,6 +172,9 @@
       system_info:
         hostname: "{{ _host }}"
         collector_ok: "{{ _ok | bool }}"
+        collector_ended: "{{ _ended | bool }}"
+        collector_incomplete: "{{ _incomplete }}"
+        required_sections: "{{ _required }}"
         openssl_version: "{{ _kv.openssl | default('') }}"
         mlkem_available: "{{ (_kv.mlkem_available | default('')) == 'yes' }}"
         crypto_policy: "{{ _kv.crypto_policy | default('') }}"
