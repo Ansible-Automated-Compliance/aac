@@ -10,8 +10,12 @@
 #   framework         Framework key matching a key in opa_framework_map.
 #                     Examples: nist_800_82, dora, nis2, ny_dfs, hitrust,
 #                               swift_csp, cfr_part_11, tisax, sec_cyber
-#   assessment_input  JSON string of framework-specific input document.
-#                     Defaults to minimal stub (will return all violations).
+#   assessment_input  JSON string of framework-specific input document, in the
+#                     shape the framework's policy reads: the document is posted
+#                     as OPA's `input` unchanged. SOX facts, for example, sit
+#                     under the top-level key `sox` (input.sox); see
+#                     tests/test_sox_input.json. Defaults to minimal stub (will
+#                     return all violations).
 #   store_results     Whether to write results to PostgreSQL. Default: true
 #   target_hostname   Logical hostname for the assessment record. Default: "assessment-host"
 #
@@ -252,6 +256,48 @@
         violation_count:   "{{ opa_response.json.result.violation_count | default(opa_response.json.result.violations | default([]) | length) }}"
         is_compliant:      "{{ opa_response.json.result.compliant | default(false) }}"
 
+    # The stored counts are the report's own. total_controls is a property of the
+    # standard, passed + failed + not applicable = total, and failed_controls counts
+    # DISTINCT controls, while violation_count / violations is the list of findings
+    # and can be longer than the number of controls. So the finding count is never
+    # used to derive the counts: a report that does not state them fails the job
+    # instead of storing a number this playbook made up (the old arithmetic stored
+    # negative passed counts and percentages for any report with more findings than
+    # controls).
+    - name: Fail when the report does not state its own control counts
+      ansible.builtin.fail:
+        msg: >-
+          The compliance report for framework '{{ (framework | default('', true)) }}'
+          does not state {{ _report_counts_missing | join(', ') }} as numbers
+          (queried {{ opa_server_url }}/v1/data/{{ framework_path }}/main/compliance_report).
+          These counts come from the policy and are never derived from the
+          number of findings. Nothing has been written to compliance_results.
+      vars:
+        _report_counts_numeric: "{{ compliance_report | dict2items | selectattr('value', 'number') | map(attribute='key') | list }}"
+        _report_counts_missing: "{{ ['total_controls', 'passed_controls', 'failed_controls'] | reject('in', _report_counts_numeric) | list }}"
+      when: _report_counts_missing | length > 0
+
+    # compliance_percentage: the report's own value. A null (the library says
+    # "not computed" with a reason, e.g. a CIS profile that was not selected) is
+    # stored as NULL, never as 0. A report that does not carry the key at all
+    # gets the percentage of the controls it states: passed / (total - not
+    # applicable); no applicable controls means NULL. NULL travels as the empty
+    # string (Ansible renders none that way) and the INSERT turns it into NULL.
+    - name: Resolve the stored control counts and percentage from the report
+      vars:
+        _cr: "{{ compliance_report }}"
+        _applicable: "{{ (_cr.total_controls | int) - (_cr.not_applicable_controls | default(0) | int) }}"
+      ansible.builtin.set_fact:
+        report_total_controls:  "{{ _cr.total_controls | int }}"
+        report_passed_controls: "{{ _cr.passed_controls | int }}"
+        report_failed_controls: "{{ _cr.failed_controls | int }}"
+        report_compliance_percentage: >-
+          {{ (_cr.compliance_percentage | float | round(2))
+             if (_cr.compliance_percentage is defined and _cr.compliance_percentage is number)
+             else (none
+                   if (_cr.compliance_percentage is defined or (_applicable | int) <= 0)
+                   else ((_cr.passed_controls | int) / (_applicable | int) * 100) | round(2)) }}
+
     - name: "Compliance result — {{ (framework | default('', true)) }}"
       debug:
         msg:
@@ -283,7 +329,7 @@
           ) VALUES (
             %(hostname)s, %(framework)s, %(policy_name)s, %(version)s,
             %(total)s, %(passed)s, %(failed)s,
-            %(pct)s, %(compliant)s, %(violations)s::jsonb, %(metadata)s::jsonb,
+            NULLIF(%(pct)s::text, '')::numeric, %(compliant)s, %(violations)s::jsonb, %(metadata)s::jsonb,
             NOW(),
             NULLIF(%(policy_sha)s,''), NULLIF(%(project_sha)s,'')
           )
@@ -294,10 +340,10 @@
           framework:   "{{ (framework | default('', true)) }}"
           policy_name: "{{ (framework | default('', true)) }}"
           version:     "{{ compliance_report.version | default(compliance_report.published | default('unknown')) }}"
-          total:       "{{ compliance_report.total_controls | default(0) }}"
-          passed:      "{{ (compliance_report.total_controls | default(0) | int) - (violation_count | int) }}"
-          failed:      "{{ violation_count | int }}"
-          pct:         "{{ (((compliance_report.total_controls | default(1) | int) - (violation_count | int)) / (compliance_report.total_controls | default(1) | int) * 100) | round(1) }}"
+          total:       "{{ report_total_controls }}"
+          passed:      "{{ report_passed_controls }}"
+          failed:      "{{ report_failed_controls }}"
+          pct:         "{{ report_compliance_percentage }}"
           compliant:   "{{ is_compliant | bool }}"
           violations:  "{{ compliance_report.violations | default([]) | to_json }}"
           metadata:    "{{ compliance_report | to_json }}"

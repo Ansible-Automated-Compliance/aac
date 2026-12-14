@@ -1,0 +1,39 @@
+---
+# The structured result: a host fact for later tasks and a job artifact for the
+# workflow. Writing it to the evidence database is the storing roles' job.
+
+- name: Record the result as a host fact
+  ansible.builtin.set_fact:
+    pqc_remediation_result:
+      remediation: nginx_tls
+      host: "{{ inventory_hostname }}"
+      outcome: "{{ _pqc_nx_outcome }}"          # planned | applied | already_applied | blocked | rolled_back
+      changed: "{{ _pqc_nx_outcome == 'applied' }}"
+      detail: "{{ _pqc_nx_detail | default('') }}"
+      platform: "{{ ansible_distribution }} {{ ansible_distribution_version }}"
+      software:
+        nginx: "{{ _pqc_nx_versions.nginx | default('', true) }}"
+        nginx_openssl: "{{ _pqc_nx_versions.openssl_running_with | default('', true) }}"
+        openssl: "{{ _pqc_nx_openssl_version | default('') }}"
+      requested:
+        ssl_protocols: "{{ pqc_nginx_tls_protocols }}"
+        groups: "{{ pqc_nginx_tls_groups }}"
+        groups_written: "{{ _pqc_nx_groups.offered | default([]) }}"
+        groups_not_listed_by_openssl: "{{ _pqc_nx_groups.dropped | default([]) }}"
+      before:
+        listener: "{{ _pqc_nx_before | default({}) }}"
+        lines_setting_another_value: "{{ _pqc_nx_plan_before.conflicts | default([]) }}"
+        dropin_present: "{{ _pqc_nx_plan_before.dropin_exists | default(false) }}"
+      after:
+        listener: "{{ _pqc_nx_after | default(_pqc_nx_before | default({})) }}"
+        dropin: "{{ pqc_nginx_tls_dropin if (_pqc_nx_outcome in ['applied', 'already_applied'] and _pqc_nx_plan_before.dropin_wanted | default(false)) else '' }}"
+        lines_changed_in_place: "{{ (_pqc_nx_plan_before.edits | default([])) if _pqc_nx_outcome == 'applied' else [] }}"
+      backup: "{{ _pqc_nx_backup_dir | default('') if _pqc_nx_outcome in ['applied', 'rolled_back'] else '' }}"
+      restored: "{{ _pqc_nx_restored | default({}) }}"
+      checked_at: "{{ ansible_date_time.iso8601 }}"
+
+- name: Publish the result to the job and the workflow
+  ansible.builtin.set_stats:
+    data:
+      pqc_remediation_results: "{{ {(inventory_hostname ~ ':nginx_tls'): pqc_remediation_result} }}"
+    aggregate: true

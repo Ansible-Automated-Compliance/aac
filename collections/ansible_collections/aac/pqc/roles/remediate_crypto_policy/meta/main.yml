@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Ansible Automated Compliance (AAC) maintainers
+  description: Enable post-quantum algorithms in the RHEL system-wide crypto-policy, behind a rollback timer
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: EL
+      versions: ["9", "10"]
+dependencies: []

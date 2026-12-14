@@ -16,3 +16,8 @@ libpq-devel [platform:rpm]
 systemd-devel [platform:rpm]
 pkgconf [platform:rpm]
 gcc [compile]
+# PQC endpoint and AAP control-plane collectors (collect_pqc_endpoint_facts.yml,
+# collect_pqc_aap_facts.yml): the openssl and ssh commands run in this image. Offering the
+# ML-KEM hybrid group (X25519MLKEM768) needs OpenSSL 3.5 or later.
+openssl [platform:rpm]
+openssh-clients [platform:rpm]

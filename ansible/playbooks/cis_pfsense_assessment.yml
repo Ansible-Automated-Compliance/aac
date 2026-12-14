@@ -70,7 +70,7 @@
       file:
         path: "{{ report_dir }}"
         state: directory
-        mode: '0755'
+        mode: '0700'
 
     # ── Collect config via podman exec ────────────────────────────────────────
     # Play runs on the AAC host, which owns the container. config.json is served
@@ -167,6 +167,7 @@
       copy:
         content: "{{ opa_input | to_nice_json }}"
         dest: "{{ report_dir }}/{{ pfsense_hostname }}_pfsense_facts_{{ timestamp }}.json"
+        mode: '0600'
 
     # ── OPA Evaluation ─────────────────────────────────────────────────────────
 
