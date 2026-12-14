@@ -112,6 +112,12 @@
 # optional pqc_profile, pqc_attestations / pqc_migration_planned_assets /
 # pqc_migration_planned_default (ansible/vars/pqc_attestations.yml),
 # optional pqc_required_sections / pqc_section_of_command (see above).
+#
+# pqc_attestations.cswp39 (NIST CSWP 39 crypto-agility practices,
+# cswp39_crypto_agility.rego: the two scope flags and practices {"<id>": true})
+# is forwarded as input.pqc.cswp39 like the other attestation blocks. Absent,
+# it stays absent and the policy's crypto_agility_cswp39 section reports every
+# applicable practice unattested.
 # Sets: opa_input
 
 - name: Build PQC OPA input from the collected cryptographic inventory (no fabricated values)
@@ -270,7 +276,7 @@
         {%- set _ = b.update({'host': h}) -%}
       {%- endif -%}
       {%- if _profile -%}{%- set _ = b.update({'profile': _profile}) -%}{%- endif -%}
-      {%- for k in ['inventory', 'agility', 'federal', 'nss'] -%}
+      {%- for k in ['inventory', 'agility', 'federal', 'nss', 'cswp39'] -%}
         {%- if _att[k] is defined and _att[k] is mapping -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}
       {%- endfor -%}
       {#- a measured endpoint without TLS 1.3 overrides the attestation; a measured "yes" never sets it -#}

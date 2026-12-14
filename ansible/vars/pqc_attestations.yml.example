@@ -54,6 +54,20 @@ pqc_attestations:
     network_equipment_on_track: false   # VPN / router exclusive-use by 2030
     symmetric_cnsa_compliant: false     # AES-256 and SHA-384/512 only
 
+  cswp39:                               # NIST CSWP 39 crypto-agility practices: the report's separate
+                                        # crypto_agility_cswp39 section (it does not change the PQC verdict).
+                                        # Absent, every applicable practice is reported unattested.
+    develops_cryptographic_implementations: false   # the organisation designs or implements protocols,
+                                                    # applications, libraries, kernels, embedded or hardware
+                                                    # cryptography. Must be stated true or false
+    self_manages_cloud_cryptography: false          # own HSMs or cryptographic applications in IaaS, or cloud
+                                                    # services integrated with on-premises cryptography.
+                                                    # Must be stated true or false
+    practices: {}                       # "<practice id>": true for each practice a named person has verified,
+                                        # e.g. "3.2": true, "3.4.1-a": true. The ids and their texts are the
+                                        # `practices` table of policies/frameworks/federal/pqc/cswp39_crypto_agility.rego;
+                                        # an id that table does not hold is itself a violation
+
 # System context for the hosts being assessed (policy module v1.1). Set these
 # per host or group in the inventory when systems differ. Under the federal and
 # nss profiles a public-key row with no criticality is reported, because the

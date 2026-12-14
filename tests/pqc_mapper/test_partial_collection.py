@@ -285,3 +285,36 @@ def test_the_aap_reader_files_an_unprobed_port_as_unreadable_like_any_port_it_di
     assert "tls|gateway:aap.example.com:443|unreadable|unknown" in lines
     assert any(l.startswith("not_read|endpoint|tls:gateway:aap.example.com:443|") for l in lines)
     assert not any(l.startswith(("tls_unprobed", "unparsed|")) for l in lines)
+
+
+# ── attestations the policy reads must reach it ──
+
+def test_cswp39_attestations_are_forwarded_to_the_policy_input():
+    """cswp39_crypto_agility.rego reads input.pqc.cswp39; the mapper copied only four blocks."""
+    block = {"develops_cryptographic_implementations": False, "self_manages_cloud_cryptography": True,
+             "practices": {"3.2": True, "3.4.1-a": True}}
+    out = _render(pqc_attestations={"profile": "general", "agility": {"algorithms_replaceable": True}, "cswp39": block})
+    assert out["pqc"]["cswp39"] == block and out["pqc"]["agility"] == {"algorithms_replaceable": True}
+    # never invented: absent stays absent, and something that is not a mapping is not forwarded
+    assert "cswp39" not in _render(pqc_attestations={"profile": "general"})["pqc"]
+    assert "cswp39" not in _render(pqc_attestations={"profile": "general", "cswp39": "yes"})["pqc"]
+
+
+def test_the_attestation_example_states_every_block_the_mapper_forwards():
+    example = yaml.safe_load((ROOT / "ansible" / "vars" / "pqc_attestations.yml.example").read_text())["pqc_attestations"]
+    mapper = (TASKS / "pqc_build_opa_input.yml").read_text()
+    forwarded = re.search(r"for k in \[([^\]]+)\]", mapper).group(1).replace("'", "").replace(" ", "").split(",")
+    assert forwarded == ["inventory", "agility", "federal", "nss", "cswp39"]
+    assert all(isinstance(example.get(k), dict) for k in forwarded)
+    assert set(example["cswp39"]) == {"develops_cryptographic_implementations", "self_manages_cloud_cryptography", "practices"}
+
+
+def test_the_survey_profile_reaches_the_policy_input():
+    """The profile comes from pqc_profile (the survey) or the attestation, in that order."""
+    assert _render(pqc_profile="federal", pqc_attestations={})["pqc"]["profile"] == "federal"
+    assert _render(pqc_profile="nss", pqc_attestations={"profile": "nss"})["pqc"]["profile"] == "nss"
+    assert _render(pqc_attestations={"profile": "general"})["pqc"]["profile"] == "general"
+    assert "profile" not in _render(pqc_attestations={})["pqc"]
+    mapper = (TASKS / "pqc_build_opa_input.yml").read_text()
+    assert "{%- if _profile -%}{%- set _ = b.update({'profile': _profile}) -%}{%- endif -%}" in mapper
+    assert "_profile: \"{{ pqc_profile | default(_att.profile | default('', true), true) }}\"" in mapper
