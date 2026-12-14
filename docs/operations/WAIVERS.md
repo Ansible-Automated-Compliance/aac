@@ -43,6 +43,8 @@ With no settings, no rule is applied. A setting that is present but malformed re
 
 If the policy engine cannot be reached, nothing is waived.
 
+A waiver changes which findings are listed as violations. It does not change the stored counts, the percentage or the `compliant` flag: those are the policy report's own. `waived_count` counts findings, `failed_controls` counts controls, and one control can have several findings, so a report shows the two side by side instead of subtracting one from the other. A result is stored as compliant only when the policy's verdict is true, no control failed and no violation is left active; a waiver never turns a false verdict into true. The Certifiable Audit Artifact carries the same status and the waiver record (`result.waivers`: applied, refused, expired).
+
 ## Applying a change
 
 1. Edit `ansible/vars/waivers.yml`.
