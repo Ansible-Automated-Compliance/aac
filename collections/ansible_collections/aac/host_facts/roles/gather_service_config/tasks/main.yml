@@ -2,7 +2,7 @@
 # tasks file for gather_service_config
 
 # =============================================================================
-# CIS 1.1.23 - DISABLE AUTOMOUNTING
+# CIS 1.1.23 - AUTOFS SERVICE STATE
 # =============================================================================
 
 - name: Check autofs service status
@@ -20,7 +20,7 @@
       compliant: "{{ autofs_service_status.status is not defined or (autofs_service_status.status.ActiveState != 'active' and autofs_service_status.status.UnitFileState not in ['enabled', 'enabled-runtime']) }}"
 
 # =============================================================================
-# CIS 2.1.1 - ENSURE TIME SYNCHRONIZATION IS IN USE
+# CIS 2.1.1 - TIME SYNCHRONIZATION PACKAGES AND SERVICES
 # =============================================================================
 
 - name: Check which time sync service is installed
@@ -74,7 +74,7 @@
       {{ services }}
 
 # =============================================================================
-# CIS 2.1.1.1 - ENSURE CHRONYD IS RUNNING AND ENABLED
+# CIS 2.1.1.1 - CHRONY PACKAGE, SERVICE AND CONFIGURATION
 # =============================================================================
 
 - name: Check chrony package
@@ -117,7 +117,7 @@
       {{ config }}
 
 # =============================================================================
-# CIS 2.2.x - ENSURE SPECIAL PURPOSE SERVICES ARE NOT ENABLED
+# CIS 2.2.x - SPECIAL PURPOSE SERVICES (SYSTEMD STATE)
 # =============================================================================
 
 - name: Check unnecessary services status
@@ -159,7 +159,7 @@
       {{ services }}
 
 # =============================================================================
-# CIS 2.2.12 - ENSURE HTTP SERVER IS NOT INSTALLED
+# CIS 2.2.12 - WEB SERVER PACKAGES
 # =============================================================================
 
 - name: Check for web server packages
@@ -186,7 +186,7 @@
       {{ packages }}
 
 # =============================================================================
-# CIS 2.3.x - ENSURE SERVICE CLIENTS ARE NOT INSTALLED
+# CIS 2.3.x - SERVICE CLIENT PACKAGES
 # =============================================================================
 
 - name: Check for unnecessary client packages

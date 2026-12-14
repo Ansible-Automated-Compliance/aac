@@ -7,7 +7,10 @@ postgresql-devel [platform:centos-8 platform:centos-9 platform:rhel-8 platform:r
 postgresql [platform:centos-8 platform:centos-9 platform:rhel-8 platform:rhel-9 platform:rocky-9]
 libpq-devel [platform:centos-8 platform:centos-9 platform:rhel-8 platform:rhel-9 platform:rocky-9]
 gcc [compile]
-# PQC endpoint collector (collect_pqc_endpoint_facts.yml): TLS and SSH handshakes run from the
-# execution environment. Offering the ML-KEM hybrid group needs OpenSSL 3.5 or later.
+# PQC endpoint and AAP control-plane collectors (collect_pqc_endpoint_facts.yml,
+# collect_pqc_aap_facts.yml): TLS and SSH handshakes run from the execution environment.
+# Offering the ML-KEM hybrid group needs OpenSSL 3.5 or later. NOTE: execution-environment.yml
+# has no dependencies.system entry, so this file is not read by the build; the two packages are
+# installed by the microdnf step there. They stay listed here for the day it is wired in.
 openssl [platform:rpm]
 openssh-clients [platform:rpm]

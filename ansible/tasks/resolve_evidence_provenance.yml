@@ -62,6 +62,11 @@
   when: opa_server_url is defined and (opa_server_url | length > 0)
   failed_when: false
   changed_when: false
+  # On the controller, never on the managed host: plays that run on `hosts: all`
+  # include this file per host, a managed host usually cannot reach OPA, and the
+  # answer does not depend on which host asks.
+  delegate_to: localhost
+  become: false
 
 - name: Fall back to a digest of the shipped policy files
   ansible.builtin.shell:
@@ -72,6 +77,10 @@
   register: _aac_file_digest
   changed_when: false
   failed_when: false
+  # The project checkout is on the controller (playbook_dir does not exist on a
+  # managed host), and it is read as the job's own user.
+  delegate_to: localhost
+  become: false
   when: >-
     _aac_opa_policies.skipped | default(true)
     or (_aac_opa_policies.json.result | default([]) | length) == 0
