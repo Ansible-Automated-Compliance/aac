@@ -909,7 +909,8 @@ The collector sends the same input; the report reads it more strictly. Control c
 (general 14, federal 21, nss 20). A pre-standard post-quantum name (Kyber, Dilithium, SPHINCS+,
 Falcon, HQC, and `sntrup761`) is no longer counted as post-quantum: its row has class
 `post_quantum_not_nist_approved` (`hybrid_not_nist_approved` when combined with a classical
-algorithm) and is counted in `inventory_assets_post_quantum_not_nist_approved`, so
+algorithm; for `sntrup761`, which is not a NIST scheme, `post_quantum_non_nist` and
+`hybrid_non_nist`) and is counted in `inventory_assets_post_quantum_not_nist_approved`, so
 `inventory_assets_pqc` can fall where such names are deployed. DSA is not NIST-approved and fails
 the approved-only control under federal and nss. Under nss a hybrid is never a pass; it gets a
 finding that it is not judged against CNSA 2.0. A consumer that reads `class` must accept the two
@@ -968,7 +969,7 @@ new values. Source: the library's CHANGELOG entry of 2026-12-10.
   password is supplied (`pqc_keystore_passwords`, key stores only). NSS database passwords are not
   taken; `certutil -L` lists certificates without one.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
-  so module v1.2 gives it the class `hybrid_not_nist_approved` and does not count it as post-quantum. Under NIST IR 8547 the migration
+  so module v1.2 gives it the class `hybrid_non_nist`, does not count it as post-quantum, and fails it on the approved-only control under the federal and nss profiles. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha256` (OpenSSH 9.9 and later), which does count as protected.
 - The inventory must be complete to be evaluated: the collector ran to `end:ok`, nothing was truncated, and every required section (certificates, SSH host keys, sshd key exchange, TLS listeners) was read. A missing `find`, `ssh-keygen`, `sshd` or `ss`, the certificate cap, an `sshd -T` that prints no key exchange, a listening TLS port whose group cannot be read (`tls_unprobed|<port>`) or an unreadable host key each make it incomplete: the job fails for that host and nothing is stored, because the policy cannot be told that one asset class is missing. The same holds for a discovered port that answers TLS and whose group cannot be read, and for any cap that was hit (`truncated|<tag>`), discovery's 40-port cap included. An `authorized_keys` file with no key `ssh-keygen` accepts and a key store that needs a password stay notes. The collectors other than the Linux one keep their own end marker as their rule for a command they could not run (a refused show command or an absent cmdlet is a note); a `truncated` line, an unparsable host key file or a `tls_unprobed` line makes any of them incomplete, so the endpoint reader is refused when a listed port accepted a connection and its group could not be read.
 - A certificate file the host cannot parse is recorded in `system_info.collector_notes`

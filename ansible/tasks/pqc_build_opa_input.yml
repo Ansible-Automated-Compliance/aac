@@ -65,7 +65,10 @@
 # (unparsable|cert|<path>), never a row with a made-up algorithm. A name the
 # vocabulary does not know is passed through and the POLICY reports it as
 # unrecognised; the mapper does not drop it. OpenSSH's sntrup761x25519 hybrid
-# is left as printed: the policy classifies it hybrid_non_nist. A TLS listener
+# is left as printed: policy module v1.2 gives it the class hybrid_non_nist (a
+# hybrid whose post-quantum part is not a NIST scheme), does not count it as
+# post-quantum, and fails it on the approved-only control
+# (data.nist_approved_only) under the federal and nss profiles. A TLS listener
 # whose group could not be read is never a row with the algorithm "unknown":
 # it is tls_unprobed, and it makes the collection incomplete.
 # Collected strings are copied, never evaluated (see tests/pqc_mapper/).

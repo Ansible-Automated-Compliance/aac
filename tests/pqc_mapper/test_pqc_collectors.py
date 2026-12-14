@@ -1988,3 +1988,19 @@ def test_policy_decides_on_the_device_rows(tmp_path):
         # overrides the attestation
         federal = _evaluate(_render(_lines(fixture), _attested("federal")), tmp_path)
         assert "federal.tls_1_3_supported" in federal["failed_control_ids"]
+
+
+# ── what the mapper's header and PQC_READINESS.md say about OpenSSH's sntrup761x25519 hybrid ──
+
+@pytest.mark.parametrize("profile,fails", [("general", False), ("federal", True), ("nss", True)])
+def test_policy_class_of_the_sntrup761_hybrid_is_what_the_mapper_header_says(profile, fails, tmp_path):
+    base = json.loads((HERE / "fixture_pqc_raw.json").read_text())["pqc_raw"]["stdout_lines"]
+    lines = [l for l in base if l != "end:ok"] + ["kex|sntrup761x25519-sha512@openssh.com", "end:ok"]
+    report = _evaluate(_render(lines, _attested(profile), host="web-01"), tmp_path)
+    classes = {(c["asset"], c["algorithm"]): c["class"] for c in report["inventory_classification"]}
+    assert classes[("web-01:sshd", "sntrup761x25519-sha512@openssh.com")] == "hybrid_non_nist"
+    named = [v for v in report["violations"] if "sntrup761x25519-sha512@openssh.com" in str(v) and "not NIST-approved" in str(v)]
+    assert bool(named) is fails
+    header = MAPPER.read_text()
+    assert "class hybrid_non_nist" in header and "neither vulnerable nor" not in header
+
