@@ -464,8 +464,12 @@ def _evaluate(opa_input, tmp_path):
     opa, d = _policy()
     f = tmp_path / "input.json"
     f.write_text(json.dumps(opa_input))
-    cmd = [opa, "eval", "-f", "json", "-d", str(d / "pqc_main.rego"), "-d", str(d / "cswp39_crypto_agility.rego"),
-           "-i", str(f), "data.pqc.main.compliance_report"]
+    # every module in the policy directory, not a fixed list: module v1.2 added pqc_regulation_evidence.rego,
+    # which pqc_main.rego reads, and a missing module makes the report undefined
+    cmd = [opa, "eval", "-f", "json"]
+    for module in sorted(d.glob("*.rego")):
+        cmd += ["-d", str(module)]
+    cmd += ["-i", str(f), "data.pqc.main.compliance_report"]
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     return json.loads(res.stdout)["result"][0]["expressions"][0]["value"]
 
@@ -506,8 +510,11 @@ def test_legacy_fixture_is_not_compliant_under_nss(fixture, expected, tmp_path):
     cnsa = [v for v in report["violations"] if v.startswith("PQC CNSA (CNSS Policy 15)")]
     for name in expected:
         assert any("uses '%s'" % name in v for v in cnsa), name
-    # the measured endpoint without TLS 1.3 fails the federal control although it was attested
-    assert "federal.tls_1_3_supported" in report["failed_control_ids"]
+    # library module v1.2 does not apply the EO 14412 / OMB M-26-15 controls to a national security system
+    assert not [c for c in report["failed_control_ids"] if c.startswith("federal.")]
+    # under the federal profile the measured endpoint without TLS 1.3 fails the control although it was attested
+    federal = _evaluate(_render(_lines(fixture), _attested("federal")), tmp_path)
+    assert "federal.tls_1_3_supported" in federal["failed_control_ids"]
 
 
 def test_unstated_profile_is_a_finding(tmp_path):
