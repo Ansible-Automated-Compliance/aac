@@ -105,7 +105,7 @@
     framework: pqc
     report_dir: "{{ playbook_dir }}/../../reports"
     pqc_policy_label: "PQC Readiness"
-    pqc_policy_version: "PQC Readiness v1.1 (FIPS 203/204/205, NIST IR 8547, EO 14412, OMB M-26-15, CNSA 2.0)"
+    pqc_policy_version: "PQC Readiness v1.2 (FIPS 203/204/205, NIST IR 8547, EO 14412, OMB M-26-15, CNSA 2.0)"
     pqc_tls_probe_ports: [443, 636, 6443, 8443, 9443]
     pqc_extra_cert_dirs: []
     pqc_tls_discover_listeners: true

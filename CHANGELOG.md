@@ -10,6 +10,26 @@
 - **Workflow hand-over.** `pqc_import_document` (a mapping) is accepted in place of `pqc_import_path`, for an AAP workflow whose discovery node publishes the document with `set_stats`: an execution environment is gone when its job ends. Exactly one source per run, one host per document. The document is read through the new `aac.pqc.raw_var` lookup and is never evaluated as a template; one that holds template text is refused.
 - Round trip tested on the Linux, Windows and Cisco fixtures: collector output → export → import gives the same policy input and the same result. What a CBOM cannot carry is listed in `docs/frameworks/PQC_READINESS.md`. The import has run as an AAP job (second node of a two-node workflow, twice) on one real document from one other tool; the export has not been run as an AAP job.
 
+### Changed — policy library pinned to `847596d7` (from `60e7cc9f`, 20 library commits)
+
+**Results change with this pin for PCI DSS, DORA, 23 NYCRR Part 500 and PQC Readiness.** Library changes between the two pins are in the library's CHANGELOG; the effects on this repository are:
+
+- **PCI DSS requirement 12, DORA and 23 NYCRR Part 500 now need `input.pqc`.** Each new check reports "evidence missing" for the cryptographic inventory, its review date and the assessment date when `input.pqc` is absent. The playbook for these three frameworks (`generic_framework_assessment.yml`) posts `assessment_input` unchanged and does not send `pqc`, so a run with the shipped playbooks reports those findings, and a PCI DSS requirement 12 that passed before now fails. Control totals on empty input: DORA 300 → 303, NY DFS Part 500 45 → 47, PCI DSS 12 (requirement 12 has 21 gating checks, was 20). To clear them, supply the PQC readiness document as `input.pqc` with `inventory.reviewed_date`. Measured on empty input only; no input that passed requirement 12 before was tested.
+- **23 NYCRR Part 500 findings are re-keyed to the amended paragraphs** (39 of 46), and the two 500.6(b) retention periods, which were reversed in the module, are corrected. `cra.*` and `csa_ccm.*` finding ids also change. Stored findings from before the pin carry the old ids.
+- **PQC Readiness module v1.2**: pre-standard post-quantum names (Kyber, Dilithium, SPHINCS+, Falcon, HQC, sntrup761) are no longer counted as post-quantum, DSA fails under the federal and nss profiles, and under nss a hybrid is not judged against CNSA 2.0. Control counts are unchanged; on the repository's PQC fixture the result is identical (22 controls, 8 failed, 13 violations). `pqc_policy_version` stored with PQC results is now "PQC Readiness v1.2".
+- **Stricter CIS values**: CIS Microsoft 365 v7, Debian 11, Ubuntu 20.04, MySQL 8.0 and Oracle 19c were corrected against the benchmark text; checks whose facts the collectors do not send yet report "evidence missing". On the repository's Oracle 19c fixture the result is unchanged (43 of 96).
+- **NIST SP 800-171 Rev 3, ISO/IEC 27001, NIST CSF 2.0 and CMMC Level 2** read benchmark results through the compliance spine when `input.reports` or `input.findings` are supplied; a benchmark gap fails the control. Unchanged when none are supplied.
+- **New in the library**: 37 DISA STIG platforms. They are not catalog keys in this repository.
+- Measured at the new pin: 107 of 107 catalog keys return a control count; 1,236 policy files (STIG 285, was 136). Coverage figures regenerated (`scripts/framework_coverage.py --write`). Python tests: 407 passed, 4 skipped.
+### Changed — the PQC collector tests follow library module v1.2
+
+- The policy test loads every module in the PQC policy directory instead of two named files; module v1.2 added `pqc_regulation_evidence.rego`, which `pqc_main.rego` reads.
+- Under the `nss` profile the test now expects no `federal.*` findings (module v1.2 does not apply the EO 14412 and OMB M-26-15 controls to a national security system) and checks the measured TLS 1.3 control under the `federal` profile. 102 PQC tests and 509 tests in all pass at pin `847596d7`.
+
+### Fixed — the PQC mapper tests run on ansible-core 2.19 and later
+
+- The test harness templated the mapper's task file without marking it trusted, so on ansible-core 2.19 (what CI installs) 55 tests failed. The harness marks the repository's own task text as a trusted template, and the "marked unsafe" checks accept both the 2.18 and the 2.19 mechanism.
+
 ### Added — PQC Readiness: Windows and Cisco IOS / IOS-XE collectors
 
 - PQC Readiness: the tasks that run on the controller (report directory, input file, the OPA query, the report) now set `become: false`. The seeded job template enables privilege escalation for the Linux collector, and the execution environment has no `sudo`, so the job failed at "Ensure report directory exists". Found on the first AAP run of these collectors.

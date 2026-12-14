@@ -2,7 +2,7 @@
 
 > **Generated** by `scripts/framework_coverage.py --write`. Do not edit by hand.
 
-Policy library pin: `60e7cc9f`. Of 107 catalog keys, **107 return a report with a control count**, 0 return a report without one, and 0 resolve to nothing.
+Policy library pin: `847596d7`. Of 107 catalog keys, **107 return a report with a control count**, 0 return a report without one, and 0 resolve to nothing.
 
 "Controls evaluated" is the module's own `total_controls` on empty input: the number of controls it evaluates. It is not a statement about how many controls the published standard contains.
 
@@ -18,7 +18,7 @@ Policy library pin: `60e7cc9f`. Of 107 catalog keys, **107 return a report with 
 | `csa_ccm` | CSA Cloud Controls Matrix v4.0 | compliance | 197 | Cloud Security Alliance Cloud Controls Matrix (CSA CCM) |
 | `cyber_essentials` | UK Cyber Essentials | compliance | 28 | UK Cyber Essentials (Willow question set, April 2025) |
 | `digital_sovereignty` | Digital Sovereignty Framework | compliance | 140 | Digital Sovereignty Assessment |
-| `dora` | DORA (Digital Operational Resilience Act) | compliance | 300 | EU Digital Operational Resilience Act (DORA) |
+| `dora` | DORA (Digital Operational Resilience Act) | compliance | 303 | EU Digital Operational Resilience Act (DORA) |
 | `essential_eight` | ACSC Essential Eight | compliance | 96 | ACSC Essential Eight Maturity Model (Nov 2023) |
 | `eu_ai_act` | EU AI Act | compliance | 5 | EU Artificial Intelligence Act |
 | `fedramp` | FedRAMP Authorization | compliance | 13 | FedRAMP |
@@ -33,7 +33,7 @@ Policy library pin: `60e7cc9f`. Of 107 catalog keys, **107 return a report with 
 | `ncsc_caf` | NCSC CAF 4.0 | compliance | 23 | NCSC Cyber Assessment Framework 4.0 |
 | `nis2` | NIS2 Directive | compliance | 37 | EU Network and Information Security Directive 2 (NIS2) |
 | `nist_800_171` | NIST SP 800-171 Rev 3 | compliance | 97 | NIST SP 800-171 Rev 3 |
-| `ny_dfs` | NY DFS Part 500 | compliance | 45 | NY DFS Cybersecurity Regulation |
+| `ny_dfs` | NY DFS Part 500 | compliance | 47 | NY DFS Cybersecurity Regulation |
 | `pci_dss` | PCI-DSS v4.0 | compliance | 12 | PCI DSS v4.0.1 |
 | `pqc` | PQC Readiness | compliance | 14 | Post-Quantum Cryptography Readiness |
 | `sec_cyber` | SEC Cybersecurity Rules | compliance | 23 | SEC Cybersecurity Disclosure Rules |
