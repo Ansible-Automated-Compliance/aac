@@ -1,0 +1,20 @@
+{
+  "ansible_facts": {
+    "hostname": "fixture-host",
+    "distribution": "RedHat",
+    "distribution_version": "9.4",
+    "kernel": "5.14.0-fixture",
+    "architecture": "x86_64"
+  },
+  "custom_facts": {
+    "sshd_config_raw": "port 22\nclientaliveinterval 600\nclientalivecountmax 1\npermitrootlogin no\nloglevel VERBOSE\nbanner /etc/issue\n",
+    "auditd_conf_raw": "log_file = /var/log/audit/audit.log\nfreq = 100\nnum_logs = 5\nspace_left = 25%\nadmin_space_left = 5\nspace_left_action = email\nlog_format = ENRICHED\n",
+    "auditd_active_rules_raw": "r|-a always,exit -F arch=b64 -S execve -C uid!=euid -F euid=0 -k execpriv\nr|-w /etc/passwd -p wa -k identity\nstatus|enabled|1\nend:ok",
+    "auditd_ondisk_rules_raw": "file|10-base.rules\nl|## base\nl|-D\nl|-b 8192\nl|\nfile|50-identity.rules\nl|-w /etc/passwd -p wa -k identity\nend:ok",
+    "auditd_rules_raw": "-w /etc/passwd -p wa -k identity",
+    "banners_raw": "=== /etc/issue ===\nAuthorized use only\n=== /etc/issue.net ===\n",
+    "stig_raw": {
+      "sysctl_raw": "kernel.randomize_va_space = 2\n"
+    }
+  }
+}

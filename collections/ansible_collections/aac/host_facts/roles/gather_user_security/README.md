@@ -205,32 +205,32 @@ host_user_security_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 5.5.x - User Account Security:**
-- **5.5.1.1**: Ensure minimum days between password changes is configured
-- **5.5.1.2**: Ensure password expiration is 365 days or less
-- **5.5.1.3**: Ensure password expiration warning days is 7 or more
-- **5.5.1.4**: Ensure inactive password lock is 30 days or less
-- **5.5.1.5**: Ensure all users last password change date is in the past
-- **5.5.2**: Ensure system accounts are secured
-- **5.5.3**: Ensure default group for the root account is GID 0
-- **5.5.4**: Ensure default user umask is 027 or more restrictive
-- **5.5.5**: Ensure default user shell timeout is 900 seconds or less
+- **5.5.1.1**: the minimum-days-between-changes value from chage -l for each account in /etc/passwd
+- **5.5.1.2**: the maximum password age from chage -l for each account
+- **5.5.1.3**: the warning-days value from chage -l for each account
+- **5.5.1.4**: the inactivity-lock value from chage -l for each account
+- **5.5.1.5**: the last-password-change date from chage -l for each account, compared with the current date in days since epoch
+- **5.5.2**: system accounts (UID below the system UID minimum, excluding root) whose shell is not a disabled shell or whose shadow entry holds a usable password
+- **5.5.3**: the GID of the root account in /etc/passwd
+- **5.5.4**: the last umask value found in /etc/profile, /etc/bashrc and /etc/login.defs, compared with the configured maximum
+- **5.5.5**: the last TMOUT value found in /etc/profile, /etc/bashrc and /etc/profile.d/*.sh, compared with the configured maximum
 
 **Section 6.2.x - System Maintenance:**
-- **6.2.1**: Ensure accounts in /etc/passwd use shadowed passwords
-- **6.2.2**: Ensure /etc/shadow password fields are not empty
-- **6.2.3**: Ensure all groups in /etc/passwd exist in /etc/group
-- **6.2.5**: Ensure no duplicate UIDs exist
-- **6.2.6**: Ensure no duplicate GIDs exist
-- **6.2.7**: Ensure no duplicate user names exist
-- **6.2.8**: Ensure no duplicate group names exist
-- **6.2.9**: Ensure root PATH Integrity
-- **6.2.10**: Ensure root is the only UID 0 account
-- **6.2.11**: Ensure local interactive user home directories exist
-- **6.2.12**: Ensure local interactive users own their home directories
-- **6.2.13**: Ensure local interactive user home directories are mode 750 or more restrictive
-- **6.2.14**: Ensure no local interactive user has .netrc files
-- **6.2.15**: Ensure no local interactive user has .forward files
-- **6.2.16**: Ensure no local interactive user has .rhosts files
+- **6.2.1**: the shadow_integrity facts: counts of accounts in /etc/passwd and /etc/shadow and whether the two match
+- **6.2.2**: the password field of each parsed /etc/shadow entry
+- **6.2.3**: the GID of each /etc/passwd account alongside the full list of groups parsed from /etc/group
+- **6.2.5**: UIDs that appear more than once in /etc/passwd
+- **6.2.6**: GIDs that appear more than once in /etc/group
+- **6.2.7**: user names that appear more than once in /etc/passwd
+- **6.2.8**: the full group list parsed from /etc/group (the role does not itself flag repeated group names)
+- **6.2.9**: the root PATH split into directories, flagging empty entries, a current-directory entry, and directories that are world-writable
+- **6.2.10**: every account with UID 0 in /etc/passwd
+- **6.2.11**: whether each interactive user's home directory exists
+- **6.2.12**: whether each existing interactive-user home directory is owned by that user
+- **6.2.13**: the octal mode of each existing interactive-user home directory, compared with the configured expected mode
+- **6.2.14**: whether a .netrc file exists in each interactive user's home directory
+- **6.2.15**: whether a .forward file exists in each interactive user's home directory
+- **6.2.16**: whether a .rhosts file exists in each interactive user's home directory
 
 **Total: 26 controls**
 

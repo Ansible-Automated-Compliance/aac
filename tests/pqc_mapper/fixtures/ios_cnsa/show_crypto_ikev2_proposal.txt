@@ -1,0 +1,6 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+ IKEv2 proposal: CNSA
+     Encryption : AES-GCM-256 AES-CBC-256
+     Integrity  : SHA384
+     PRF        : SHA384
+     DH Group   : DH_GROUP_384_ECP/Group 20 DH_GROUP_3072_MODP/Group 15

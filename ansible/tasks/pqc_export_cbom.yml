@@ -1,0 +1,29 @@
+# pqc_export_cbom.yml — write the cryptographic inventory AAC collected as a
+# CycloneDX 1.6 CBOM (Cryptography Bill of Materials), beside the facts and
+# report files. Optional: included by pqc_readiness_assessment.yml when
+# pqc_export_cbom is true.
+#
+# The document is built by aac.pqc.pqc_cbom_export from the rows that were sent
+# to OPA (opa_input) and carries, per row, the classification the policy
+# returned (compliance_result.inventory_classification) as aac:pqc:policy:*
+# properties. Nothing is decided here: no verdict is computed, and the filter
+# refuses an input whose collector did not end in end:ok.
+#
+# Expects: opa_input, compliance_result, report_dir, framework, timestamp,
+# assessment_timestamp. Sets: pqc_cbom_path
+
+- name: Fix the CBOM path
+  ansible.builtin.set_fact:
+    pqc_cbom_path: "{{ report_dir }}/{{ inventory_hostname }}_{{ framework }}_cbom_{{ timestamp }}.json"
+
+- name: Write the CycloneDX 1.6 CBOM
+  ansible.builtin.copy:
+    content: "{{ opa_input | aac.pqc.pqc_cbom_export(compliance_result, assessment_timestamp, lookup('ansible.builtin.file', playbook_dir ~ '/../../VERSION', errors='ignore') | default('', true)) | to_nice_json }}"
+    dest: "{{ pqc_cbom_path }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+
+- name: CBOM written
+  ansible.builtin.debug:
+    msg: "CycloneDX 1.6 CBOM for {{ inventory_hostname }}: {{ pqc_cbom_path }} ({{ opa_input.pqc.crypto_inventory | length }} inventory rows)"

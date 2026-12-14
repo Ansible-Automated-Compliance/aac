@@ -1,0 +1,47 @@
+# CAPTURED 2026-12-05 from the endpoint collector's own shell block, run in one RHEL 9.8 container (registry.access.redhat.com/ubi9/ubi, OpenSSL 3.5.8, OpenSSH 9.9p1 client) against a second one over the container network, with no login: openssl s_server on 443 (TLS 1.2 only, RSA 2048 certificate) and 8443, a STARTTLS SMTP listener on 25 (ECDSA P-384 certificate), stock sshd on 22, nothing on 9999. The target address is replaced with 192.0.2.10.
+info|platform|endpoint
+info|probed_from|the execution environment, OpenSSL 3.5.8
+tls|443|X25519|TLSv1.2|refused
+tlssuite|443|TLSv1.2|ECDHE-RSA-AES256-GCM-SHA384
+tls13|tls:443|no
+cert|tls:443|rsaEncryption|2048||sha256WithRSAEncryption
+tls|8443|X25519|TLSv1.3|refused
+tlssuite|8443|TLSv1.3|TLS_AES_256_GCM_SHA384
+tls13|tls:8443|yes
+cert|tls:8443|rsaEncryption|2048||sha256WithRSAEncryption
+tls|25|X25519|TLSv1.3|refused
+tlssuite|25|TLSv1.3|TLS_AES_256_GCM_SHA384
+tls13|tls:25|yes
+cert|tls:25|id-ecPublicKey|384|secp384r1|ecdsa-with-SHA256
+not_read|endpoint|tls:9999|no TCP connection from the execution environment
+kex|curve25519-sha256
+kex|curve25519-sha256@libssh.org
+kex|ecdh-sha2-nistp256
+kex|ecdh-sha2-nistp384
+kex|ecdh-sha2-nistp521
+kex|diffie-hellman-group-exchange-sha256
+kex|diffie-hellman-group14-sha256
+kex|diffie-hellman-group16-sha512
+kex|diffie-hellman-group18-sha512
+sshcfg|ciphers|aes256-gcm@openssh.com
+sshcfg|ciphers|chacha20-poly1305@openssh.com
+sshcfg|ciphers|aes256-ctr
+sshcfg|ciphers|aes128-gcm@openssh.com
+sshcfg|ciphers|aes128-ctr
+sshcfg|macs|hmac-sha2-256-etm@openssh.com
+sshcfg|macs|hmac-sha1-etm@openssh.com
+sshcfg|macs|umac-128-etm@openssh.com
+sshcfg|macs|hmac-sha2-512-etm@openssh.com
+sshcfg|macs|hmac-sha2-256
+sshcfg|macs|hmac-sha1
+sshcfg|macs|umac-128@openssh.com
+sshcfg|macs|hmac-sha2-512
+sshcfg|hostkeyalgorithms|rsa-sha2-512
+sshcfg|hostkeyalgorithms|rsa-sha2-256
+sshcfg|hostkeyalgorithms|ecdsa-sha2-nistp256
+sshcfg|hostkeyalgorithms|ssh-ed25519
+sshkey|ssh:22:hostkey:RSA|RSA|3072
+sshkey|ssh:22:hostkey:ECDSA|ECDSA|256
+sshkey|ssh:22:hostkey:ED25519|ED25519|256
+info|endpoint|192.0.2.10, 4 listed ports accepted a connection
+end:ok

@@ -1,12 +1,42 @@
----
 # pqc_build_opa_input.yml — map the collector's lines plus the site's
 # attestations into the input contract of frameworks/federal/pqc (input.pqc.*).
+# One mapper for every platform: the Linux collector
+# (collect_pqc_crypto_facts.yml) speaks the line protocol itself, except its
+# sshd list and TLS suite lines; those, and everything the Windows, Cisco IOS,
+# F5 BIG-IP and PAN-OS collectors read, reach it through aac.pqc.pqc_collector_lines.
 #
-# Never fabricates. Every crypto_inventory row comes from a line the host
+# Never fabricates. Every crypto_inventory row comes from a line the target
 # emitted; every boolean comes from pqc_attestations (the site's declaration,
 # absent until a named person makes it). An absent attestation is absent in
 # the input, so the policy reports it as a violation (fail-closed). Without
 # the collector's end:ok marker no crypto_inventory is emitted at all.
+#
+# PARTIAL COLLECTION IS NOT A COLLECTION. The collector still ends in end:ok
+# when part of the host was not read. The inventory is complete only when
+#   (1) the block ended in end:ok, exactly once and as its last line,
+#   (2) nothing was truncated (truncated|<tag>: a cap was hit, more exists), and
+#   (3) every REQUIRED section was read.
+# The sections, and the lines that say one was not read:
+#   certificates    missing_cmd|find
+#   ssh_host_keys   missing_cmd|ssh-keygen, sshkey|<path>|unparsable
+#   ssh_kex         missing_cmd|sshd, sshd_t_unavailable|
+#   tls_listeners   missing_cmd|ss, tls_unprobed|<port> (also a tls row whose
+#                   group is empty or "unknown", the collector's older spelling)
+#   (every section) missing_cmd|openssl
+# pqc_required_sections names the sections this platform must deliver; the
+# default is all four, which is what the Linux collector
+# (collect_pqc_crypto_facts.yml) reads. A collector for a platform that
+# legitimately has no such section (a switch with no SSH server certificate
+# store, say) passes its own list, and pqc_section_of_command maps its
+# commands to sections. A missing_cmd for a command that is in no map is
+# treated as required: an unknown gap is not a pass.
+# The policy's contract (input.pqc.crypto_inventory: one flat list of rows) has
+# no way to say "this class was not collected": rows that are missing are simply
+# not judged, and a host could pass on the classes that were read. So an
+# incomplete inventory sets collector_ok false, names the reasons in
+# system_info.collector_incomplete, and sends NO crypto_inventory row (the
+# policy then reports evidence missing). The playbook refuses to evaluate or
+# store that host. A gap in a section that is not required stays a note.
 #
 # Algorithm tokens are normalised to the single-token spellings the policy
 # classifies (frameworks/federal/pqc/pqc_main.rego: _vulnerable_prefixes,
@@ -15,26 +45,71 @@
 #   SSH host keys                 → RSA-<bits> / ECDSA-P<bits> / ED25519 / DSA-<bits>
 #   sshd diffie-hellman-group*    → DH-group* (finite-field DH, which it is)
 #   everything else               → as the host printed it (spaces → '-')
-# A certificate or key the host could not parse becomes a collector note
-# (unparsable|cert|<path>), never a row with a made-up algorithm. OpenSSH's
+# A certificate the host could not parse becomes a collector note
+# (unparsable|cert|<path>), never a row with a made-up algorithm: a *.pem or
+# *.crt file that is not a certificate is not evidence of an asset. The same
+# holds for a TLS listener whose group could not be read (never a row with the
+# algorithm "unknown"). OpenSSH's
 # sntrup761x25519 hybrid is left as printed: quantum-resistant but not a FIPS
 # PQC algorithm, so the policy classifies it as neither vulnerable nor
 # protected, which is the correct reading under NIST IR 8547.
 # Host-collected strings are copied, never evaluated (see tests/pqc_mapper/).
 #
+# Row context and host evidence (policy module v1.1). Only what was collected
+# or declared is sent; nothing is defaulted:
+#   protocol            from the kind of line: cert → x509, sshkey and kex → ssh,
+#                       tls → tls
+#   client_offered_pqc  on a tls row, from the collector's second probe:
+#                       negotiated / refused → true, no → false, absent on
+#                       output from an older collector
+#   criticality, system, data_lifetime_years
+#                       the site's declaration for this host (pqc_system_criticality:
+#                       hva | high | moderate | low; pqc_system_id;
+#                       pqc_data_lifetime_years). Absent until declared, so under
+#                       the federal and nss profiles the policy reports the row
+#   assessment_date     the UTC date the facts were collected
+#   host                crypto_policy, pqc_capable, openssl_version, sent only when
+#                       the host reported a system-wide cryptographic policy
+#                       (update-crypto-policies). A host without that mechanism
+#                       sends no host block and the host control stays out of scope
+#
 # Expects: pqc_raw (registered by collect_pqc_crypto_facts.yml), opa_hostname,
 # optional pqc_attestations / pqc_migration_planned_assets /
-# pqc_migration_planned_default (ansible/vars/pqc_attestations.yml).
+# pqc_migration_planned_default (ansible/vars/pqc_attestations.yml),
+# optional pqc_required_sections / pqc_section_of_command (see above).
 # Sets: opa_input
 
 - name: Build PQC OPA input from the collected cryptographic inventory (no fabricated values)
   vars:
     _lines: "{{ pqc_raw.stdout_lines | default([]) }}"
-    _ok: "{{ 'end:ok' in _lines }}"
+    _ended: "{{ (_lines | select('equalto', 'end:ok') | list | length) == 1 and (_lines | last | default('')) == 'end:ok' }}"
+    _required: "{{ pqc_required_sections | default(['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']) }}"
+    _section_of_command: >-
+      {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
+          'openssl': ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']}
+         | combine(pqc_section_of_command | default({})) }}
+    # every reason the inventory is incomplete (see the header); empty = complete
+    _incomplete: >-
+      {%- set n = [] -%}
+      {%- for l in _lines if '|' in l -%}
+        {%- set p = l.split('|') -%}
+        {%- if p[0] == 'truncated' -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'missing_cmd' -%}
+          {%- set secs = _section_of_command.get(p[1], none) -%}
+          {%- if secs is none or (secs | select('in', _required) | list | length) > 0 -%}{%- set _ = n.append(l) -%}{%- endif -%}
+        {%- elif p[0] == 'sshd_t_unavailable' and 'ssh_kex' in _required -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'tls_unprobed' and 'tls_listeners' in _required -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
+        {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ n }}
+    _ok: "{{ (_ended | bool) and (_incomplete | length) == 0 }}"
     _host: "{{ opa_hostname }}"
     _att: "{{ pqc_attestations | default({}) }}"
     _planned: "{{ pqc_migration_planned_assets | default([]) }}"
     _planned_default: "{{ pqc_migration_planned_default | default(false) | bool }}"
+    _assessment_date: "{{ pqc_assessment_date | default(now(utc=true, fmt='%Y-%m-%d')) }}"
     # one row per algorithm the host actually uses, with the asset it is used by
     _rows: >-
       {%- set rows = [] -%}
@@ -52,10 +127,10 @@
             {%- elif alg == 'dsaEncryption' -%}{%- set tok = 'DSA-' ~ (p[3] if p[3] else 'unknown') -%}
             {%- else -%}{%- set tok = alg | replace(' ', '-') -%}
             {%- endif -%}
-            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature'}) -%}
+            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature', 'protocol': 'x509'}) -%}
             {%- set sig = p[5] | lower -%}
             {%- set h = 'MD5' if 'md5' in sig else ('SHA-1' if 'sha1' in sig else ('SHA-224' if 'sha224' in sig else ('SHA-256' if 'sha256' in sig else ('SHA-384' if 'sha384' in sig else ('SHA-512' if 'sha512' in sig else ''))))) -%}
-            {%- if h -%}{%- set _ = rows.append({'asset': asset, 'algorithm': h, 'usage': 'hashing'}) -%}{%- endif -%}
+            {%- if h -%}{%- set _ = rows.append({'asset': asset, 'algorithm': h, 'usage': 'hashing', 'protocol': 'x509'}) -%}{%- endif -%}
           {%- endif -%}
         {%- elif p[0] == 'sshkey' and (p | length) >= 4 -%}
           {%- set asset = _host ~ ':' ~ p[1] -%}
@@ -68,15 +143,23 @@
             {%- elif typ == 'DSA' -%}{%- set tok = 'DSA-' ~ (p[3] if p[3] else 'unknown') -%}
             {%- else -%}{%- set tok = typ | replace(' ', '-') -%}
             {%- endif -%}
-            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature'}) -%}
+            {%- set _ = rows.append({'asset': asset, 'algorithm': tok, 'usage': 'signature', 'protocol': 'ssh'}) -%}
           {%- endif -%}
         {%- elif p[0] == 'kex' and (p | length) >= 2 and p[1] -%}
           {%- set a = p[1] -%}
           {%- set tok = ('DH-' ~ a[15:]) if (a | lower).startswith('diffie-hellman-') else a -%}
-          {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
-        {%- elif p[0] == 'tls' and (p | length) >= 4 -%}
-          {%- set _ = rows.append({'asset': _host ~ ':tls:' ~ p[1], 'algorithm': (p[2] if p[2] else 'unknown') | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
+          {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'ssh'}) -%}
+        {%- elif p[0] == 'tls' and (p | length) >= 4 and p[2] not in ['', 'unknown'] -%}
+          {#- a group that could not be read never reaches here: it makes the collection incomplete (_incomplete) -#}
+          {%- set r = {'asset': _host ~ ':tls:' ~ p[1], 'algorithm': p[2] | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'tls'} -%}
+          {%- if (p | length) >= 5 and p[4] in ['negotiated', 'refused', 'no'] -%}{%- set _ = r.update({'client_offered_pqc': p[4] != 'no'}) -%}{%- endif -%}
+          {%- set _ = rows.append(r) -%}
         {%- endif -%}
+      {%- endfor -%}
+      {#- rows read from a CBOM (aac.pqc.pqc_cbom_import): already in the row shape, copied as they are.
+          A row the document left incomplete stays incomplete, so the policy reports it as malformed -#}
+      {%- for r in (pqc_imported_rows | default([])) if r is mapping -%}
+        {%- set _ = rows.append(r) -%}
       {%- endfor -%}
       {%- endif -%}
       {{ rows }}
@@ -85,7 +168,11 @@
       {%- set out = [] -%}
       {%- for r in _rows -%}
         {%- set planned = (r.asset in _planned) or (_planned_default | bool) -%}
-        {%- set _ = out.append(r | combine({'pqc_migration_planned': planned})) -%}
+        {%- set ctx = {'pqc_migration_planned': planned} -%}
+        {%- if pqc_system_criticality is defined and pqc_system_criticality -%}{%- set _ = ctx.update({'criticality': pqc_system_criticality}) -%}{%- endif -%}
+        {%- if pqc_system_id is defined and pqc_system_id -%}{%- set _ = ctx.update({'system': pqc_system_id | string}) -%}{%- endif -%}
+        {%- if pqc_data_lifetime_years is defined and pqc_data_lifetime_years is number -%}{%- set _ = ctx.update({'data_lifetime_years': pqc_data_lifetime_years}) -%}{%- endif -%}
+        {%- set _ = out.append(r | combine(ctx)) -%}
       {%- endfor -%}
       {{ out }}
     _kv: >-
@@ -95,21 +182,55 @@
         {%- if p[0] in ['openssl', 'mlkem_available', 'crypto_policy', 'fips'] -%}{%- set _ = o.update({p[0]: p[1]}) -%}{%- endif -%}
       {%- endfor -%}
       {{ o }}
+    # info|<key>|<value> lines: what the platform parser recorded beside the rows
+    _info: >-
+      {%- set o = {} -%}
+      {%- for l in _lines if l.startswith('info|') -%}
+        {%- set p = l.split('|') -%}
+        {%- if (p | length) >= 3 and p[1] -%}{%- set _ = o.update({p[1]: p[2:] | join('|')}) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ o }}
+    # tls13|<asset>|yes|no|unknown: measured TLS 1.3 support per endpoint
+    _tls13: >-
+      {%- set o = {'supported': [], 'not_supported': [], 'unknown': []} -%}
+      {%- if _ok -%}
+      {%- for l in _lines if l.startswith('tls13|') -%}
+        {%- set p = l.split('|') -%}
+        {%- if (p | length) >= 3 and p[1] -%}
+          {%- set k = 'supported' if p[2] == 'yes' else ('not_supported' if p[2] == 'no' else 'unknown') -%}
+          {%- set _ = o[k].append(_host ~ ':' ~ p[1]) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- endif -%}
+      {{ o }}
+    _profile: "{{ pqc_profile | default(_att.profile | default('', true), true) }}"
     _notes: >-
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
-        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable'] -%}{%- set _ = n.append(l) -%}
+        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'tls_unprobed'] -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
         {%- elif p[0] in ['cert', 'sshkey'] and (p | length) >= 3 and p[2] == 'unparsable' -%}{%- set _ = n.append('unparsable|' ~ p[0] ~ '|' ~ p[1]) -%}
         {%- endif -%}
       {%- endfor -%}
       {{ n }}
     _pqc_block: >-
       {%- set b = {'crypto_inventory': _inventory} -%}
+      {%- if _ok -%}{%- set _ = b.update({'assessment_date': _assessment_date}) -%}{%- endif -%}
+      {%- if _ok and (_kv.crypto_policy | default('')) -%}
+        {%- set h = {'crypto_policy': _kv.crypto_policy} -%}
+        {%- if (_kv.mlkem_available | default('')) in ['yes', 'no'] -%}{%- set _ = h.update({'pqc_capable': _kv.mlkem_available == 'yes'}) -%}{%- endif -%}
+        {%- if (_kv.openssl | default('')) -%}{%- set _ = h.update({'openssl_version': _kv.openssl}) -%}{%- endif -%}
+        {%- set _ = b.update({'host': h}) -%}
+      {%- endif -%}
       {%- if _att.profile is defined -%}{%- set _ = b.update({'profile': _att.profile}) -%}{%- endif -%}
       {%- for k in ['inventory', 'agility', 'federal', 'nss'] -%}
         {%- if _att[k] is defined and _att[k] is mapping -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}
       {%- endfor -%}
+      {#- a measured endpoint without TLS 1.3 overrides the attestation; a measured "yes" never sets it -#}
+      {%- if (_tls13.not_supported | length) > 0 -%}
+        {%- set _ = b.update({'federal': (b.federal | default({})) | combine({'tls_1_3_supported': false})}) -%}
+      {%- endif -%}
       {{ b }}
   set_fact:
     opa_input:
@@ -117,10 +238,17 @@
       system_info:
         hostname: "{{ _host }}"
         collector_ok: "{{ _ok | bool }}"
+        collector_ended: "{{ _ended | bool }}"
+        collector_incomplete: "{{ _incomplete }}"
+        required_sections: "{{ _required }}"
         openssl_version: "{{ _kv.openssl | default('') }}"
         mlkem_available: "{{ (_kv.mlkem_available | default('')) == 'yes' }}"
         crypto_policy: "{{ _kv.crypto_policy | default('') }}"
         fips_enabled: "{{ (_kv.fips | default('')) == '1' }}"
         inventory_rows: "{{ _inventory | length }}"
         collector_notes: "{{ _notes }}"
+        collector_info: "{{ _info }}"
+        platform: "{{ _info.platform | default('linux') }}"
+        tls_1_3_measured: "{{ _tls13 }}"
+        tls_1_3_attested: "{{ _att.federal.tls_1_3_supported | default('not attested') if (_att.federal is defined and _att.federal is mapping) else 'not attested' }}"
         attested_by: "{{ pqc_attested_by | default('') }}"

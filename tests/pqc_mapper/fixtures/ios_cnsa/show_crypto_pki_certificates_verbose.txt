@@ -1,0 +1,15 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+Certificate
+  Status: Available
+  Version: 3
+  Certificate Serial Number (hex): 2C
+  Certificate Usage: Signature
+  Issuer:
+    cn=Example Issuing CA
+  Subject:
+    Name: rtr-02.example.net
+  Subject Key Info:
+    Public Key Algorithm: ecEncryption
+    EC Public Key:  (384 bit)
+  Signature Algorithm: SHA384 with ECDSA
+  Associated Trustpoints: TP-CNSA
