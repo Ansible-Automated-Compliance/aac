@@ -696,7 +696,11 @@ def _parse_linux(raw):
       tlssuite|<port>|<protocol>|<suite>                    the suite a local listener negotiated
     A line of either kind that is not in that shape becomes a malformed| note, never a row.
     One rename on a copied line: tls|<port>|unknown|... becomes tls|<port>|RSA|... when the suite
-    negotiated on that port is RSA key transport, because that is what established the key.
+    negotiated on that port is RSA key transport, because that is what established the key. The
+    collector now prints tls_unprobed|<port>|<protocol> where it printed the group "unknown"; with
+    an RSA key-transport suite on that port it becomes tls|<port>|RSA|<protocol>|no for the same
+    reason (such a handshake has no group to read, and the key establishment was read). Every
+    other tls_unprobed line, and every other incompleteness marker, is copied unchanged.
     """
     out = _Out()
     lines = [str(x) for x in raw] if isinstance(raw, (list, tuple)) else []
@@ -710,6 +714,8 @@ def _parse_linux(raw):
         tag = p[0]
         if tag == "tls" and len(p) >= 3 and p[2] == "unknown" and p[1] in rsa_ports:
             out.lines.append("|".join(p[:2] + ["RSA"] + p[3:]))
+        elif tag == "tls_unprobed" and len(p) == 3 and p[1] in rsa_ports:
+            out.lines.append("|".join(["tls", p[1], "RSA", p[2], "no"]))
         elif tag == "sshcfg":
             if len(p) == 3 and p[1] in _SSHCFG and p[2]:
                 asset, usage = _SSHCFG[p[1]]

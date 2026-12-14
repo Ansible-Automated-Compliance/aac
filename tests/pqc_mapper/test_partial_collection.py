@@ -249,3 +249,21 @@ def test_the_endpoint_reader_must_deliver_the_listeners_it_reached():
     out = _render(lambda lines: _before_end(lines, "tls_unprobed|8443|unknown"), pqc_platform_resolved="endpoint")
     assert out["system_info"]["collector_incomplete"] == ["tls_unprobed|8443|unknown"]
     assert out["pqc"]["crypto_inventory"] == [] and not _playbook_accepts(out)
+
+
+def test_an_rsa_key_transport_listener_is_named_rsa_not_unprobed():
+    """A handshake below TLS 1.3 whose suite has no key-exchange part has no group: the key was
+    established with RSA, and the suite line proves it. Without a suite that says so the line
+    stays tls_unprobed and the collection stays incomplete."""
+    lf = _plugin().pqc_collector_lines
+    out = list(lf(["tls_unprobed|9443|TLSv1.2", "tlssuite|9443|TLSv1.2|AES256-GCM-SHA384", "end:ok"], "linux"))
+    assert "tls|9443|RSA|TLSv1.2|no" in out and not any(l.startswith("tls_unprobed") for l in out)
+    for suite_line in ("tlssuite|9443|TLSv1.2|ECDHE-RSA-AES256-GCM-SHA384", "tlssuite|9443|TLSv1.3|TLS_AES_256_GCM_SHA384",
+                       "tlssuite|9444|TLSv1.2|AES256-GCM-SHA384", "tlssuite|9443|unknown|AES256-SHA"):
+        proto = suite_line.split("|")[2] if suite_line.split("|")[1] == "9443" else "TLSv1.2"
+        kept = list(lf(["tls_unprobed|9443|" + proto, suite_line, "end:ok"], "linux"))
+        assert "tls_unprobed|9443|" + proto in kept and not any(l.startswith("tls|9443|") for l in kept), suite_line
+    rendered = _render(lambda lines: _before_end(lines, *out[:-1]))
+    assert rendered["system_info"]["collector_ok"] is True
+    assert {"asset": "fixture-host.example.net:tls:9443", "algorithm": "RSA"}.items() <= next(
+        r for r in rendered["pqc"]["crypto_inventory"] if r["asset"].endswith(":tls:9443") and r["usage"] == "key_establishment").items()
