@@ -20,6 +20,7 @@ source of truth — change the SQL here and all callers benefit automatically.
     aac_result_policy_version: "CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0"
     aac_result_total_controls: 338
     aac_result_violations:     "{{ violations }}"          # list of dicts/strings
+    aac_result_compliant:      "{{ is_compliant | bool }}" # the report's own verdict
     aac_result_metadata:
       hostname:    "{{ inventory_hostname }}"
       kernel:      "{{ ansible_kernel }}"
@@ -47,6 +48,8 @@ After the role runs, `aac_result_id` is set to the new row's primary key.
 | `aac_result_failed_controls` | `{{ aac_result_violations \| length }}` | Auto-derived from violations |
 | `aac_result_passed_controls` | `total - failed` | Auto-derived |
 | `aac_result_compliance_pct` | `(passed/total)*100` | Auto-derived |
+| `aac_result_compliant` | `null` | The policy report's own verdict (OPA's `compliant`). Pass it whenever the report states one. The stored flag is true only when this is true AND `failed_controls` is 0 AND no violation is left active after waivers; the role never raises it. Unset: `metadata.compliant` / `metadata.is_compliant` are read; with no verdict anywhere the counts alone decide |
+| `aac_result_require_policy_sha` | `false` | When true, the role fails instead of storing a row whose policy fingerprint (`aac_policy_sha`, from `tasks/resolve_evidence_provenance.yml`) is empty. The playbooks that resolve provenance set it |
 | `aac_result_facts_id` | `null` | FK to `compliance_facts.id`; omit for standalone assessments |
 | `aac_result_metadata` | `{}` | Free-form JSONB (hostname, timestamps, etc.) |
 | `aac_result_opa_server` | `""` | OPA URL used for this assessment |
