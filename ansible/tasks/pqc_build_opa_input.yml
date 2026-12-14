@@ -55,6 +55,24 @@
 # protected, which is the correct reading under NIST IR 8547.
 # Host-collected strings are copied, never evaluated (see tests/pqc_mapper/).
 #
+# Row context and host evidence (policy module v1.1). Only what was collected
+# or declared is sent; nothing is defaulted:
+#   protocol            from the kind of line: cert → x509, sshkey and kex → ssh,
+#                       tls → tls
+#   client_offered_pqc  on a tls row, from the collector's second probe:
+#                       negotiated / refused → true, no → false, absent on
+#                       output from an older collector
+#   criticality, system, data_lifetime_years
+#                       the site's declaration for this host (pqc_system_criticality:
+#                       hva | high | moderate | low; pqc_system_id;
+#                       pqc_data_lifetime_years). Absent until declared, so under
+#                       the federal and nss profiles the policy reports the row
+#   assessment_date     the UTC date the facts were collected
+#   host                crypto_policy, pqc_capable, openssl_version, sent only when
+#                       the host reported a system-wide cryptographic policy
+#                       (update-crypto-policies). A host without that mechanism
+#                       sends no host block and the host control stays out of scope
+#
 # Expects: pqc_raw (registered by collect_pqc_crypto_facts.yml), opa_hostname,
 # optional pqc_attestations / pqc_migration_planned_assets /
 # pqc_migration_planned_default (ansible/vars/pqc_attestations.yml),
@@ -130,10 +148,12 @@
         {%- elif p[0] == 'kex' and (p | length) >= 2 and p[1] -%}
           {%- set a = p[1] -%}
           {%- set tok = ('DH-' ~ a[15:]) if (a | lower).startswith('diffie-hellman-') else a -%}
-          {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
+          {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'ssh'}) -%}
         {%- elif p[0] == 'tls' and (p | length) >= 4 and p[2] not in ['', 'unknown'] -%}
           {#- a group that could not be read never reaches here: it makes the collection incomplete (_incomplete) -#}
-          {%- set _ = rows.append({'asset': _host ~ ':tls:' ~ p[1], 'algorithm': p[2] | replace(' ', '-'), 'usage': 'key_establishment'}) -%}
+          {%- set r = {'asset': _host ~ ':tls:' ~ p[1], 'algorithm': p[2] | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'tls'} -%}
+          {%- if (p | length) >= 5 and p[4] in ['negotiated', 'refused', 'no'] -%}{%- set _ = r.update({'client_offered_pqc': p[4] != 'no'}) -%}{%- endif -%}
+          {%- set _ = rows.append(r) -%}
         {%- endif -%}
       {%- endfor -%}
       {%- endif -%}
@@ -198,7 +218,7 @@
         {%- if (_kv.openssl | default('')) -%}{%- set _ = h.update({'openssl_version': _kv.openssl}) -%}{%- endif -%}
         {%- set _ = b.update({'host': h}) -%}
       {%- endif -%}
-      {%- if _profile -%}{%- set _ = b.update({'profile': _profile}) -%}{%- endif -%}
+      {%- if _att.profile is defined -%}{%- set _ = b.update({'profile': _att.profile}) -%}{%- endif -%}
       {%- for k in ['inventory', 'agility', 'federal', 'nss'] -%}
         {%- if _att[k] is defined and _att[k] is mapping -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}
       {%- endfor -%}

@@ -232,7 +232,7 @@ Policy counts are `.rego` files, tests excluded, at the pinned library commit `8
 *(Per-domain counts measured at the pinned submodule commit `847596d7`, 2026-12-14; remaining files
 sit in shared/other paths.)*
 
-**Total: 1,065 policy files** (2,506 including tests) across **100+ frameworks** — all using Rego v1
+**Total: 1,236 policy files** (3,073 including tests) across **100+ frameworks** — all using Rego v1
 syntax with `import rego.v1`. Counted at the pinned submodule commit; the number drifts with every
 merge, so count it rather than quoting it:
 

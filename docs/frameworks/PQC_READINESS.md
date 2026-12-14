@@ -1,6 +1,6 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.3
+**Version:** v1.2
 **Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -103,11 +103,7 @@ certificate body or key material leaves the host.
 | `cert\|keystore#n\|…` | Java and PKCS#12 key stores under `pqc_keystore_dirs` (default `/etc /opt /srv /usr/local`; files named `*.jks *.jceks *.p12 *.pfx *.keystore *.truststore`): every certificate, read with `openssl pkcs12` (then again with the legacy provider, for stores written with RC2 or 3DES) and then `keytool -list -rfc`. Each store is first read **without a password**: a JKS store lists without one, a PKCS#12 store usually does not. A store that stays closed is tried with the password in `pqc_keystore_passwords`, when one is set for its path or for `*` | the same two rows, on asset `<host>:<file>#<n>` (n = position in the store) |
 | `not_read\|kind\|path\|why` | an NSS database or key store that exists and could not be read (password needed, `certutil` or `keytool` not installed) | a collector note in the stored evidence, so the store is on record as not assessed. The empty system database that ships with the `nss` package gives no note. No password is sent to a host unless `pqc_keystore_passwords` is set (see below) |
 | `kex\|alg` | sshd's effective list, `sshd -T` → `kexalgorithms` | one `key_establishment` row per algorithm on asset `<host>:sshd`; `diffie-hellman-group*` is renamed `DH-group*` so the policy's finite-field DH prefix matches |
-| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, and for every other listening TCP port that answers a TLS handshake (discovery, below), the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
-| `sshcfg\|list\|alg` | sshd's effective `ciphers`, `macs` and `hostkeyalgorithms` lists, from the same `sshd -T` output | one row per algorithm, as on Windows: ciphers as `symmetric` on `<host>:ssh:encryption`, MACs as `hashing` on `<host>:ssh:mac`, host-key algorithms as `signature` on `<host>:ssh:hostkey_algorithms`. These are the lists sshd would negotiate from, so a host-key algorithm row says the algorithm is accepted, not that a key of that type exists (the `sshkey` rows say that) |
-| `tlssuite\|port\|protocol\|suite` | the cipher suite of the same handshake that gave the `tls` line (`Ciphersuite:` in `openssl s_client -brief`) | on asset `<host>:tls:<port>`: the cipher as `symmetric` (`AES-256-GCM`, `CHACHA20-POLY1305`, `3DES-CBC`) and the hash the name states as `hashing`. The key exchange is not taken from the suite name; the `tls` row carries the negotiated group. One exception: a suite with no key-exchange part negotiated below TLS 1.3 is RSA key transport, which has no group, so that listener's `tls` row is named `RSA` instead of `unknown` |
-| `cert\|tls:port\|alg\|bits\|curve\|sigalg` | the certificate the listener serves when asked without SNI (its default certificate), through `openssl s_client` and `openssl x509 -text` | on the listener's asset `<host>:tls:<port>`: one `signature` row for the key and one `hashing` row for the signature hash. The same certificate found as a file is a separate asset |
-| `tls13\|tls:port\|yes/no/unknown` | a second handshake asking for TLS 1.3 only (`openssl s_client -tls1_3`) | the measured TLS 1.3 fact described below; no row |
+| `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
 | `openssl`, `mlkem_available`, `crypto_policy`, `fips` | `openssl version`, `openssl list -kem-algorithms`, `update-crypto-policies --show`, `/proc/sys/crypto/fips_enabled` | `system_info` in the stored evidence; informational |
 
 **Listener discovery.** A TLS service is not always on a well-known port, so the collector does not
@@ -429,7 +425,7 @@ only what was collected or declared:
 | Sent | Source | What the policy does with it |
 |---|---|---|
 | `assessment_date` | the UTC date of the collection | deadlines are evaluated against it; required under the federal and NSS profiles |
-| `protocol` on every row | the kind of collector line: certificates `x509`, SSH host keys and sshd key exchange `ssh`, TLS listeners `tls`; rows from the Windows and Cisco parsers carry `tls`, `ssh`, `ike` or `other` as the parser set it | required on public-key rows under federal and NSS |
+| `protocol` on every row | the kind of collector line: certificates `x509`, SSH host keys and sshd key exchange `ssh`, TLS listeners `tls` | required on public-key rows under federal and NSS |
 | `criticality`, `system`, `data_lifetime_years` on every row | the site, per host or group: `pqc_system_criticality` (`hva`, `high`, `moderate`, `low`), `pqc_system_id`, `pqc_data_lifetime_years` | `criticality` is required on public-key rows under federal and NSS; all three set the migration priority |
 | `client_offered_pqc` on a TLS row | a second probe that offers only `X25519MLKEM768` | a classical result from a probe that offered a post-quantum group fails the federal TLS control, whatever is attested |
 | `host.crypto_policy`, `host.pqc_capable`, `host.openssl_version` | `update-crypto-policies --show`, `openssl list -kem-algorithms`, `openssl version` | a `NO-PQ` subpolicy (RHEL 10.1 and later) is a finding |
@@ -443,17 +439,6 @@ A host with no system-wide cryptographic policy mechanism sends no `host` block,
 stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
-
-## Closing a certificate finding (v1.2)
-
-A certificate row the policy reports is closed by replacing the certificate, and the replacement
-comes from the site's own CA. `ansible/playbooks/pqc_issue_certificate.yml` (role
-`aac.pqc.issue_certificate`) generates the key and the CSR on the managed host, has the CA sign the
-CSR through one of three providers (`acme`, `vault`, `local_ca`), installs the pair with a backup to
-return to, and reads the listener back. It issues the algorithm it is asked for and makes no
-compliance decision: the next run of this assessment reads the new certificate and the policy
-decides. Providers, what each CA can sign, and what was run:
-[PQC_CERTIFICATE_ISSUANCE.md](PQC_CERTIFICATE_ISSUANCE.md).
 
 ## What module v1.2 changes in the report (library pin 847596d7)
 
@@ -469,44 +454,12 @@ new values. Source: the library's CHANGELOG entry of 2026-12-10.
 
 ## Known limits (v1.2)
 
-- Ansible Automation Platform: the plan and the parser are tested against a fixture written from
-  the API field names (AWX serializers, the `ansible.platform` collection, the AAP 2.6
-  documentation). Run as an AAP job on AAP 2.7 (controller 4.8.14, operator install,
-  2026-12-07): the gateway and controller API paths answered, the token went to the job's own
-  controller, the gateway-to-service paths were recorded by the gateway as
-  `is_service_https: false` (the connection itself was not observed) and became `plaintext` rows
-  the policy reported, and the SSH client settings were read. That execution environment had no
-  `openssl` command, so no TLS endpoint was read in that job. A later job on a rebuilt image read
-  the gateway's TLS with OpenSSL 3.1.4, which cannot offer `X25519MLKEM768`, so nothing is claimed
-  about whether the gateway accepts the hybrid. The other TLS paths (service nodes, mesh listeners,
-  database) and the hybrid offer are proven only against stand-in listeners. Still to confirm on a
-  deployment: a
-  receptor listener's answer to a handshake without a client certificate, and an AWX or
-  non-operator install. The NAT64 decoding is tested against the RFC 6052 example addresses, not
-  against a NAT64 gateway.
-- The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
-  Cisco device; their parsers are tested against documentation-derived fixtures. Output formats
-  vary by release, and a line a parser does not recognise becomes a collector note, not a row.
-- Windows: the certificate rows cover `Cert:\LocalMachine\My` and the RDP and WinRM HTTPS listener
-  certificates. Other stores, IIS bindings and application keystores are read with the same
-  cmdlets and are the next collector step. A `DHE` or `RSA` key-exchange row carries no size,
-  because Schannel does not print one per suite; under the `nss` profile the policy reports that.
-- IOS: the SSH algorithm lists are read as single lines; `show crypto pki certificates verbose`
-  for an EC key is parsed by analogy with the RSA form. NX-OS, ASA and Junos need their sibling
-  parser (see the `aac.pqc` README).
-- Endpoint: tested against RHEL 9.8 containers over a container network (TLS 1.2, TLS 1.3, STARTTLS
-  SMTP, OpenSSH). It has not been run against an appliance, a non-OpenSSH SSH server or, with
-  `pqc_platform: endpoint`, as an AAP job. The other STARTTLS protocols rely on `openssl s_client -starttls` and were not exercised.
-- One job template carries one machine credential, so a mixed LIMIT needs per-group connection
-  variables or one launch per platform.
-- Linux: the TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the
+- Linux only. Windows (`certutil`, Schannel) and network devices are not collected yet.
+- The TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the
   server's preference against that client, plus whether the listener accepts `X25519MLKEM768`; it
   does not enumerate every group the listener offers.
-- The second TLS probe (`client_offered_pqc`) and the `host` block are Linux evidence. Windows and
-  Cisco rows are configured algorithm lists, so they carry no `client_offered_pqc`.
-- Linux: a key store or NSS database that needs a password is on record as not read unless its
-  password is supplied (`pqc_keystore_passwords`, key stores only). NSS database passwords are not
-  taken; `certutil -L` lists certificates without one.
+- Only certificate files in the directories listed are read; certificates inside keystores (Java,
+  NSS databases) and application-embedded certificates are not.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
   so module v1.2 gives it the class `hybrid_not_nist_approved` and does not count it as post-quantum. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.

@@ -56,32 +56,8 @@
 #                           stated as pqc_attestations.profile.
 #   pqc_tls_probe_ports   — Linux: local TLS ports to probe when listening (default
 #                           443 636 6443 8443 9443); integers only
-#   pqc_tls_discover_listeners — Linux: also offer one TLS handshake to every other
-#                           listening TCP port and read the ones that answer
-#                           (default true; at most 40 ports). false = listed ports only
-#   pqc_extra_cert_dirs   — Linux: directories of *.crt / *.pem to read in addition
-#                           to /etc/pki/tls/certs
-#   pqc_keystore_dirs     — Linux: directories searched for Java and PKCS#12 key stores
-#                           (default /etc /opt /srv /usr/local; [] = none)
-#   pqc_extra_nss_db_dirs — Linux: NSS database directories beyond the usual ones
-#   pqc_keystore_passwords — Linux, optional, from the vault only: a dict of key store
-#                           path (or "*" for any store) to its password, for the stores
-#                           that do not list without one. Set it in vault-encrypted host
-#                           or group variables, e.g.
-#                             pqc_keystore_passwords: "{{ vault_pqc_keystore_passwords }}"
-#                           Unset (the default), no password is sent to any host and a
-#                           protected store is recorded as not read. Set, a host is sent
-#                           only the passwords of the stores that stayed closed on it, on
-#                           the standard input of a second, no_log task (never on a
-#                           command line or in the environment)
-#   pqc_endpoint_host, pqc_endpoint_tls_ports, pqc_endpoint_ssh_port — endpoint platform:
-#                           the name or address to connect to (default ansible_host), the
-#                           TLS ports (default [443]; "25/smtp" = STARTTLS) and one SSH
-#                           port (default 0 = none). Host or group variables
-#   pqc_aap_url, aap_token, pqc_aap_database_host, pqc_aap_database_port,
-#   pqc_aap_extra_endpoints, pqc_aap_read_mesh, pqc_aap_gateway_api_path,
-#   pqc_aap_controller_api_path — aap platform: see ../tasks/collect_pqc_aap_facts.yml.
-#                           aap_token comes from the "AAP Token (extra_vars)" credential
+#   pqc_extra_cert_dirs   — directories of *.crt / *.pem to read in addition to
+#                           /etc/pki/tls/certs
 #   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
 #                           system context for the hosts assessed (per host or
 #                           group); see ansible/vars/pqc_attestations.yml.example
