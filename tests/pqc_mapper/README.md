@@ -38,7 +38,84 @@ the host. The policy contract has no way to mark one asset class as not collecte
 whole inventory is withheld. A TLS listener whose group could not be read is `tls_unprobed|<port>`,
 never a row with the algorithm `unknown`.
 
+For the Windows and Cisco fixtures read the numbers from the `opa eval` output. What does not change: no row is
+classified `unrecognised`, and a line a parser does not recognise is a collector note, not a row.
+
+## Endpoint: TLS, STARTTLS and SSH read over the network
+
+`captured/endpoint_rhel9.txt` is the endpoint collector's own shell block, run in one RHEL 9.8
+container against a second one over the container network (first line of the file says what was
+listening). Through the mapper and the policy at the pinned library commit, federal profile:
+44 inventory rows, 22 quantum-vulnerable, none unrecognised, one `not_read` note for the port
+nothing listened on.
+
+## Linux: sshd lists, authorised keys, NSS databases, key stores, TLS listeners
+
+`captured/linux_rhel9.txt` and `captured/linux_rhel10.txt` are the collector's own shell block, run as root
+in `ubi9` and `ubi10` containers (2026-12-05). Each container had sshd running, generated host keys,
+`authorized_keys` files for root and one user, two certificates in `/etc/pki/nssdb`, four key stores (a
+JKS, a PKCS#12 with no password and two that need a password), throwaway certificates, four
+`openssl s_server` listeners (one of them on a port that is not listed and bound to the container's own
+address), a plain HTTP server and a silent TCP listener. They are real
+output, not written from documentation; the first line of each says how it was made. The tasks were also
+run with `ansible-playbook` against `ubi9` and `ubi10` containers. They have not been run as an AAP job
+against a managed host.
+
+Measured through the parser, the mapper and the policy (federal profile, every attestation true).
+"Before" is the same capture without the lines added on 2026-12-05:
+
+| Capture | Rows before | Rows now | Quantum-vulnerable rows | Unrecognised |
+|---|---|---|---|---|
+| RHEL 9.8 | 17 | 77 | 15 → 46 | 1 → 0 |
+| RHEL 10.3 | 20 | 76 | 14 → 42 | 1 → 1 |
+
+Where the added rows come from: 29 sshd rows (5 ciphers, 8 MACs, 16 host-key algorithms); a cipher and a
+hash row per listener that completed a handshake; a key row and a signature-hash row per served
+certificate; the listener on 10443, which only discovery finds; 4 rows for the keys in the two
+`authorized_keys` files; and two rows for each of the 2 NSS and 3 key-store certificates. The two
+password-protected stores give no row and one `not_read` note each. The non-TLS listeners (22, 8080, 7000)
+produce no row. The row still unrecognised on RHEL 10 is the listed port 9443, which offers only RSA key
+transport: RHEL 10's DEFAULT policy will not negotiate it, so the probe saw no handshake. New findings on
+both: sshd's default MAC list accepts `hmac-sha1` (IR 8547 Table 8), and `chacha20-poly1305` and `umac-128`
+are reported as not NIST-approved.
+
 The fixture is synthetic (no lab identifiers, no secrets, no key material).
 The harness also proves a hostile payload (`{{ lookup('pipe','id') }}`) placed
 in a certificate path, a key-exchange name and a TLS group survives verbatim
 and nothing is evaluated.
+
+## Windows and Cisco IOS / IOS-XE collectors
+
+`test_pqc_collectors.py` covers the two collectors that have no shell on the
+target to speak the line protocol for them:
+
+```
+fixtures/ios_legacy/, fixtures/ios_cnsa/     one file per show command
+fixtures/windows_legacy.txt, windows_cnsa.txt  the lines collect_pqc_windows_facts.yml emits
+  -> aac.pqc.pqc_collector_lines (parser)  -> the mapper (rendered by this harness)  -> OPA
+```
+
+**Every fixture was written from vendor documentation and says so on its first
+line. None was captured from a device.** The collectors have not been run
+against a real Windows host or Cisco device; the parsers are tested against
+documentation-derived fixtures.
+
+```bash
+PY=$(head -1 "$(command -v ansible-playbook)" | sed 's/^#!//')
+PQC_POLICY_DIR=policies/frameworks/federal/pqc OPA=$(command -v opa) \
+  $PY -m pytest tests/pqc_mapper -q -rs
+```
+
+What is asserted: the renames (IKE group numbers against the IANA registry,
+size-after-mode to size-first, ESP and IKE spellings), the usage of every row,
+that no fixture name is classified `unrecognised` under any profile, that the
+profile reaches the policy and that an unstated one is a finding, that the
+`*_cnsa` fixtures are compliant under `nss` with every attestation true, that
+the `*_legacy` fixtures (RSA-2048, group 14, AES-128) are not, and that a
+measured endpoint without TLS 1.3 fails `federal.tls_1_3_supported` whatever
+was attested.
+
+The parser and mapper tests run in the repository's Python test workflow. The
+policy tests need `opa` and a library checkout whose PQC policy carries the
+required-profile / `tls_1_3_supported` contract; without them they are skipped
+with that reason.

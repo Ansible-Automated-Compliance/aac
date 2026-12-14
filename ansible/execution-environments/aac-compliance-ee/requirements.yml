@@ -28,5 +28,11 @@ collections:
     version: ">=2.0.0,<4.0.0"
   - name: community.windows
     version: ">=2.0.0,<4.0.0"
+  # PQC Readiness, Cisco IOS / IOS-XE collector (ansible/tasks/collect_pqc_ios_facts.yml):
+  # cisco.ios.ios_command over ansible.netcommon.network_cli. Show commands only.
+  - name: ansible.netcommon
+    version: ">=6.0.0,<9.0.0"
+  - name: cisco.ios
+    version: ">=8.0.0,<12.0.0"
   - name: amazon.aws
     version: ">=8.0.0,<13.0.0"

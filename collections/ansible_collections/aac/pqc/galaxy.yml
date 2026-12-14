@@ -1,0 +1,33 @@
+namespace: aac
+name: pqc
+version: 1.0.0
+
+readme: README.md
+
+authors:
+  - Ansible Automated Compliance (AAC) maintainers
+
+description: >
+  Controller-side parsers for the PQC Readiness cryptographic inventory.
+  Each parser turns what one platform prints (Cisco IOS / IOS-XE show
+  commands, the Windows Schannel collector) into the line protocol that
+  ansible/tasks/pqc_build_opa_input.yml maps to the policy input of
+  policies/frameworks/federal/pqc. Parsers rename to the policy's
+  spellings; they never classify.
+
+license:
+  - Apache-2.0
+
+tags:
+  - compliance
+  - cryptography
+  - pqc
+  - network
+  - windows
+
+dependencies: {}
+
+repository: https://github.com/ansible-automated-compliance/aac
+documentation: https://github.com/ansible-automated-compliance/aac/blob/main/docs/frameworks/PQC_READINESS.md
+
+issues: https://github.com/ansible-automated-compliance/aac/issues

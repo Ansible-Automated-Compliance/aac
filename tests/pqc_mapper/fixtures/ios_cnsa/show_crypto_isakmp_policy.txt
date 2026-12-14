@@ -1,0 +1,3 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+
+Global IKE policy

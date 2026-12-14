@@ -1,0 +1,62 @@
+# collect_pqc_ios_facts.yml — the cryptographic inventory a Cisco IOS / IOS-XE
+# device can state about itself, for the PQC Readiness policy
+# (frameworks/federal/pqc). The network sibling of collect_pqc_crypto_facts.yml:
+# same line protocol, same mapper (pqc_build_opa_input.yml).
+#
+# Show commands only. Nothing here enters configuration mode, and the list of
+# commands is fixed in this file (it is not a variable):
+#   show ip ssh                            KEX, host-key, encryption and MAC algorithm lists
+#   show crypto key mypubkey all           key pairs: type and size (public part only)
+#   show crypto ikev2 proposal             IKEv2 encryption, integrity, PRF, DH groups
+#   show crypto isakmp policy              IKEv1 encryption, hash, authentication, DH group
+#   show crypto ipsec transform-set        ESP / AH transforms
+#   show crypto pki certificates verbose   certificate key type and size, signature algorithm
+#   show ip http server secure status      HTTPS server cipher suites and TLS versions
+#
+# The device's text is parsed on the controller by
+# aac.pqc.pqc_collector_lines('ios') (collections/ansible_collections/aac/pqc):
+# renames to the policy's spellings only, never a judgement. A command the
+# device refuses becomes missing_cmd|<command>; the lines end in end:ok only
+# when at least one command answered. Without end:ok the mapper emits NO
+# crypto_inventory and the playbook refuses to store.
+#
+# Each command is sent on its own so that one the platform does not have
+# (a switch image without IPsec, for example) does not cost the others.
+#
+# Needs: connection ansible.netcommon.network_cli with ansible_network_os
+# cisco.ios.ios (inventory), a credential that may run these show commands
+# (privilege 15, or a view that includes them), the cisco.ios collection.
+#
+# NOT RUN AGAINST A REAL CISCO DEVICE: the parsers are tested against
+# documentation-derived fixtures (tests/pqc_mapper/).
+#
+# Registers pqc_ios_raw; sets pqc_raw.
+
+- name: Read the device's cryptographic configuration (show commands only)
+  cisco.ios.ios_command:
+    commands:
+      - "{{ item }}"
+  loop:
+    - show ip ssh
+    - show crypto key mypubkey all
+    - show crypto ikev2 proposal
+    - show crypto isakmp policy
+    - show crypto ipsec transform-set
+    - show crypto pki certificates verbose
+    - show ip http server secure status
+  register: pqc_ios_raw
+  changed_when: false
+  failed_when: false
+
+- name: Turn the show command output into inventory lines (renames only)
+  vars:
+    _by_command: >-
+      {%- set o = {} -%}
+      {%- for r in (pqc_ios_raw.results | default([])) -%}
+        {%- set _ = o.update({r.item: (r.stdout[0] if (r.stdout is defined and (r.stdout | length) > 0 and not (r.failed | default(false))) else none)}) -%}
+      {%- endfor -%}
+      {{ o }}
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: 0
+      stdout_lines: "{{ _by_command | aac.pqc.pqc_collector_lines('ios') }}"
