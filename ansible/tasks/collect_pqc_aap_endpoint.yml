@@ -1,0 +1,21 @@
+---
+# One host of an Ansible Automation Platform deployment, read by the endpoint reader.
+# Included by collect_pqc_aap_facts.yml once per planned host (loop variable pqc_aap_ep:
+# host, connect, servername, ports). The host and ports were checked by aac.pqc.pqc_aap_plan
+# against the same shapes the endpoint reader asserts. The reader connects to `connect`, the
+# one address the plan resolved the name to and vetted, and asks for `servername`; the name is
+# not resolved a second time. SSH is not read here: the platform connects OUT over
+# SSH, and that side is read from the execution environment's client settings.
+
+- name: Read the TLS endpoints of one platform host
+  ansible.builtin.include_tasks: collect_pqc_endpoint_facts.yml
+  vars:
+    # the address the plan resolved and checked, not the name: what was vetted is what is read
+    pqc_endpoint_host: "{{ pqc_aap_ep.connect }}"
+    pqc_endpoint_servername: "{{ pqc_aap_ep.servername }}"
+    pqc_endpoint_tls_ports: "{{ pqc_aap_ep.ports }}"
+    pqc_endpoint_ssh_port: 0
+
+- name: Keep what that host answered
+  ansible.builtin.set_fact:
+    pqc_aap_reads: "{{ pqc_aap_reads + [{'host': pqc_aap_ep.host, 'lines': pqc_raw.stdout_lines | default([])}] }}"
