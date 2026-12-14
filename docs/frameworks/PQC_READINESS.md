@@ -1,6 +1,6 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.2
+**Version:** v1.3
 **Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 

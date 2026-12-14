@@ -26,6 +26,6 @@ In AAP, set **Job type: Check** on the job template, or enable "Prompt on launch
 
 ## How this is kept true
 
-`tests/test_check_mode_support.py` fails when a supported playbook gains a read-only command that later tasks read but that would be skipped under `--check`, when a task that changes a host opts out of check mode, or when this list and the test's list differ.
+`tests/test_check_mode_support.py` fails when a supported playbook gains a read-only command that later tasks read but that would be skipped under `--check`, when a task that changes a host opts out of check mode, or when this list and the test's list differ. The two PQC remediation playbooks are thin entry points to roles of the `aac.pqc` collection; `tests/pqc_remediation/test_pqc_remediation.py` applies the same two rules to the role task files.
 
-`crypto_miner_detection_remediation.yml` was run under `--check` on RHEL 9 with a miner-named file planted: the scan reported it, the removal was previewed, and the file was still present afterwards. Before this change the same run skipped the whole scan and reported the host clean. The Windows and OpenShift playbooks have not been run under `--check` against a live host.
+`crypto_miner_detection_remediation.yml` was run under `--check` on RHEL 9 with a miner-named file planted: the scan reported it, the removal was previewed, and the file was still present afterwards. Before this change the same run skipped the whole scan and reported the host clean. The Windows, OpenShift and PQC remediation playbooks have not been run under `--check` against a live host.

@@ -1,0 +1,40 @@
+---
+# PQC remediation: nginx TLS protocols and key-exchange groups, including the
+# ML-KEM hybrids the host's OpenSSL lists (role aac.pqc.remediate_nginx_tls).
+#
+# One drop-in in the http context carries ssl_protocols and ssl_ecdh_curve.
+# The operator's own files are never rewritten; a directive line in them that
+# sets another value is changed in place only with
+# pqc_nginx_tls_override_existing=true, otherwise the job stops and names it.
+#
+# Read-only until asked: without pqc_remediation_apply=true, or with Job type
+# Check, the job reads the host and reports the plan. When it applies: back
+# up, write, nginx -t, reload, read the configuration back, read the listener
+# and confirm the negotiated group; any failure restores the backup and reloads.
+#
+# The role applies what it is asked to apply. What is acceptable is decided by
+# the OPA policy at the next "AAC - PQC Readiness Assessment".
+#
+# Doc: docs/frameworks/PQC_READINESS.md (Remediation)
+#
+# AAP Job Template: "AAC - PQC Remediate nginx TLS"
+# Credentials: the machine credential of the target (privilege escalation on)
+# Survey / extra_vars:
+#   target_hostname                 REQUIRED: inventory host or group to change
+#   pqc_remediation_apply           false (default) = plan only; true = apply
+#   pqc_nginx_tls_protocols         default [TLSv1.2, TLSv1.3]
+#   pqc_nginx_tls_groups            default [X25519MLKEM768, X25519, secp256r1, secp384r1]
+#   pqc_nginx_tls_keep_classical    default true
+#   pqc_nginx_tls_override_existing default false
+#   pqc_nginx_tls_verify_host / _port / _servername   listener read after the
+#                                   change, from the host itself (default 127.0.0.1:443)
+
+- name: PQC remediation, nginx TLS
+  hosts: "{{ target_hostname | default('pqc_remediation_no_target') }}"
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Set the nginx TLS protocols and key-exchange groups
+      ansible.builtin.include_role:
+        name: aac.pqc.remediate_nginx_tls
