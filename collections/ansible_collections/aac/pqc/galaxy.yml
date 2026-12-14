@@ -1,6 +1,6 @@
 namespace: aac
 name: pqc
-version: 1.0.0
+version: 1.1.0
 
 readme: README.md
 
@@ -13,7 +13,9 @@ description: >
   commands, the Windows Schannel collector) into the line protocol that
   ansible/tasks/pqc_build_opa_input.yml maps to the policy input of
   policies/frameworks/federal/pqc. Parsers rename to the policy's
-  spellings; they never classify.
+  spellings; they never classify. The role issue_certificate replaces a TLS
+  certificate with one issued by the site's CA (ACME, HashiCorp Vault PKI or
+  a local CA); the key is generated on the managed host.
 
 license:
   - Apache-2.0

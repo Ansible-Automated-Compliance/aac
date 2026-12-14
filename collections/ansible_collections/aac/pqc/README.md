@@ -1,5 +1,12 @@
 # aac.pqc
 
+Two things: the controller-side parsers for the PQC Readiness cryptographic
+inventory (below), and the role `aac.pqc.issue_certificate`, which replaces a
+TLS certificate on a managed host with one issued by the site's CA
+(`roles/issue_certificate/README.md`, `docs/frameworks/PQC_CERTIFICATE_ISSUANCE.md`).
+
+## Parsers
+
 Controller-side parsers for the PQC Readiness cryptographic inventory
 (`ansible/playbooks/pqc_readiness_assessment.yml`, policy
 `policies/frameworks/federal/pqc`).

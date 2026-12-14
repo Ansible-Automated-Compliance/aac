@@ -1,0 +1,33 @@
+---
+# Read-only, so it also runs under --check.
+
+- name: Look for the installed certificate
+  ansible.builtin.stat:
+    path: "{{ pqc_cert_path }}"
+  register: _pqc_cert_stat
+
+- name: Read the installed certificate
+  ansible.builtin.command:
+    argv:
+      - "{{ pqc_cert_openssl_bin }}"
+      - x509
+      - -in
+      - "{{ pqc_cert_path }}"
+      - -noout
+      - -serial
+      - -subject
+      - -issuer
+      - -enddate
+      - -fingerprint
+      - -sha256
+      - -nameopt
+      - RFC2253
+      - -text
+  register: _pqc_before_text
+  changed_when: false
+  check_mode: false
+  when: _pqc_cert_stat.stat.exists
+
+- name: Keep what is installed now
+  ansible.builtin.set_fact:
+    _pqc_before: "{{ (_pqc_before_text.stdout | aac.pqc.pqc_cert_summary) if _pqc_cert_stat.stat.exists else {} }}"
