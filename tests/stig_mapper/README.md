@@ -25,6 +25,11 @@ opa eval -f pretty -d policies/benchmarks/stig/oracle_database_19c -i /tmp/ora_i
     'object.remove(data.stig.oracle_database_19c.main.compliance_report, {"open_findings"})'
 ```
 
+`fixture_linux_min.json` is a small hand-made set of raw collector outputs (ssh, auditd, the two
+audit-rule sources, one sysctl line): enough to prove the types and rule sources the mapper sends
+(`test_mapper_typing.py`, run by `pytest tests`), not a full host, so it scores far below the
+full-host figures below.
+
 Expected with the shipped fixtures (2026-10-13): the Oracle Linux 9 fixture
 scores 92/93 (the one Open is IPv6 not disabled, a real finding in the
 fixture), RHEL 9 140/143, Oracle Linux 8 67/68, RHEL 8 71/73; the 19c fixture scores 43/96 (every attestation Open until
