@@ -1,7 +1,7 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
 **Version:** v1.2
-**Date:** 2026-12-07
+**Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
@@ -424,6 +424,18 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
+## What module v1.2 changes in the report (library pin 847596d7)
+
+The collector sends the same input; the report reads it more strictly. Control counts are unchanged
+(general 14, federal 21, nss 20). A pre-standard post-quantum name (Kyber, Dilithium, SPHINCS+,
+Falcon, HQC, and `sntrup761`) is no longer counted as post-quantum: its row has class
+`post_quantum_not_nist_approved` (`hybrid_not_nist_approved` when combined with a classical
+algorithm) and is counted in `inventory_assets_post_quantum_not_nist_approved`, so
+`inventory_assets_pqc` can fall where such names are deployed. DSA is not NIST-approved and fails
+the approved-only control under federal and nss. Under nss a hybrid is never a pass; it gets a
+finding that it is not judged against CNSA 2.0. A consumer that reads `class` must accept the two
+new values. Source: the library's CHANGELOG entry of 2026-12-10.
+
 ## Known limits (v1.2)
 
 - Ansible Automation Platform: the plan and the parser are tested against a fixture written from
@@ -441,7 +453,6 @@ These fields are additive. A library pinned before module v1.1 ignores them.
   receptor listener's answer to a handshake without a client certificate, and an AWX or
   non-operator install. The NAT64 decoding is tested against the RFC 6052 example addresses, not
   against a NAT64 gateway.
-
 - The Windows and Cisco IOS / IOS-XE collectors have not been run against a real Windows host or
   Cisco device; their parsers are tested against documentation-derived fixtures. Output formats
   vary by release, and a line a parser does not recognise becomes a collector note, not a row.
@@ -465,8 +476,8 @@ These fields are additive. A library pinned before module v1.1 ignores them.
 - Linux: a key store or NSS database that needs a password is on record as not read unless its
   password is supplied (`pqc_keystore_passwords`, key stores only). NSS database passwords are not
   taken; `certutil -L` lists certificates without one.
-- OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a FIPS PQC algorithm,
-  so the policy counts it as neither vulnerable nor protected. Under NIST IR 8547 the migration
+- OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
+  so module v1.2 gives it the class `hybrid_not_nist_approved` and does not count it as post-quantum. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.
 - A certificate or host key the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.
