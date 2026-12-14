@@ -18,8 +18,7 @@ pqc_attested_by: ""                     # e.g. "J. Smith, Crypto program lead, 2
 
 # Which obligations apply. general = inventory, algorithm and agility checks
 # only; federal = + EO 14412 / OMB M-26-15 timeline; nss = + CNSA 2.0.
-# Leave the key out entirely if undecided (the policy then evaluates "general");
-# a misspelt value is itself a violation.
+# The profile is required: a missing or misspelt value is itself a violation.
 pqc_attestations:
   profile: general
 
@@ -38,6 +37,7 @@ pqc_attestations:
     key_establishment_migration_on_track: false   # ML-KEM on high-value systems by 2030-12-31
     signature_migration_on_track: false           # ML-DSA / SLH-DSA by 2031-12-31
     tls_endpoints_support_pqc_kem: false          # hybrid ML-KEM groups acceptable
+    tls_1_3_supported: false                      # TLS 1.3 or a successor on every endpoint (by 2030-01-02)
     contractor_fips_pqc_required: false           # FIPS PQC flowed down to covered contractors
 
   nss:                                  # profile nss only
@@ -45,6 +45,14 @@ pqc_attestations:
     acquisitions_require_cnsa: false    # CNSA 2.0 in new procurements (from 2027-01-01)
     network_equipment_on_track: false   # VPN / router exclusive-use by 2030
     symmetric_cnsa_compliant: false     # AES-256 and SHA-384/512 only
+
+# System context for the hosts being assessed (policy module v1.1). Set these
+# per host or group in the inventory when systems differ. Under the federal and
+# nss profiles a public-key row with no criticality is reported, because the
+# EO 14412 dates apply to high-value and high-impact systems.
+# pqc_system_criticality: moderate      # hva | high | moderate | low
+# pqc_system_id: ""                     # the system's identifier in your inventory of systems
+# pqc_data_lifetime_years: 5            # how long the protected data must stay confidential
 
 # Migration plan per asset. The policy flags a quantum-vulnerable algorithm
 # with no migration planned; list the collected asset names (as the evidence

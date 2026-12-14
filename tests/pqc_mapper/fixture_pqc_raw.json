@@ -20,8 +20,8 @@
       "kex|curve25519-sha256",
       "kex|ecdh-sha2-nistp256",
       "kex|diffie-hellman-group14-sha256",
-      "tls|443|X25519|TLSv1.3",
-      "tls|8443|X25519MLKEM768|TLSv1.3",
+      "tls|443|X25519|TLSv1.3|refused",
+      "tls|8443|X25519MLKEM768|TLSv1.3|negotiated",
       "end:ok"
     ]
   },
@@ -50,5 +50,9 @@
   "pqc_migration_planned_assets": [
     "fixture-host.example.net:/etc/pki/tls/certs/server.pem",
     "fixture-host.example.net:sshd"
-  ]
+  ],
+  "pqc_system_criticality": "high",
+  "pqc_system_id": "SYS-0001",
+  "pqc_data_lifetime_years": 7,
+  "pqc_assessment_date": "2026-12-04"
 }
