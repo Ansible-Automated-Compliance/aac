@@ -1,0 +1,125 @@
+---
+# Provider: local_ca. In: _pqc_csr_pem. Out: _pqc_issued {leaf, chain}, _pqc_provider_detail.
+#
+# An operator-supplied CA key and certificate on a designated CA host sign the
+# CSR with the openssl command, so an ML-DSA CA works. The CA key is used where
+# it lives and is never read, copied or printed. A passphrase goes to openssl on
+# standard input, never on the command line. The certificate's extensions come
+# from this role's variables, not from the CSR.
+
+- name: Create a working directory on the CA host
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: .aac-pqc-ca
+  delegate_to: "{{ pqc_local_ca_host }}"
+  become: "{{ pqc_local_ca_become | bool }}"
+  register: _pqc_ca_work
+
+- name: Sign on the CA host
+  block:
+    - name: Read the key algorithms the CA host's OpenSSL knows
+      ansible.builtin.command:
+        argv: ["{{ pqc_local_ca_openssl_bin }}", "list", "-key-managers"]
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+      register: _pqc_ca_key_managers
+      changed_when: false
+      failed_when: false
+
+    - name: Stop when the CA host cannot read the requested key type
+      ansible.builtin.assert:
+        that: _pqc_ca_key_managers.stdout | aac.pqc.pqc_openssl_can(pqc_cert_key_algorithm)
+        fail_msg: >-
+          OpenSSL on the CA host {{ pqc_local_ca_host }} does not know {{ pqc_cert_key_algorithm }} keys
+          (ML-DSA needs OpenSSL 3.5 or later), so it cannot sign this request.
+        quiet: true
+
+    - name: Send the request to the CA host
+      ansible.builtin.copy:
+        content: "{{ _pqc_csr_pem }}"
+        dest: "{{ _pqc_ca_work.path }}/request.csr"
+        mode: "0600"
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+
+    - name: Write the extensions the CA will sign
+      ansible.builtin.copy:
+        content: "{{ _pqc_key_spec | aac.pqc.pqc_leaf_extensions(_pqc_san) }}"
+        dest: "{{ _pqc_ca_work.path }}/leaf.ext"
+        mode: "0600"
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+
+    - name: Check the request's own signature on the CA host
+      ansible.builtin.command:
+        argv: ["{{ pqc_local_ca_openssl_bin }}", "req", "-in", "{{ _pqc_ca_work.path }}/request.csr", "-noout", "-verify"]
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+      changed_when: false
+
+    - name: Draw a random serial number
+      ansible.builtin.command:
+        argv: ["{{ pqc_local_ca_openssl_bin }}", "rand", "-hex", "16"]
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+      register: _pqc_ca_serial
+      changed_when: false
+
+    - name: Sign the request with the CA key
+      ansible.builtin.command:
+        argv: >-
+          {{ [pqc_local_ca_openssl_bin, 'x509', '-req',
+              '-in', _pqc_ca_work.path ~ '/request.csr',
+              '-CA', pqc_local_ca_cert_path, '-CAkey', pqc_local_ca_key_path,
+              '-set_serial', '0x' ~ (_pqc_ca_serial.stdout | trim),
+              '-days', pqc_local_ca_days | string,
+              '-extfile', _pqc_ca_work.path ~ '/leaf.ext',
+              '-out', _pqc_ca_work.path ~ '/leaf.pem']
+             + (['-' ~ pqc_local_ca_digest] if (pqc_local_ca_digest | length > 0) else [])
+             + (['-passin', 'stdin'] if (pqc_local_ca_key_passphrase | length > 0) else []) }}
+        stdin: "{{ pqc_local_ca_key_passphrase | default(omit, true) }}"
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+      changed_when: true
+      no_log: true
+      ignore_errors: true
+      register: _pqc_ca_signed
+
+    - name: Stop when the CA did not sign
+      ansible.builtin.fail:
+        msg: >-
+          The local CA on {{ pqc_local_ca_host }} did not sign the request (openssl exit
+          {{ _pqc_ca_signed.rc | default('unknown') }}): {{ _pqc_ca_signed.stderr | default(_pqc_ca_signed.msg | default('no message')) }}
+      when: _pqc_ca_signed is failed
+
+    - name: Read the issued certificate
+      ansible.builtin.slurp:
+        src: "{{ _pqc_ca_work.path }}/leaf.pem"
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+      register: _pqc_ca_leaf
+
+    - name: Read the intermediates the CA hands out
+      ansible.builtin.slurp:
+        src: "{{ pqc_local_ca_chain_path }}"
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
+      register: _pqc_ca_chain
+      when: pqc_local_ca_chain_path | length > 0
+
+    - name: Return the chain
+      ansible.builtin.set_fact:
+        _pqc_issued:
+          leaf: "{{ _pqc_ca_leaf.content | b64decode }}"
+          chain: "{{ (_pqc_ca_chain.content | b64decode) if (pqc_local_ca_chain_path | length > 0) else '' }}"
+        _pqc_provider_detail:
+          ca_host: "{{ pqc_local_ca_host }}"
+          ca_certificate: "{{ pqc_local_ca_cert_path }}"
+          days: "{{ pqc_local_ca_days | int }}"
+  always:
+    - name: Remove the working directory on the CA host
+      ansible.builtin.file:
+        path: "{{ _pqc_ca_work.path }}"
+        state: absent
+      delegate_to: "{{ pqc_local_ca_host }}"
+      become: "{{ pqc_local_ca_become | bool }}"
