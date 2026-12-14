@@ -28,7 +28,9 @@
 # accept; a target with a platform collector (Linux, Windows, IOS) is read more fully by it.
 #
 # Expects: pqc_endpoint_host (default ansible_host, else inventory_hostname),
-# pqc_endpoint_tls_ports (default [443]), pqc_endpoint_ssh_port (default 0 = none).
+# pqc_endpoint_tls_ports (default [443]), pqc_endpoint_ssh_port (default 0 = none),
+# pqc_endpoint_servername (default none: the TLS server name to ask for when
+# pqc_endpoint_host is an address the caller has already resolved and checked).
 # Sets pqc_raw (rc, stdout_lines in the line protocol).
 
 - name: Refuse an endpoint setting that is not a plain host name, address or port
@@ -37,16 +39,19 @@
       - _pqc_ep_host is match('^(\\[[0-9A-Fa-f:]{2,39}\\]|[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)$')
       - _pqc_ep_tls | map('regex_search', '^[0-9]{1,5}(/(smtp|lmtp|pop3|imap|ftp|xmpp|xmpp-server|irc|nntp|sieve|ldap|postgres|mysql))?$') | select('none') | list | length == 0
       - _pqc_ep_ssh is match('^[0-9]{1,5}$')
+      - _pqc_ep_sni is match('^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)?$')
     fail_msg: >-
       {{ inventory_hostname }}: pqc_endpoint_host must be a host name, an IPv4 address or an
       IPv6 address in brackets; pqc_endpoint_tls_ports a list of ports or port/protocol
       entries (STARTTLS protocols: smtp lmtp pop3 imap ftp xmpp xmpp-server irc nntp sieve
-      ldap postgres mysql); pqc_endpoint_ssh_port one port number (0 = none).
+      ldap postgres mysql); pqc_endpoint_ssh_port one port number (0 = none);
+      pqc_endpoint_servername a host name or empty.
     quiet: true
   vars: &pqc_ep_vars
     _pqc_ep_host: "{{ pqc_endpoint_host | default(ansible_host | default(inventory_hostname, true), true) | string }}"
     _pqc_ep_tls: "{{ pqc_endpoint_tls_ports | default([443]) | map('string') | list }}"
     _pqc_ep_ssh: "{{ pqc_endpoint_ssh_port | default(0) | string }}"
+    _pqc_ep_sni: "{{ pqc_endpoint_servername | default('', true) | string }}"
 
 - name: Read the cryptography the endpoint shows on the network (TLS and SSH handshakes, no login)
   shell: |
@@ -147,9 +152,11 @@
       fi
     }
     # ── TLS and STARTTLS endpoints ──
+    # the name to ask for when the connection goes to an address (pqc_endpoint_servername)
+    sni=""; [ -n "$PQC_EP_SNI" ] && sni="-servername $PQC_EP_SNI"
     for spec in $PQC_EP_TLS; do
-      p=${spec%%/*}; xtra=""
-      case "$spec" in (*/*) xtra="-starttls ${spec#*/}" ;; esac
+      p=${spec%%/*}; xtra="$sni"
+      case "$spec" in (*/*) xtra="$sni -starttls ${spec#*/}" ;; esac
       if open "$p"; then
         reach=$((reach + 1))
         probe "$p" "$h" cfg 10
@@ -198,6 +205,7 @@
     PQC_EP_HOST: "{{ _pqc_ep_host }}"
     PQC_EP_TLS: "{{ _pqc_ep_tls | join(' ') }}"
     PQC_EP_SSH: "{{ _pqc_ep_ssh }}"
+    PQC_EP_SNI: "{{ _pqc_ep_sni }}"
   vars: *pqc_ep_vars
   delegate_to: localhost
   become: false
