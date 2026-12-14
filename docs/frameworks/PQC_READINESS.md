@@ -4,15 +4,20 @@
 **Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 
-The Rego library's `frameworks/federal/pqc` policy (v1.0, in the library since 2026-10-06) evaluates
+> AAC is an independent open-source project. It is not a Red Hat product and is not supported by
+> Red Hat or by the Ansible project.
+
+The Rego library's `frameworks/federal/pqc` policy (v1.2 at the pinned commit; first in the library
+2026-10-06) evaluates
 post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Executive Order 14412
 with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
 the policy.
 
-AAC scans each target with Ansible fact gathering. Five collectors ship: one per platform that is
-logged in to, one that reads any endpoint over the network, and one that reads every connection
-path of an Ansible Automation Platform deployment. All five emit the same line protocol into the
-same mapper:
+AAC scans each target with Ansible fact gathering: read-only modules (a shell block,
+`win_powershell`, `ios_command`) run by Ansible; no agent is installed. Five collectors ship: one per
+platform that is logged in to, one that reads any endpoint over the network, and one that reads every
+connection path of an Ansible Automation Platform deployment. All five emit the same line protocol
+into the same mapper:
 
 | Platform | Collector | Reads with |
 |---|---|---|
@@ -24,8 +29,9 @@ same mapper:
 
 **No collector per technology.** The policy, the mapper and the line protocol are shared. A platform
 collector reads what is stored and configured on a target it can log in to. The endpoint collector
-reads what any target shows on the network, whatever it is: an appliance, a mainframe, a load
-balancer, a SaaS service. Set `pqc_platform: endpoint` on the host or group to select it.
+is designed to read what any target shows on the network, whatever it is: an appliance, a mainframe,
+a load balancer, a SaaS service. It has been tested only against RHEL containers so far (see Known
+limits). Set `pqc_platform: endpoint` on the host or group to select it.
 
 The playbook picks the collector from the inventory: `ansible_network_os: cisco.ios.ios` selects
 IOS (no setup module runs on a network device); otherwise `ansible_os_family` from a minimal fact
@@ -34,15 +40,24 @@ own command module (`cisco.nxos.nxos_command`, `cisco.asa.asa_command`,
 `junipernetworks.junos.junos_command`) and a sibling parser in the `aac.pqc` collection; the mapper
 and the policy do not change.
 
-**Tested how.** The Windows and Cisco collectors have
-not been run against a real Windows host or Cisco device; their parsers are tested against
-documentation-derived fixtures (`tests/pqc_mapper/`), through the mapper and the policy.
+**Tested how.** What has run where, as of the date above:
+
+| Collector or path | Run | Not run |
+|---|---|---|
+| Linux, including listener discovery, authorised keys, NSS databases and key stores read without a password | as an AAP job against a managed host; with `ansible-playbook` against `ubi9` and `ubi10` containers; captured output through the mapper and the policy | |
+| Linux key-store password path (`pqc_keystore_passwords`) | with `ansible-playbook` against a RHEL 9.8 container | as an AAP job or against a managed host |
+| Windows | parser tested against documentation-derived fixtures (`tests/pqc_mapper/`), through the mapper and the policy | against a Windows host; the PowerShell script has not been executed |
+| Cisco IOS / IOS-XE | parser tested against documentation-derived fixtures, through the mapper and the policy | against a device |
+| Endpoint (`pqc_platform: endpoint`) | against RHEL 9.8 containers over a container network | as an AAP job with `pqc_platform: endpoint`; against an appliance or a non-OpenSSH SSH server |
+
+The policy-backed tests need `opa` and the library checkout; the repository's Python test workflow
+has neither, so it skips them and they are run locally.
 
 ## The division of labour
 
 | Input | Comes from | Who can change it |
 |---|---|---|
-| `input.pqc.crypto_inventory` | the target, read by the collector for its platform | nobody; it is what the target is running |
+| `input.pqc.crypto_inventory` | the target, read by the collector for its platform | not set by the site; reported by the target |
 | `input.pqc.profile` | the site: `pqc_profile` in the survey / extra vars, or `pqc_attestations.profile` | the programme owner; required, no default |
 | `inventory.*`, `agility.*`, `federal.*`, `nss.*` | the site, in `ansible/vars/pqc_attestations.yml` (gitignored; copy the `.example`) or extra_vars | a named person, recorded in `pqc_attested_by` |
 | `federal.tls_1_3_supported` | the site, with one measured override (below) | a named person; a measured endpoint without TLS 1.3 sets it false |
@@ -50,7 +65,7 @@ documentation-derived fixtures (`tests/pqc_mapper/`), through the mapper and the
 
 An attestation that is absent is absent in the input, and the policy reports it as a violation. The
 collector ends every run with `end:ok`; without that marker no `crypto_inventory` is emitted and the
-playbook refuses to store a result. Nothing is ever defaulted to a pass.
+playbook refuses to store a result. An absent value is not defaulted to a pass.
 
 ## Two contract changes (v1.1)
 
@@ -76,8 +91,9 @@ missing attestation; it is recorded in `system_info.tls_1_3_measured` beside
 
 ## What the collector reads on a Linux host
 
-All read-only, as root, names and algorithms only. No private key, certificate body or key material
-leaves the host.
+All read-only, as root. What leaves the host: algorithm names and sizes, file paths, NSS nicknames,
+key-store entry positions, port numbers and the type and size of each SSH key. No private key,
+certificate body or key material leaves the host.
 
 | Line | Source | Becomes |
 |---|---|---|
@@ -369,9 +385,14 @@ row. The version in an image on another base is whatever that base ships; read i
 ## What the policy does with the rows
 
 The policy classifies each row itself: a quantum-vulnerable public-key algorithm with no migration
-planned is a NIST IR 8547 violation, a broken hash is a FIPS 180-4 violation, a malformed row is an
-input-contract violation, and anything carrying a FIPS PQC marker (ML-KEM, ML-DSA, SLH-DSA, LMS,
-XMSS, Kyber hybrids) counts as protected. The mapper only renames; it never reclassifies.
+planned is a finding against the NIST IR 8547 transition timeline, a broken hash (SHA-1, MD5) is a
+finding citing IR 8547 Table 8, a malformed row is an input-contract violation, and anything carrying
+a NIST-approved PQC marker (FIPS 203/204/205: ML-KEM, ML-DSA, SLH-DSA; SP 800-208: LMS, XMSS) counts
+as protected; pre-standard names (Kyber, Dilithium and the others listed under module v1.2 below)
+are not. The mapper renames and
+does not reclassify, with two stated exceptions: a measured endpoint without TLS 1.3 sets
+`federal.tls_1_3_supported` false, and a listener whose suite below TLS 1.3 has no key-exchange part
+has its `tls` row named `RSA`.
 
 ## Scoring
 
@@ -574,6 +595,8 @@ new values. Source: the library's CHANGELOG entry of 2026-12-10.
 
 ## Known limits (v1.2)
 
+- The Linux collector has run as an AAP job against a managed host; its key-store password path
+  (`pqc_keystore_passwords`) has run only with `ansible-playbook` against a RHEL 9.8 container.
 - Ansible Automation Platform: the plan and the parser are tested against a fixture written from
   the API field names (AWX serializers, the `ansible.platform` collection, the AAP 2.6
   documentation). Run as an AAP job on AAP 2.7 (controller 4.8.14, operator install,
@@ -600,8 +623,8 @@ new values. Source: the library's CHANGELOG entry of 2026-12-10.
   for an EC key is parsed by analogy with the RSA form. NX-OS, ASA and Junos need their sibling
   parser (see the `aac.pqc` README).
 - Endpoint: tested against RHEL 9.8 containers over a container network (TLS 1.2, TLS 1.3, STARTTLS
-  SMTP, OpenSSH). It has not been run against an appliance, a non-OpenSSH SSH server or as an AAP
-  job. The other STARTTLS protocols rely on `openssl s_client -starttls` and were not exercised.
+  SMTP, OpenSSH). It has not been run against an appliance, a non-OpenSSH SSH server or, with
+  `pqc_platform: endpoint`, as an AAP job. The other STARTTLS protocols rely on `openssl s_client -starttls` and were not exercised.
 - One job template carries one machine credential, so a mixed LIMIT needs per-group connection
   variables or one launch per platform.
 - Linux: the TLS probe reports what a local `openssl s_client` negotiates with the listener, which is the
@@ -614,7 +637,7 @@ new values. Source: the library's CHANGELOG entry of 2026-12-10.
   taken; `certutil -L` lists certificates without one.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
   so module v1.2 gives it the class `hybrid_not_nist_approved` and does not count it as post-quantum. Under NIST IR 8547 the migration
-  target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.
+  target is `mlkem768x25519-sha256` (OpenSSH 9.9 and later), which does count as protected.
 - The inventory must be complete to be evaluated: the collector ran to `end:ok`, nothing was truncated, and every required section (certificates, SSH host keys, sshd key exchange, TLS listeners) was read. A missing `find`, `ssh-keygen`, `sshd` or `ss`, the certificate cap, an `sshd -T` that prints no key exchange, a listening TLS port whose group cannot be read (`tls_unprobed|<port>`) or an unreadable host key each make it incomplete: the job fails for that host and nothing is stored, because the policy cannot be told that one asset class is missing. The same holds for a discovered port that answers TLS and whose group cannot be read, and for any cap that was hit (`truncated|<tag>`), discovery's 40-port cap included. An `authorized_keys` file with no key `ssh-keygen` accepts and a key store that needs a password stay notes. The Windows, Cisco IOS and endpoint collectors keep their own end marker as their completeness rule (a refused show command or an absent cmdlet is a note); a `truncated` line makes any of them incomplete, and the endpoint reader is refused when a listed port accepted a connection and its group could not be read.
 - A certificate file the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.
