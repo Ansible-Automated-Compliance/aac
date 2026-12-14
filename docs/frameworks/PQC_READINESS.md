@@ -312,7 +312,8 @@ new values. Source: the library's CHANGELOG entry of 2026-12-10.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
   so module v1.2 gives it the class `hybrid_not_nist_approved` and does not count it as post-quantum. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha512` (OpenSSH 9.9 and later), which does count as protected.
-- A certificate or host key the host cannot parse is recorded in `system_info.collector_notes`
+- The inventory must be complete to be evaluated: the collector ran to `end:ok`, nothing was truncated, and every required section (certificates, SSH host keys, sshd key exchange, TLS listeners) was read. A missing `find`, `ssh-keygen`, `sshd` or `ss`, the certificate cap, an `sshd -T` that prints no key exchange, a listening TLS port whose group cannot be read (`tls_unprobed|<port>`) or an unreadable host key each make it incomplete: the job fails for that host and nothing is stored, because the policy cannot be told that one asset class is missing.
+- A certificate file the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.
 - The federal and NSS booleans are declarations. The collector gives the programme owner the
   evidence to decide them; it does not decide them.

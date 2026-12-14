@@ -20,8 +20,20 @@ aac_result_compliance_pct:   "{{ ((aac_result_passed_controls | int / ([aac_resu
 aac_result_facts_id:          null   # set to a compliance_facts.id FK when available
 aac_result_hostname:          ""     # hostname column (nullable, but set where known)
 aac_result_framework:         ""     # framework NOT NULL — required; falls back to metadata.framework
-aac_result_compliant:         false  # boolean compliant flag
+# The policy report's own verdict (OPA's `compliant`). Pass it whenever the
+# report states one. The role only ever lowers it: the stored flag is true when
+# this is true AND failed controls are 0 AND no violation is left active.
+# Left unset (null), the role reads metadata.compliant / metadata.is_compliant,
+# and with no verdict anywhere the counts alone decide.
+aac_result_compliant:         null
 aac_result_metadata:          {}     # free-form JSONB (hostname, assessment_time, etc.)
+
+# When true, the role refuses to store a row whose policy fingerprint
+# (aac_policy_sha, set by tasks/resolve_evidence_provenance.yml) is empty:
+# "which rules produced this verdict" must be answerable for it. Off by default
+# because most callers do not resolve provenance yet and would store nothing;
+# the playbooks that include resolve_evidence_provenance.yml turn it on.
+aac_result_require_policy_sha: false
 
 # ── DB connection (inherit from site_config vars; topology-agnostic) ─────────
 # Defaults match the AAP 2.7 / CRC in-cluster compliance-db Service. Callers
@@ -66,8 +78,10 @@ aac_caa_input:             {}     # OPA input that produced the result
 # Before storing, ask OPA's exceptions module (policies/governance/exceptions,
 # entries from ansible/vars/waivers.yml) which violations carry an active
 # documented waiver. Waived findings are stored in metadata.waivers_applied,
-# never deleted; scoring counts them as passed. OPA unreachable or module not
-# loaded ⇒ nothing is waived — failure always reports more, not less.
+# never deleted, and leave the violations column. The counts, the percentage and
+# the compliant flag stay the policy report's own (metadata.waived_count says how
+# many findings a waiver covers). OPA unreachable or module not loaded ⇒ nothing
+# is waived — failure always reports more, not less.
 aac_waivers_enabled: true
 # No literal fallback — the OPA URL comes from site_config (opa_security_url).
 # Evaluated lazily, so this only surfaces when waivers are actually enabled.
