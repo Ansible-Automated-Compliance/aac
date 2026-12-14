@@ -1,0 +1,29 @@
+---
+argument_specs:
+  main:
+    short_description: Enable post-quantum algorithms in the RHEL system-wide crypto-policy
+    description:
+      - Reads the active policy, works out what this RHEL release needs, and when asked
+        applies it behind a rollback timer on the host. RHEL 9 and 10 only.
+    options:
+      pqc_remediation_apply:
+        type: bool
+        default: false
+        description: Apply the change. With false, or under --check, only the plan is reported.
+      pqc_crypto_policy_rollback_seconds:
+        type: int
+        default: 300
+        description: Seconds until the host restores the previous policy by itself (120 to 3600).
+      pqc_crypto_policy_restart_services:
+        type: list
+        elements: str
+        default: [sshd]
+        description: Services restarted under the new policy while the rollback timer is armed.
+      pqc_crypto_policy_require_openssh_hybrid:
+        type: bool
+        default: false
+        description: Also require the OpenSSH server back-end to list an ML-KEM hybrid key exchange.
+      pqc_crypto_policy_rollback_unit:
+        type: str
+        default: aac-pqc-crypto-policy-rollback
+        description: Name of the transient systemd unit that holds the rollback timer.

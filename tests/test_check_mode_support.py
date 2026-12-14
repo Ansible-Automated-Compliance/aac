@@ -23,6 +23,8 @@ SUPPORTED = [
     "apply_remediation.yml",
     "crypto_miner_detection_remediation.yml",
     "pqc_issue_certificate.yml",
+    "pqc_remediate_crypto_policy.yml",
+    "pqc_remediate_nginx_tls.yml",
     "remediate_ocp_nerc_cip.yml",
     "hardening/windows_server_2022/harden_account_policies.yml",
     "hardening/windows_server_2022/harden_account_policies_fix.yml",
