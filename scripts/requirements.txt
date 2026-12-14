@@ -51,8 +51,8 @@ PyYAML==6.0.4
 rich==15.0.0
 
 # API development (if building REST API)
-fastapi==0.165.1
-uvicorn==0.55.0
+fastapi==0.167.0
+uvicorn==0.56.0
 
 # Authentication and security
 # SECURITY: bumped 48.0.1 -> 50.0.0 to fix PKCS#7 EnvelopedData Bleichenbacher oracle
