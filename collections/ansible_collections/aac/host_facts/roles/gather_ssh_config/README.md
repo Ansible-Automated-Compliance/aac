@@ -34,27 +34,27 @@ See `defaults/main.yml` for configurable weak/strong algorithm lists.
 
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
-- **5.2.1**: Ensure permissions on /etc/ssh/sshd_config are configured
-- **5.2.2**: Ensure permissions on SSH private host key files are configured
-- **5.2.3**: Ensure permissions on SSH public host key files are configured
-- **5.2.4**: Ensure SSH access is limited
-- **5.2.5**: Ensure SSH LogLevel is appropriate
-- **5.2.6**: Ensure SSH PAM is enabled
-- **5.2.7**: Ensure SSH root login is disabled
-- **5.2.8**: Ensure SSH HostbasedAuthentication is disabled
-- **5.2.9**: Ensure SSH PermitEmptyPasswords is disabled
-- **5.2.10**: Ensure SSH PermitUserEnvironment is disabled
-- **5.2.11**: Ensure SSH IgnoreRhosts is enabled
-- **5.2.12**: Ensure SSH X11 forwarding is disabled
-- **5.2.13**: Ensure only strong Ciphers are used
-- **5.2.14**: Ensure only strong MAC algorithms are used
-- **5.2.15**: Ensure only strong Key Exchange algorithms are used
-- **5.2.16**: Ensure SSH Idle Timeout Interval is configured
-- **5.2.17**: Ensure SSH LoginGraceTime is set to one minute or less
-- **5.2.18**: Ensure SSH warning banner is configured
-- **5.2.19**: Ensure SSH MaxAuthTries is set to 4 or less
-- **5.2.20**: Ensure SSH MaxStartups is configured
-- **5.2.21**: Ensure SSH MaxSessions is limited
+- **5.2.1**: owner, group and mode of the sshd_config file
+- **5.2.2**: owner, group and mode of each private host key file found under the host key directory
+- **5.2.3**: owner, group and mode of each public host key file found under the host key directory
+- **5.2.4**: the AllowUsers, AllowGroups, DenyUsers and DenyGroups directives, present in the parsed ssh_config dictionary when set in sshd_config
+- **5.2.5**: the LogLevel value set in sshd_config
+- **5.2.6**: the UsePAM value set in sshd_config
+- **5.2.7**: the PermitRootLogin value set in sshd_config
+- **5.2.8**: the HostbasedAuthentication value set in sshd_config
+- **5.2.9**: the PermitEmptyPasswords value set in sshd_config
+- **5.2.10**: the PermitUserEnvironment value set in sshd_config
+- **5.2.11**: the IgnoreRhosts value set in sshd_config
+- **5.2.12**: the X11Forwarding value set in sshd_config
+- **5.2.13**: the Ciphers list from sshd_config, with any entry that matches the role's weak-cipher list reported
+- **5.2.14**: the MACs list from sshd_config, with any entry that matches the role's weak-MAC list reported
+- **5.2.15**: the KexAlgorithms list from sshd_config, with any entry that matches the role's weak-key-exchange list reported
+- **5.2.16**: the ClientAliveInterval and ClientAliveCountMax values set in sshd_config
+- **5.2.17**: the LoginGraceTime value set in sshd_config
+- **5.2.18**: the Banner value set in sshd_config
+- **5.2.19**: the MaxAuthTries value set in sshd_config
+- **5.2.20**: the MaxStartups value set in sshd_config
+- **5.2.21**: the MaxSessions value set in sshd_config
 
 **Total: 21 controls**
 
