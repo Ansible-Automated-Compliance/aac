@@ -1,5 +1,5 @@
 {
-  "pin": "60e7cc9f",
+  "pin": "847596d7",
   "rows": [
     {
       "container": "compliance",
@@ -142,7 +142,7 @@
       "reason": "",
       "resolves": true,
       "standard": "EU Digital Operational Resilience Act (DORA)",
-      "total_controls": 300
+      "total_controls": 303
     },
     {
       "container": "compliance",
@@ -337,7 +337,7 @@
       "reason": "",
       "resolves": true,
       "standard": "NY DFS Cybersecurity Regulation",
-      "total_controls": 45
+      "total_controls": 47
     },
     {
       "container": "compliance",

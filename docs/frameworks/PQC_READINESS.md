@@ -1,13 +1,13 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.1
-**Date:** 2026-12-09
+**Version:** v1.2
+**Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 
 > AAC is an independent open-source project. It is not a Red Hat product and is not supported by
 > Red Hat or by the Ansible project.
 
-The Rego library's `frameworks/federal/pqc` policy (v1.1 at the pinned commit; first in the library
+The Rego library's `frameworks/federal/pqc` policy (v1.2 at the pinned commit; first in the library
 2026-10-06) evaluates
 post-quantum cryptography readiness against FIPS 203/204/205, NIST IR 8547, Executive Order 14412
 with OMB M-26-15, and NSA CNSA 2.0. This page is the contract between the collectors, the site and
@@ -238,7 +238,8 @@ The policy classifies each row itself: a quantum-vulnerable public-key algorithm
 planned is a finding against the NIST IR 8547 transition timeline, a broken hash (SHA-1, MD5) is a
 finding citing IR 8547 Table 8, a malformed row is an input-contract violation, and anything carrying
 a NIST-approved PQC marker (FIPS 203/204/205: ML-KEM, ML-DSA, SLH-DSA; SP 800-208: LMS, XMSS) counts
-as protected; Kyber-named hybrids are counted as protected by the policy. The mapper renames and
+as protected; pre-standard names (Kyber, Dilithium and the others listed under module v1.2 below)
+are not. The mapper renames and
 does not reclassify, with two stated exceptions: a measured endpoint without TLS 1.3 sets
 `federal.tls_1_3_supported` false, and a listener whose suite below TLS 1.3 has no key-exchange part
 has its `tls` row named `RSA`.
@@ -292,7 +293,19 @@ stays out of scope for it.
 
 These fields are additive. A library pinned before module v1.1 ignores them.
 
-## Known limits (v1.1)
+## What module v1.2 changes in the report (library pin 847596d7)
+
+The collector sends the same input; the report reads it more strictly. Control counts are unchanged
+(general 14, federal 21, nss 20). A pre-standard post-quantum name (Kyber, Dilithium, SPHINCS+,
+Falcon, HQC, and `sntrup761`) is no longer counted as post-quantum: its row has class
+`post_quantum_not_nist_approved` (`hybrid_not_nist_approved` when combined with a classical
+algorithm) and is counted in `inventory_assets_post_quantum_not_nist_approved`, so
+`inventory_assets_pqc` can fall where such names are deployed. DSA is not NIST-approved and fails
+the approved-only control under federal and nss. Under nss a hybrid is never a pass; it gets a
+finding that it is not judged against CNSA 2.0. A consumer that reads `class` must accept the two
+new values. Source: the library's CHANGELOG entry of 2026-12-10.
+
+## Known limits (v1.2)
 
 - The Linux collector has run as an AAP job against a managed host; its key-store password path
   (`pqc_keystore_passwords`) has run only with `ansible-playbook` against a RHEL 9.8 container.
@@ -319,8 +332,8 @@ These fields are additive. A library pinned before module v1.1 ignores them.
 - Linux: a key store or NSS database that needs a password is on record as not read unless its
   password is supplied (`pqc_keystore_passwords`, key stores only). NSS database passwords are not
   taken; `certutil -L` lists certificates without one.
-- OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a FIPS PQC algorithm,
-  so the policy counts it as neither vulnerable nor protected. Under NIST IR 8547 the migration
+- OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
+  so module v1.2 gives it the class `hybrid_not_nist_approved` and does not count it as post-quantum. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha256` (OpenSSH 9.9 and later), which does count as protected.
 - A certificate or host key the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.
