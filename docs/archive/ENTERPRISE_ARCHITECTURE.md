@@ -1,14 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 > [!NOTE]
-> **2026-10-17:** the legacy `ansible/roles/gather_*` roles this document describes were removed
-> from the tree (no playbook called them). The same roles live in the `aac.cis_facts` collection
-> at `collections/ansible_collections/aac/cis_facts/roles/`; the production CIS path uses
-> `ansible/roles/aac_facts_collector` and `ansible/playbooks/cis_rhel9_assessment.yml`.
+> **Archived 2026-12-15.** A design proposal (October 2025) for a 100,000-node deployment: a TimescaleDB fact store, a FastAPI fact-ingestion service, a compose-file OPA cluster behind nginx, and Python validation and reporting workers. None of it was built in this repository: the schema ships plain PostgreSQL tables from `ansible/roles/aac_compliance_db` (no `nodes`, `collection_jobs` or `control_violations` tables, no hypertables), results are written only by the `aac_store_results` role, OPA runs as three named services that scale through the `replicas` setting of `ansible/roles/aac_opa_containers`, and the `gather_*` roles it calls live in the `aac.host_facts` collection (`collections/ansible_collections/aac/host_facts/roles/`), with fact keys `host_<area>_facts`. The sizing and throughput figures were estimates and were never measured.
+> Current replacement: [AAC Solution Architecture](../AAC_SOLUTION_ARCHITECTURE.md) for the architecture and [Database Architecture](../architecture/DATABASE_ARCHITECTURE.md) for the data model and retention.
 
 # Enterprise-Scale Compliance Architecture
 
