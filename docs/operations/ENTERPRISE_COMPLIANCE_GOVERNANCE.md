@@ -1,13 +1,8 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Enterprise Compliance Governance Framework
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
 ## Comprehensive Compliance Management for Large Organizations
 
@@ -480,6 +475,10 @@ training_metrics:
 - Management review documentation
 
 #### **Evidence Collection Automation**
+
+In AAC, technical evidence is collected by AAP job templates: Ansible gathers facts from each system, OPA evaluates them, and the roles `aac_store_results` and `aac_store_certification` write the results to PostgreSQL (`compliance_results`, `compliance_certifications`). The evidence tables are append-only and hash-chained; `ansible/playbooks/verify_evidence_chain.yml` checks the chain. See [Evidence Immutability](../EVIDENCE_IMMUTABILITY.md) and [Compliance Reporting](COMPLIANCE_REPORTING.md).
+
+The script below is an illustration of a file-based collection for an organization's own process and outcome evidence. It is not shipped: `evidence-collection.yml`, `scripts/extract_process_evidence.py` and `scripts/generate_evidence_summary.py` are not in this repository.
 
 ```bash
 #!/bin/bash
