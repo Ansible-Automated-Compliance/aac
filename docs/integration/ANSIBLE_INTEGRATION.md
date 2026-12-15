@@ -1,16 +1,14 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Integration with OPA CIS Compliance Library
 
-This document explains how Ansible's `gather_facts` provides comprehensive key-value data that maps directly to our OPA Rego policies for CIS compliance validation across all technology platforms.
+**Last reviewed:** 2026-12-15
+
+This document explains how Ansible fact gathering provides the key-value data that our OPA Rego policies evaluate for CIS compliance validation across all technology platforms.
 
 ## Overview
 
-Ansible's `gather_facts: yes` directive automatically collects system information and creates a structured JSON data model that contains exactly the information needed to evaluate CIS benchmarks across multiple technology stacks.
+Fact gathering is how AAC scans a technology component. `gather_facts: yes` (the `setup` module) collects system information as a structured JSON data model; the facts and info modules of the Ansible collections (`package_facts`, `service_facts`, cloud, network, Windows and SaaS modules) and read-only commands add what `setup` does not report, such as audit rules, PAM and SSH settings and file permissions. For Linux hosts that collection is `ansible/tasks/collect_linux_compliance_facts.yml` and the roles of the `aac.host_facts` collection; the result is posted to OPA as the policy `input`.
+
+The fact objects and playbooks below are **illustrative**: they show the mapping, not the exact input contract of a module (each policy directory's `README.md` or tests give that). Policy paths are in the `policies/` submodule, checked at the pinned commit on 2026-12-15. Where two paths are given, the first is the current module and the second the early module this document was first written against, which is still in the library.
 
 ## Key Integration Points
 
@@ -27,7 +25,7 @@ ansible_facts:
   selinux:
     status: "enforcing"
     mode: "enforcing"
-  services:
+  services:            # from the service_facts module
     sshd:
       state: "running"
       status: "enabled"
@@ -41,15 +39,15 @@ ansible_facts:
 ```
 
 **Maps to Rego Policies:**
-- `policies/operating_systems/linux/redhat/` - Linux CIS controls
-- `policies/operating_systems/linux/ubuntu/` - Ubuntu CIS controls  
-- `policies/operating_systems/windows/server_2022/` - Windows CIS controls
+- `policies/benchmarks/cis/rhel_9/`, `rhel_8/`, `rocky_linux_8/` (early module: `policies/benchmarks/cis/os/linux/redhat/`) - Linux CIS controls
+- `policies/benchmarks/cis/ubuntu_22_04/`, `ubuntu_20_04/` (early module: `policies/benchmarks/cis/os/linux/ubuntu/`) - Ubuntu CIS controls
+- `policies/benchmarks/cis/windows_server_2022_modular/` (early module: `policies/benchmarks/cis/os/windows/server_2022/`) - Windows CIS controls
 
 ### 2. Cloud Providers
 
 **Ansible Facts Available:**
 ```yaml
-# AWS EC2 Instance
+# AWS EC2 Instance (amazon.aws.ec2_metadata_facts; account-level settings come from the amazon.aws *_info modules)
 ansible_facts:
   ec2_instance_id: "i-1234567890abcdef0"
   ec2_placement_region: "us-west-2"
@@ -64,8 +62,8 @@ ansible_facts:
 ```
 
 **Maps to Rego Policies:**
-- `policies/cloud_providers/aws/01_identity_access_management/` - AWS IAM controls
-- `policies/cloud_providers/azure/01_identity_access_management/` - Azure IAM controls
+- `policies/benchmarks/cis/aws/` (early module: `policies/benchmarks/cis/cloud/aws/01_identity_access_management/`) - AWS controls
+- `policies/benchmarks/cis/azure/` (early module: `policies/benchmarks/cis/cloud/azure/01_identity_access_management/`) - Azure controls
 
 ### 3. Server Software
 
@@ -88,9 +86,9 @@ discovered_software:
 ```
 
 **Maps to Rego Policies:**
-- `policies/server_software/apache/` - Apache HTTP Server CIS controls
-- `policies/server_software/mysql/` - MySQL Database CIS controls
-- `policies/server_software/nginx/` - NGINX CIS controls
+- `policies/benchmarks/cis/apache/` - Apache HTTP Server CIS controls
+- `policies/benchmarks/cis/mysql/` (early module: `policies/benchmarks/cis/web_servers/mysql/`) - MySQL Database CIS controls
+- `policies/benchmarks/cis/nginx/` - NGINX CIS controls
 
 ### 4. Container Platforms
 
@@ -109,8 +107,8 @@ container_runtime:
 ```
 
 **Maps to Rego Policies:**
-- `policies/devsecops_tools/docker/01_host_configuration/` - Docker CIS controls
-- `policies/devsecops_tools/kubernetes/01_master_node_security/` - Kubernetes CIS controls
+- `policies/benchmarks/cis/docker/` (early module: `policies/benchmarks/cis/containers/01_host_configuration/`) - Docker CIS controls
+- `policies/benchmarks/cis/kubernetes/` (early module: `policies/benchmarks/cis/containers/kubernetes/01_master_node_security/`) - Kubernetes CIS controls
 
 ### 5. Network Devices
 
@@ -124,12 +122,12 @@ ansible_facts:
   ansible_net_interfaces:
     GigabitEthernet0/0:
       description: "WAN Interface"
-      ipv4: "192.168.1.1/24"
+      ipv4: "192.0.2.1/24"
 ```
 
 **Maps to Rego Policies:**
-- `policies/network_devices/cisco/` - Cisco IOS CIS controls
-- `policies/network_devices/juniper/` - Juniper CIS controls
+- `policies/benchmarks/cis/network_devices/cisco/` - Cisco IOS CIS controls
+- `policies/benchmarks/cis/network_devices/juniper/` - Juniper CIS controls
 
 ### 6. Mobile Device Management
 
@@ -145,10 +143,16 @@ mobile_device_facts:
 ```
 
 **Maps to Rego Policies:**
-- `policies/mobile_devices/ios/` - iOS CIS controls
-- `policies/mobile_devices/android/` - Android CIS controls
+- `policies/benchmarks/cis/mobile_devices/ios/` - iOS CIS controls
+- `policies/benchmarks/cis/mobile_devices/android/` - Android CIS controls
 
 ## Usage Examples
+
+The examples in this section are illustrative. The OPA address is never a literal host and port in a playbook:
+it comes from `ansible/vars/site_config.yml` (`opa_security_url` for the CIS benchmarks), or a playbook sets
+`framework` and includes `ansible/tasks/resolve_opa_url.yml`, which sets `opa_server_url`. The playbooks that
+ship run as AAP job templates; for a Linux host the complete pattern (shared collector, input mapper, report
+endpoint, storing through role `aac_store_results`) is `ansible/playbooks/cis_rhel9_assessment.yml`.
 
 ### Basic CIS Compliance Check
 
@@ -157,18 +161,20 @@ mobile_device_facts:
 - name: Basic CIS Compliance Assessment
   hosts: all
   gather_facts: yes
-  
+  vars_files:
+    - ../vars/site_config.yml   # supplies opa_security_url
+
   tasks:
-    - name: Evaluate Linux CIS compliance
+    - name: Evaluate Linux CIS filesystem controls (early module, package cis.filesystem)
       uri:
-        url: "http://opa-server:8181/v1/data/cis/linux/redhat/filesystem_compliant"
+        url: "{{ opa_security_url }}/v1/data/cis/filesystem/filesystem_compliant"
         method: POST
         body_format: json
         body:
           input:
-            loaded_modules: "{{ ansible_facts['ansible_kernel_modules'] }}"
+            loaded_modules: "{{ loaded_kernel_modules }}"   # collected with a read-only lsmod task
             mounts: "{{ ansible_facts['mounts'] }}"
-            services: "{{ ansible_facts['services'] }}"
+      delegate_to: localhost
       register: compliance_result
 ```
 
@@ -201,6 +207,13 @@ mobile_device_facts:
 
 ### Continuous Compliance Monitoring
 
+In AAC, continuous monitoring is scheduled job templates and workflows (for example the "AAC - Nightly Fact Collection" workflow that
+`ansible/playbooks/seed_nightly_fact_collection.yml` builds) and the Event-Driven Ansible rulebooks in
+`extensions/eda/rulebooks/`; results are stored in PostgreSQL through role `aac_store_results`, not in log
+files. The playbook below is an illustrative sketch of the same loop; `cis/comprehensive_assessment` is a
+placeholder for the report entrypoint of the framework being assessed (for example
+`cis_rhel9/main/compliance_report`).
+
 ```yaml
 ---
 - name: Continuous CIS Compliance Monitoring
@@ -213,12 +226,12 @@ mobile_device_facts:
         system_state:
           timestamp: "{{ ansible_date_time.iso8601 }}"
           os_facts: "{{ ansible_facts }}"
-          package_facts: "{{ ansible_facts['packages'] }}"
-          service_facts: "{{ ansible_facts['services'] }}"
+          package_facts: "{{ ansible_facts['packages'] }}"    # after the package_facts module has run
+          service_facts: "{{ ansible_facts['services'] }}"    # after the service_facts module has run
           
     - name: Evaluate all applicable CIS policies
       uri:
-        url: "http://opa-server:8181/v1/data/cis/comprehensive_assessment"
+        url: "{{ opa_security_url }}/v1/data/cis/comprehensive_assessment"
         method: POST
         body_format: json
         body:
@@ -266,6 +279,9 @@ mobile_device_facts:
 
 ## Advanced Integration Patterns
 
+Illustrative patterns: the policy paths, `cis/compliance_details` and the `remediate_<control>.yml` task
+files are placeholders, not names in this repository.
+
 ### 1. Dynamic Policy Selection
 
 ```yaml
@@ -292,7 +308,7 @@ mobile_device_facts:
   block:
     - name: Check compliance status
       uri:
-        url: "http://opa-server:8181/v1/data/cis/compliance_details"
+        url: "{{ opa_security_url }}/v1/data/cis/compliance_details"
         method: POST
         body: { "input": "{{ ansible_facts }}" }
       register: compliance_details
@@ -323,8 +339,8 @@ mobile_device_facts:
     security_facts:
       selinux_config: "{{ ansible_facts['selinux'] }}"
       firewall_rules: "{{ ansible_facts['iptables'] | default({}) }}"
-      ssh_config: "{{ lookup('file', '/etc/ssh/sshd_config').split('\n') }}"
-      loaded_modules: "{{ ansible_facts['kernel_modules'] }}"
+      ssh_config: "{{ sshd_effective_config.stdout_lines }}"   # registered from a read-only `sshd -T` task on the host
+      loaded_modules: "{{ loaded_kernel_modules }}"            # registered from a read-only lsmod task
       file_permissions:
         "/tmp": "{{ stat_results['/tmp'] }}"
         "/var": "{{ stat_results['/var'] }}"
@@ -342,19 +358,17 @@ mobile_device_facts:
 
 ## Getting Started
 
-1. **Deploy OPA Server**: 
-   ```bash
-   ./start_opa.sh
-   ```
+1. **Install AAC, which deploys the OPA services**: follow [`install/README.md`](../../install/README.md)
+   (the Standard path is [`install/standard/README.md`](../../install/standard/README.md)). There is no
+   `start_opa.sh` in this repository; the OPA services are deployed by the installer.
 
-2. **Run Comprehensive Assessment**:
-   ```bash
-   ansible-playbook examples/ansible_comprehensive_facts.yml -i inventory
-   ```
+2. **Load the policies and run an assessment** as AAP job templates: "AAC - Load OPA Policies"
+   (`ansible/playbooks/load_opa_policies.yml`), then an assessment playbook such as
+   `ansible/playbooks/cis_rhel9_assessment.yml`, or "AAC - Collect Facts" followed by
+   "AAC - Evaluate Stored Facts". `examples/ansible_comprehensive_facts.yml` is the early worked example of
+   the mappings in this document; it addresses OPA at a fixed local port and the early policy packages, so
+   read it as an illustration.
 
-3. **Review Results**: 
-   ```bash
-   open /tmp/comprehensive_cis_compliance_*.html
-   ```
+3. **Review Results**: see [Compliance Reporting](../operations/COMPLIANCE_REPORTING.md).
 
 This integration provides a powerful, automated approach to CIS compliance validation across your entire technology stack using familiar Ansible workflows and comprehensive OPA policies.

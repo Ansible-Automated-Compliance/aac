@@ -1,10 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x4.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # NIST Standards Integration with OPA and Ansible
+
+**Last reviewed:** 2026-12-15
 
 This document explains how NIST cybersecurity frameworks integrate with our OPA Rego policies and Ansible automation for comprehensive compliance validation.
 
@@ -12,11 +8,25 @@ This document explains how NIST cybersecurity frameworks integrate with our OPA 
 
 The NIST (National Institute of Standards and Technology) integration provides automated compliance validation for:
 
-- **NIST Cybersecurity Framework 2.0** (6 functions, 100+ subcategories)
-- **NIST SP 800-53 Rev 5** (18 control families, 300+ controls)
-- **NIST SP 800-171 Rev 3** (14 families, 110 requirements)
+- **NIST Cybersecurity Framework 2.0** (6 functions, 106 subcategories)
+- **NIST SP 800-53 Rev 5** (20 control families, 546 control ids evaluated)
+- **NIST SP 800-171 Rev 3** (17 families, 97 requirements; Rev 2, with 14 families, is kept beside it in `sp_800_171_r2/`)
 - **NIST Risk Management Framework** (7-step process)
-- **NIST Privacy Framework** (5 functions)
+- **NIST Privacy Framework 1.0** (5 functions, 100 subcategories)
+
+The counts are the ones the modules report, measured in the `policies/` submodule at the pinned commit on
+2026-12-15. The policies live under `policies/frameworks/federal/nist/` (the Privacy Framework under
+`policies/frameworks/privacy/nist_privacy_framework/`); the layout is described in
+[NIST Directory Structure](../frameworks/NIST_DIRECTORY_STRUCTURE.md). Framework keys in
+`ansible/vars/framework_catalog.yml`: `nist_csf` and `nist_800_53` (security OPA service), `nist_800_171`
+(compliance OPA service) and `nist_rmf` (loaded on the security service; it has no routing key, so it is
+queried by package). The Privacy Framework has no catalog key in this repository yet. None of them is enabled
+by default; load them with "AAC - Load OPA Policies" (`ansible/playbooks/load_opa_policies.yml`).
+
+The fact objects, Rego excerpts and playbook below are **illustrative**: they show the shape of the
+integration. The rules in the library are longer (they also report missing evidence), and the playbook that
+ships for these frameworks is `ansible/playbooks/generic_framework_assessment.yml` (see
+[Usage Examples](#usage-examples)).
 
 ## NIST Framework Structure and OPA Integration
 
@@ -28,34 +38,30 @@ The NIST (National Institute of Standards and Technology) integration provides a
 # Ansible Facts for CSF Assessment
 csf_assessment:
   governance:
-    cybersecurity_strategy:
-      documented: true
-      approved_by_leadership: true
-      regularly_reviewed: true
-    oversight_structure:
-      exists: true
-      defined_roles: true
-      clear_accountability: true
-    policies:
-      cybersecurity_policy:
-        exists: true
-        current: true
-        communicated: true
+    risk_calculation:
+      standardized_methodology: true
+      consistent_metrics: true
+      regular_monitoring: true
 ```
 
 **Maps to Rego Policies:**
 ```rego
-# policies/nist/cybersecurity_framework_2.0/govern/governance.rego
-organizational_strategy_established {
-    input.governance.cybersecurity_strategy.documented == true
-    input.governance.cybersecurity_strategy.approved_by_leadership == true
-    input.governance.cybersecurity_strategy.regularly_reviewed == true
+# policies/frameworks/federal/nist/cybersecurity_framework_2.0/govern/governance.rego (package nist.csf.govern)
+# CSF 2.0 GV.RM-06
+standardized_risk_calculation if {
+    input.governance.risk_calculation.standardized_methodology == true
+    input.governance.risk_calculation.consistent_metrics == true
+    input.governance.risk_calculation.regular_monitoring == true
 }
 ```
 
+The Govern module's earlier CSF 1.1-era checks (`cybersecurity_strategy`, `oversight_structure`) were retired
+when it was aligned to CSF 2.0; the module keeps their lineage as data. All 106 subcategories are reported by
+`nist_csf_main.rego` (package `nist.csf.main`).
+
 ### 2. NIST SP 800-53 Security Controls
 
-**Structure**: 18 Control Families → Individual Controls → Control Enhancements
+**Structure**: 20 Control Families → Individual Controls → Control Enhancements
 
 ```yaml
 # Ansible Facts for SP 800-53 Assessment
@@ -71,23 +77,26 @@ sp800_53_assessment:
       regular_reviews: true
     session_lock:
       inactivity_timeout: 900  # 15 minutes
+      odp:
+        inactivity_timeout: 900  # the organization-defined period AC-11 is judged against
       pattern_hiding: true
       authentication_required: true
 ```
 
 **Maps to Rego Policies:**
 ```rego
-# policies/nist/sp_800_53/access_control/ac_controls.rego
-session_lock {
-    input.ac_controls.session_lock.inactivity_timeout <= 900
-    input.ac_controls.session_lock.pattern_hiding == true
-    input.ac_controls.session_lock.authentication_required == true
+# policies/frameworks/federal/nist/sp_800_53/access_control/ac_controls.rego (package nist.sp800_53.access_control)
+# AC-11 Device Lock; pattern hiding is AC-11(1), a separate rule
+session_lock if {
+    count(ac11_evidence_missing) == 0
+    _ac11.inactivity_timeout <= _ac11_odp
+    _ac11.authentication_required == true
 }
 ```
 
 ### 3. NIST SP 800-171 CUI Requirements
 
-**Structure**: 14 Requirement Families → Specific Requirements
+**Structure**: 17 Requirement Families (Rev 3) → Specific Requirements
 
 ```yaml
 # Ansible Facts for SP 800-171 Assessment
@@ -109,8 +118,9 @@ sp800_171_assessment:
 
 **Maps to Rego Policies:**
 ```rego
-# policies/nist/sp_800_171/access_control/cui_access_control.rego
-session_lock_implementation {
+# policies/frameworks/federal/nist/sp_800_171/access_control/cui_access_control.rego (package nist.sp800_171.access_control)
+session_lock_implementation if {
+    is_number(input.cui_access.session_lock.inactivity_timeout)
     input.cui_access.session_lock.inactivity_timeout <= 900
     input.cui_access.session_lock.pattern_hiding == true
     input.cui_access.session_lock.authentication_required == true
@@ -143,8 +153,8 @@ rmf_assessment:
 
 **Maps to Rego Policies:**
 ```rego
-# policies/nist/risk_management_framework/categorize/system_categorization.rego
-high_water_mark_properly_applied {
+# policies/frameworks/federal/nist/risk_management_framework/categorize/system_categorization.rego (package nist.rmf.categorize)
+high_water_mark_properly_applied if {
     input.system_categorization.integrity.impact_level == "high"
     input.system_categorization.overall_impact_level == "high"
 }
@@ -154,13 +164,21 @@ high_water_mark_properly_applied {
 
 ### Multi-Framework Assessment Playbook
 
+An illustrative playbook, not a file in this repository (nor is the `nist_compliance_report.j2` template it
+renders). The OPA addresses come from `ansible/vars/site_config.yml`, never a literal host and port: CSF,
+SP 800-53 and RMF are on the security service (`opa_security_url`), SP 800-171 on the compliance service
+(`opa_compliance_url`).
+
 ```yaml
 ---
 - name: Comprehensive NIST Compliance Assessment
   hosts: all
   gather_facts: yes
+  vars_files:
+    - ../vars/site_config.yml
   vars:
-    opa_endpoint: "http://localhost:8181/v1/data"
+    opa_endpoint: "{{ opa_security_url }}/v1/data"                 # CSF, SP 800-53, RMF
+    opa_compliance_endpoint: "{{ opa_compliance_url }}/v1/data"    # SP 800-171
     
   tasks:
     # =============================================================================
@@ -174,10 +192,10 @@ high_water_mark_properly_applied {
               documented: "{{ governance_strategy_documented | default(false) }}"
               approved_by_leadership: "{{ strategy_leadership_approved | default(false) }}"
               regularly_reviewed: "{{ strategy_regularly_reviewed | default(false) }}"
-            oversight_structure:
-              exists: "{{ oversight_structure_exists | default(false) }}"
-              defined_roles: "{{ oversight_roles_defined | default(false) }}"
-              clear_accountability: "{{ oversight_accountability_clear | default(false) }}"
+            risk_calculation:
+              standardized_methodology: "{{ risk_methodology_standardized | default(false) }}"
+              consistent_metrics: "{{ risk_metrics_consistent | default(false) }}"
+              regular_monitoring: "{{ risk_regularly_monitored | default(false) }}"
 
     - name: Assess NIST CSF Govern function compliance
       uri:
@@ -202,6 +220,8 @@ high_water_mark_properly_applied {
               reviewed_updated: "{{ ac_policy_reviewed | default(false) }}"
             session_lock:
               inactivity_timeout: "{{ session_timeout | default(1800) }}"
+              odp:
+                inactivity_timeout: "{{ session_timeout_odp | default(900) }}"
               pattern_hiding: "{{ session_pattern_hiding | default(false) }}"
               authentication_required: "{{ session_auth_required | default(false) }}"
             unsuccessful_logon_attempts:
@@ -241,7 +261,7 @@ high_water_mark_properly_applied {
 
     - name: Assess NIST SP 800-171 Access Control compliance
       uri:
-        url: "{{ opa_endpoint }}/nist/sp800_171/access_control/nist_sp800_171_ac_compliant"
+        url: "{{ opa_compliance_endpoint }}/nist/sp800_171/access_control/nist_sp800_171_ac_compliant"
         method: POST
         body_format: json
         body:
@@ -434,6 +454,10 @@ high_water_mark_properly_applied {
 
 ### Combined CIS and NIST Assessment
 
+Illustrative: `cis_assessment.yml` and `nist_assessment.yml` stand for your own task files. In the policy
+library, control-level relationships between standards are kept as crosswalks under `policies/crosswalk/`
+(for example `stig_800_53/` and `attack_800_53/`).
+
 ```yaml
 - name: Comprehensive CIS and NIST assessment
   block:
@@ -480,29 +504,42 @@ high_water_mark_properly_applied {
 ## Usage Examples
 
 ### Quick NIST Assessment
+
+The playbook that ships is `ansible/playbooks/generic_framework_assessment.yml`. Run it as an AAP job template
+with the survey variables `framework` (`nist_csf`, `nist_800_53` or `nist_800_171`) and `assessment_input`
+(the fact document, posted to OPA as `input`). It resolves the OPA service from `framework` through
+`ansible/tasks/resolve_opa_url.yml`, queries `/v1/data/<framework>/main/compliance_report` and stores the
+result through role `aac_store_results`. From a development checkout that has `ansible/vars/site_config.yml`
+and the vault file:
+
 ```bash
 # Assess NIST CSF compliance
-ansible-playbook nist-csf-assessment.yml -i inventory
+ansible-playbook ansible/playbooks/generic_framework_assessment.yml \
+  -e framework=nist_csf -e @csf-assessment-vars.yml
 
 # Assess SP 800-53 controls
-ansible-playbook nist-sp800-53-assessment.yml -i inventory
-
-# Comprehensive NIST assessment
-ansible-playbook nist-comprehensive-assessment.yml -i inventory
+ansible-playbook ansible/playbooks/generic_framework_assessment.yml \
+  -e framework=nist_800_53 -e @sp800-53-assessment-vars.yml
 ```
+
+(`*-assessment-vars.yml` is your own file that sets `assessment_input` to the JSON fact document.)
 
 ### Framework-Specific Queries
 ```bash
+# The OPA services for your install (opa_security_url and opa_compliance_url in site_config.yml)
+OPA_SECURITY=http://<opa-host>:8181
+OPA_COMPLIANCE=http://<opa-host>:8182   # same port as the security service on OpenShift, where the services differ by name
+
 # CSF Govern function
-curl -X POST http://localhost:8181/v1/data/nist/csf/govern/nist_csf_govern_compliant \
+curl -X POST $OPA_SECURITY/v1/data/nist/csf/govern/nist_csf_govern_compliant \
   -d @csf-governance-input.json
 
 # SP 800-53 Access Control
-curl -X POST http://localhost:8181/v1/data/nist/sp800_53/access_control/nist_sp800_53_ac_compliant \
+curl -X POST $OPA_SECURITY/v1/data/nist/sp800_53/access_control/nist_sp800_53_ac_compliant \
   -d @sp800-53-ac-input.json
 
 # SP 800-171 CUI Requirements
-curl -X POST http://localhost:8181/v1/data/nist/sp800_171/access_control/nist_sp800_171_ac_compliant \
+curl -X POST $OPA_COMPLIANCE/v1/data/nist/sp800_171/access_control/nist_sp800_171_ac_compliant \
   -d @sp800-171-cui-input.json
 ```
 

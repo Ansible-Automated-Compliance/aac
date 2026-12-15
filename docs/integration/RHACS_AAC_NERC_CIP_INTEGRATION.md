@@ -1,13 +1,11 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx3, AAP-2.5/2.6x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Integrating Red Hat Advanced Cluster Security (ACS) with Ansible Automated Compliance (AAC) for NERC-CIP
 
-**Version:** v1.1
+> [!NOTE]
+> **Not re-verified (2026-12-15):** what Red Hat Advanced Cluster Security, the OpenShift Compliance Operator and NeuVector do (§1, §3.1, §5.1, §6, §10) and the NERC penalty figure in §2 — these are statements about other products and a regulator, which cannot be checked from this repository. §3.1 and §6 list CIP-002 and CIP-009 as natively covered by `ocp4-nerc-cip`; the later live-scan count in [AAC vs the Compliance Operator](AAC_vs_Compliance_Operator_NERC_CIP.md) §6 found annotated checks for CIP-003, 004, 005 and 007 only. Everything else was checked against the tree on that date.
+
+**Version:** v1.2
 **Date:** 2026-07-16
+**Last reviewed:** 2026-12-15
 **Audience:** a large investor-owned utility — customer-facing
 **Classification:** Confidential — prepared for prospective customer evaluation
 **Authors:** Tim Coulter (Red Hat) with Claude (Anthropic)
@@ -20,13 +18,28 @@
 > NERC-CIP Rego evaluates ACS facts directly, has been corrected. See the companion
 > validation report, `OCP4_NERC_CIP_COMPLIANCE_OPERATOR_VALIDATION.md`.
 
+> **v1.2 implementation status (2026-12-15):** this document is a design proposal; part of it
+> has since been built. In `ansible/playbooks/`: `collate_ocp_nerc_cip.yml` reads the
+> `ocp4-nerc-cip` `ComplianceCheckResult` objects with `kubernetes.core.k8s_info`, maps each
+> to its CIP control(s) from the on-object `control.compliance.openshift.io/NERC-CIP`
+> annotation (in the playbook; it does not call OPA) and stores one row through role
+> `aac_store_results` under framework `nerc_cip_ocp`; `capture_ocp_baseline.yml` and
+> `check_ocp_drift.yml` read the cluster's security-relevant configuration objects for the
+> CIP-010 baseline and drift; `remediate_ocp_nerc_cip.yml` is the gated remediation step.
+> Still proposed, with no collector in this repository yet: the ACS-native stream (image,
+> runtime, network and supply-chain findings, readable with `ansible.builtin.uri` against the
+> ACS Central REST API), the Rego mapping of those findings, the ACS notifier → EDA rulebook
+> and the `openshift_to_nerc_cip_map.yml` of Appendix B. AAC is a community open-source
+> project that runs on Ansible Automation Platform; it is not a Red Hat product and is not
+> supported by Red Hat.
+
 ---
 
 ## 1. Executive Summary
 
 a large investor-owned utility operates an increasingly containerized estate on Red Hat
 OpenShift, and already uses **Red Hat Advanced Cluster Security for Kubernetes (ACS)**
-to manage the security posture of those clusters. ACS is an excellent *sensor*: it
+to manage the security posture of those clusters. ACS is an excellent cluster *sensor*: it
 continuously evaluates image vulnerabilities, deployment and cluster configuration,
 runtime behavior, and network exposure, and integrates with **OPA/Gatekeeper** for
 Kubernetes admission control. Its findings are consumed and evaluated by **Ansible
@@ -40,13 +53,15 @@ entity will accept as evidence.
 
 This document describes how AAC **collates ACS results, stores them in AAC's
 historical compliance database, and generates NERC-CIP reports and audit records
-from that data**. The result is a single, continuous, audit-ready NERC-CIP evidence
+from that data** — alongside the facts AAC gathers itself with Ansible from the cluster,
+hosts, network devices and OT-adjacent systems. The result is a single, continuous, audit-ready NERC-CIP evidence
 chain for the utility's containerized and OT-adjacent workloads — with **no rip-and-replace**
 of ACS. ACS keeps doing what it does best; AAC turns its output into regulator-grade
 compliance evidence.
 
-**In one sentence:** ACS is the sensor, AAC is the OPA/Rego-based system of record and
-audit engine — with ACS plugging in cleanly as a Red Hat-native evidence source.
+**In one sentence:** ACS is the cluster-runtime sensor; AAC scans the estate with Ansible
+fact gathering and is the OPA/Rego-based system of record and audit engine — with ACS
+plugging in cleanly as a further evidence source.
 
 ---
 
@@ -98,12 +113,14 @@ streams**, and it is important to be precise about each:
 - **ACS + Compliance Operator (sensor / assessor):** Assess the OpenShift estate —
   `ocp4-nerc-cip` XCCDF scans plus ACS-native image/runtime/supply-chain findings.
 
-- **AAC (system of record / audit engine):** **Collates** both streams —
+- **AAC (fact gathering / system of record / audit engine):** Reads the cluster with
+  Ansible (`kubernetes.core.k8s_info`) and **collates** both streams —
   `ComplianceCheckResult` objects and ACS-native findings — normalizes them to AAC's
-  fact schema, **maps them onto NERC-CIP controls** (AAC's mapping/evaluation logic runs
-  as OPA/Rego in the `opa-ot` container, :8183), persists every result to the
+  fact schema, **maps them onto NERC-CIP controls** (AAC's NERC-CIP Rego is served by the
+  OT OPA service, `opa_ot_url`), persists every result to the
   **PostgreSQL historical compliance database**, and generates NERC-CIP reports and
-  audit records.
+  audit records. The same fact gathering covers the hosts, network devices and
+  organizational systems the cluster tools do not see.
 
 ### 3.3 Why this division is the right one
 
@@ -134,14 +151,14 @@ streams**, and it is important to be precise about each:
                         │  (C) roxctl / oc export (batch, air-gapped)
                         ▼
         ┌───────────────────────────────────────────────┐
-        │  AAC Collation Layer  (AAP 2.6 job / EDA)       │
+        │  AAC Collation Layer  (AAP job / EDA)           │
         │  • pull/receive check results + ACS findings    │
         │  • normalize → AAC fact schema (keep prov. id)  │
         └───────────────┬─────────────────────────────────┘
                         │  normalized evidence (JSON)
                         ▼
         ┌───────────────────────────────────────────────┐
-        │  AAC CIP mapping (OPA/Rego, opa-ot :8183)       │
+        │  AAC CIP mapping (OPA/Rego, OT OPA service)     │
         │  check-result/finding → CIP-002…015 control     │
         │  outcomes  (AAC's own mapping logic)            │
         └───────────────┬─────────────────────────────────┘
@@ -197,12 +214,14 @@ processed uniformly with facts from every other AAC source. A normalized record 
 
 ### 5.3 Map to controls
 
-Normalized evidence is evaluated by **AAC's own OPA/Rego mapping logic** (`opa-ot`,
-:8183), which associates each check result / finding with the NERC-CIP control(s) it
+Normalized evidence is evaluated by **AAC's own OPA/Rego mapping logic** (the OT OPA
+service), which associates each check result / finding with the NERC-CIP control(s) it
 supports and emits **per-control compliance outcomes** — the same output shape AAC
 produces for host-level facts, so downstream reporting is unchanged. Note the direction:
-AAC does not re-scan the cluster; it **maps existing check results and findings** onto
-CIP controls. `MANUAL` check results are carried through as attestation-required, not
+AAC does not repeat the operator's XCCDF checks; it reads the check results and findings
+with Ansible and **maps them** onto CIP controls. Its own read of the cluster's
+configuration objects feeds the CIP-010 baseline and drift checks
+(`capture_ocp_baseline.yml`, `check_ocp_drift.yml`). `MANUAL` check results are carried through as attestation-required, not
 silently scored.
 
 ### 5.4 Persist
@@ -254,9 +273,9 @@ dashboards.
 | Column | ACS-sourced value |
 |---|---|
 | `hostname` | Cluster / node identity (e.g. `ocp-prod-cluster-01`) |
-| `framework` | `nerc_cip` (NOT NULL — always set) |
-| `policy_name` | `NERC CIP` or `NERC CIP-015 INSM` |
-| `policy_version` | CIP standard version string |
+| `framework` | `nerc_cip_ocp` for the Compliance Operator lane as built (`collate_ocp_nerc_cip.yml`), kept apart from the host-based `nerc_cip` (NOT NULL — always set) |
+| `policy_name` | `OpenShift Compliance Operator — ocp4-nerc-cip` as built; `NERC CIP` / `NERC CIP-015 INSM` are the host-based report's names |
+| `policy_version` | Scan name (`ocp4-nerc-cip`) as built; CIP standard version string for the host-based report |
 | `total_controls` / `passed_controls` / `failed_controls` | Derived from the mapped check results / findings |
 | `compliance_percentage` | Per-run score |
 | `compliant` | Boolean roll-up |
@@ -300,14 +319,15 @@ AAC's "packaged solution" operating model.
 
 | Template | Playbook | Function |
 |---|---|---|
-| **AAC - Collate OpenShift Compliance** | `acs_collate_results.yml` (new) | Acquire `ocp4-nerc-cip` `ComplianceCheckResult`s + ACS findings (mode A/B/C), normalize, map to CIP controls via AAC's OPA/Rego, store to PostgreSQL |
-| **AAC - NERC CIP Compliance Report** | *(existing)* | Roll up stored results into the CIP assessment |
-| **NERC/AMI - Generate Audit PDF** | *(existing)* | Render the submission-ready audit report |
+| **AAC - Collate OCP NERC-CIP (Compliance Operator)** | `collate_ocp_nerc_cip.yml` *(built since v1.1)* | Read `ocp4-nerc-cip` `ComplianceCheckResult`s, map to CIP controls from the on-object annotation, store to PostgreSQL |
+| **AAC - Collate OpenShift Compliance** | `acs_collate_results.yml` (proposed, not in the repository) | Add ACS findings (mode A/B/C), normalize, map to CIP controls via AAC's OPA/Rego, store to PostgreSQL |
+| **AAC - NERC CIP Compliance Report** | `nerc_cip_compliance_report.yml` *(existing)* | Evaluate the host/OT NERC-CIP facts and store the CIP assessment |
+| **NERC/AMI - Generate Audit PDF** | `nerc_cip_pdf_report.yml` *(existing)* | Render the submission-ready audit report |
 
 ### 9.2 Execution Environment
 
 The collation playbook runs in the **AAC Compliance EE**, which already carries
-`community.postgresql` for the database writes. ACS acquisition uses the ACS Central
+`kubernetes.core` for the cluster reads and `community.postgresql` for the database writes. ACS acquisition uses the ACS Central
 API token (stored as an AAP credential) or `roxctl`.
 
 ### 9.3 Event-driven mode (EDA)
@@ -334,15 +354,15 @@ runtime protection, zero-trust network segmentation). This section is deliberate
 fair about that — and clear about why the **ACS + AAC** combination is the stronger
 answer *for a NERC-CIP outcome on OpenShift*.
 
-The decision is not sensor-vs-sensor. It is: **do you also get a NERC-CIP system of
+The decision is not one cluster sensor against another. It is: **do you also get a NERC-CIP system of
 record and audit engine, and does your security tooling fit your platform?**
 
-| Dimension | NeuVector (SUSE) — standalone | ACS + AAC (Red Hat) |
+| Dimension | NeuVector (SUSE) — standalone | ACS (Red Hat) + AAC (community open source) |
 |---|---|---|
 | **NERC-CIP system of record** | Not provided — general compliance/benchmark reporting only; still requires a separate compliance layer | **AAC provides it** — historical PostgreSQL evidence, per-control audit records, submission-ready reports |
-| **Compliance evaluation substrate** | Would need a separate NERC-CIP compliance/audit layer bolted on | **AAC maps evidence to CIP controls in versioned OPA/Rego** and is Red Hat-native — it collates the Compliance Operator `ocp4-nerc-cip` check results and ACS findings directly |
+| **Compliance evaluation substrate** | Would need a separate NERC-CIP compliance/audit layer bolted on | **AAC maps evidence to CIP controls in versioned OPA/Rego** and runs on Ansible Automation Platform — it collates the Compliance Operator `ocp4-nerc-cip` check results and ACS findings directly |
 | **Platform fit** | SUSE product introduced into a Red Hat OpenShift estate — a cross-vendor seam | **OpenShift-native** — ACS is part of the Red Hat platform the utility already runs |
-| **Support model** | Multi-vendor (SUSE + Red Hat OpenShift + whatever compliance tool) | **Single-vendor Red Hat** across ACS + AAP + AAC |
+| **Support model** | Multi-vendor (SUSE + Red Hat OpenShift + whatever compliance tool) | Red Hat for OpenShift, ACS and AAP; AAC is a community open-source project, not a Red Hat product and not supported by Red Hat |
 | **Orchestration** | Bespoke integration to drive collection and reporting | **AAP-native** collection, evaluation, and reporting (the utility likely already runs AAP) |
 | **Auditor evidence chain** | Findings not natively mapped to CIP controls | Every CIP finding **back-references the exact ACS object** that produced it |
 | **CIP-015 INSM fit** | Runtime/network monitoring present, but not expressed as CIP-015 evidence | ACS network baseline/anomaly → **CIP-015 R2 evidence** in the historical record |
@@ -350,13 +370,14 @@ record and audit engine, and does your security tooling fit your platform?**
 **The core message for the utility:** choosing NeuVector solves container security but leaves
 the NERC-CIP compliance and audit problem unsolved — you would still need AAC (or an
 equivalent) on top, wired in through custom integration to a non-OPA policy model.
-Choosing **ACS + AAC** solves both with one Red Hat-native, OpenShift-aligned stack —
-ACS as the sensor, AAC's OPA/Rego engine as the compliance system of record — using
+Choosing **ACS + AAC** solves both with one OpenShift-aligned stack —
+ACS as the cluster sensor, AAC's Ansible fact gathering and OPA/Rego engine as the compliance
+system of record — using
 the OpenShift platform and automation the utility already operates.
 
 > **Positioning discipline:** Lead with the *compliance system-of-record gap* and the
 > *OpenShift-native platform fit*. Do not disparage NeuVector's security capabilities —
-> the win is integration completeness and platform alignment, not a sensor bake-off.
+> the win is integration completeness and platform alignment, not a bake-off of cluster sensors.
 
 ---
 
