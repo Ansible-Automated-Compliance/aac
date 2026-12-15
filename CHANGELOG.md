@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed — the install guide showed a real-looking database password
+
+- `install/existing-aap/README.md` §6.3 created the database secrets with the literal value `compliance`. The example now uses placeholders and says no password has a default. **If you created `compliance_db_password` or `compliance_reader_password` by copying that example, replace them** (the next block in that section shows how).
+
 ### Changed — no document under `docs/` carries the handover-audit "unverified" banner any more
 
 - The 60 documents flagged by the handover audit of 2026-08-31 were each checked against the tree: **34 corrected** in place (paths, playbook and template names, endpoints, counts measured at the pinned policy commit, site detail replaced by placeholders; each carries `**Last reviewed:** 2026-12-15`, and 17 of them carry a "Not re-verified" note naming exactly what cannot be checked from this repository), **26 archived** to `docs/archive/` with a note saying what the document was, when it stopped being current and what replaces it, **0 deleted**. `docs/README.md` now lists every document and the archive, and its "most-asked-for" links point at current documents (the standard install, the RHPDS pointer, evidence immutability) instead of archived guides.
