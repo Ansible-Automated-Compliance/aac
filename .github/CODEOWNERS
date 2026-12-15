@@ -29,7 +29,3 @@
 
 # Policy library pointer (content gate lives in the submodule itself)
 /policies                   @ynotbhatc @R0tt3nT0m4t0
-
-# Demo content — migrates to the aac-demos repo at Phase 6; a separate
-# demo-owning team can take these rows before then
-/demos/                     @ynotbhatc @R0tt3nT0m4t0

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added — a first pull request needs no controller
+
+- **`make dev`** (`scripts/dev_setup.sh`): creates `.venv/` with the packages the Python test job installs, puts OPA in `.venv/bin/` after checking the release's published checksum, and initialises `policies/`. No `sudo`, nothing written outside the clone.
+- **`CONTRIBUTING.md`** opens with a first-pull-request path that uses it, and states the sign-off rule (Developer Certificate of Origin, `git commit -s`), the 48-hour first-response target, and that AI-assisted changes are welcome when the author has verified them.
+- **Pull request template**, and **`CONTRIBUTORS.md`**, linked from the README.
+- **README:** a section on post-quantum cryptography readiness that links `docs/frameworks/PQC_READINESS.md`.
+
+### Fixed — documents that no longer matched the tree
+
+- `docs/CHANGE_GOVERNANCE.md` said there is no `CODEOWNERS`; there is, and it names both maintainers on every path.
+- `RELEASING.md` said `./scripts/validate_playbooks.sh` does not exit 0; it does.
+- `.github/CODEOWNERS` had a rule for `/demos/`, which left this repository on 2026-10-17.
+
 ### Fixed — stored results: the policy's own counts, the IEC 62443 report, stored-facts profiles
 
 - **Generic framework store.** `generic_framework_assessment.yml` derived `passed`, `failed` and the percentage from the number of findings (`total_controls - violation_count`). The library fixes `total_controls` as a property of the standard and counts distinct failed controls, so a report with more findings than controls stored a negative passed count and percentage (306 findings over 55 controls: passed -251, percentage -456.4). It now stores the report's own `total_controls`, `passed_controls` and `failed_controls`, fails the job naming the framework and the missing field when the report does not state them, stores a null `compliance_percentage` as NULL (never 0), and gives a report with no percentage key the share of its applicable controls it says passed. The finding count stays the finding count (`violation_count`, `violations`).

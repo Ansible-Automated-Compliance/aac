@@ -61,10 +61,9 @@ exists because it failed at least once.
    while running nothing at all. Every gate now carries a tripwire that fails on
    an implausibly low count; confirm the tripwire did not fire and the number
    looks right.
-3. **`./scripts/validate_playbooks.sh` exits 0.** *Currently it does not* — see
-   the known limitation in the changelog. Until the three broken roles are
-   resolved, record the exact failure in the release notes rather than pretending
-   it passes.
+3. **`./scripts/validate_playbooks.sh` exits 0.** It does as of 2026-12-15 (the
+   three roles that could not run were removed). If it fails, record the exact
+   failure in the release notes rather than pretending it passes.
 4. **The policy submodule is pinned at a merged commit on the library's `main`,**
    not a branch tip or a local commit. Verify:
    ```bash

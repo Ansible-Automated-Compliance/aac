@@ -19,7 +19,7 @@
 **Repository:** [https://github.com/ansible-automated-compliance/aac](https://github.com/ansible-automated-compliance/aac)
 **Policy Library:** [https://github.com/ynotbhatc/rego_policy_libraries](https://github.com/ynotbhatc/rego_policy_libraries)
 **Demos:** the demo environments repository (`aac-demos`: runbooks, demo playbooks, RHPDS provisioning) is maintained by the project maintainers and is not published. References to it in these documents describe the maintainers' demo material, available on request.  
-**Version:** 2.8.0 (authoritative source: the `VERSION` file) | **Last Updated:** 2026-11-30
+**Version:** 2.8.0 (authoritative source: the `VERSION` file) | **Last Updated:** 2026-12-15
 
 ---
 
@@ -112,6 +112,23 @@ get one schema for the whole fleet rather than per-tool point views.
 **Roadmap target types** (policy work in progress): identity providers (LDAP / IdP), secrets
 managers (HashiCorp Vault / AWS Secrets Manager), message brokers (Kafka, RabbitMQ), VoIP /
 unified comms, IoT sensors beyond AMI. Submit a target-type request via GitHub issue.
+
+---
+
+## Post-quantum cryptography readiness
+
+AAC reads the cryptography each system actually uses with Ansible fact gathering (TLS key
+exchange and certificates, SSH algorithms and keys, key stores) and evaluates it against the Rego
+library's post-quantum policy: FIPS 203/204/205, NIST IR 8547, Executive Order 14412 with OMB
+M-26-15, and NSA CNSA 2.0. The result says which assets are quantum-vulnerable, which are hybrid
+or post-quantum, and which evidence was not read. A collection that could not read everything it
+was asked to read is reported as incomplete and never as ready.
+
+What is collected on each platform, what is attested by the site, and what the policy decides are
+in [docs/frameworks/PQC_READINESS.md](docs/frameworks/PQC_READINESS.md).
+
+> This is community open-source work. It is not a Red Hat product and is not supported by Red Hat.
+> The standards are still moving; the page above states which versions are evaluated.
 
 ---
 
@@ -874,6 +891,8 @@ and the AI layer generates a human-readable narrative of why the correlation tri
 
 - **Issues:** [https://github.com/ansible-automated-compliance/aac/issues](https://github.com/ansible-automated-compliance/aac/issues)
 - **Policy Library Issues:** [https://github.com/ynotbhatc/rego_policy_libraries/issues](https://github.com/ynotbhatc/rego_policy_libraries/issues)
+- **Contributing:** start with [CONTRIBUTING.md](CONTRIBUTING.md). A first pull request needs no AAP controller.
+- **Contributors:** everyone whose change has merged is listed in [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ---
 

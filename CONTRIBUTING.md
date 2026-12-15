@@ -3,6 +3,7 @@
 ## Table of Contents
 
 - [Requests and Weekly Updates](#requests-and-weekly-updates)
+- [Your first pull request](#your-first-pull-request)
 - [Prerequisites](#prerequisites)
 - [Branching and Pull Requests](#branching-and-pull-requests)
 - [Adding a Compliance Policy](#adding-a-compliance-policy)
@@ -21,7 +22,57 @@ What was merged each week is published in [docs/updates](docs/updates/README.md)
 
 ---
 
+## Your first pull request
+
+You do not need an AAP controller, a lab, or `sudo` for a first contribution. Most of the
+repository can be checked on a laptop.
+
+```bash
+# 1. Fork the repository on GitHub, then:
+git clone https://github.com/<you>/aac.git && cd aac
+make dev                              # .venv, test dependencies, OPA, the policies/ submodule
+source .venv/bin/activate
+
+# 2. Confirm you start from a working tree
+python -m pytest tests scripts integrations ansible/roles collections -q
+./scripts/validate_playbooks.sh
+
+# 3. Make one change on a branch
+git checkout -b docs/fix-the-thing     # or fix/, feat/, chore/
+# ... edit ...
+git commit -s -m "docs(scope): what the reader gets"
+git push origin docs/fix-the-thing
+gh pr create                           # or open the pull request in the browser
+```
+
+`make dev` takes about two minutes and writes only inside the clone (`.venv/` and `policies/`).
+It needs Python 3.10 or newer, `git` and `curl`.
+
+Good first changes do not have to be code: a doc that is wrong or unclear, a test for behaviour
+that has none, a control mapping that needs checking against its standard, or trying an assessment
+against a system you run and reporting what happened are all contributions.
+
+**What to expect.** A maintainer replies to a new pull request or issue within 48 hours (two
+working days around weekends and holidays). The reply may be a review, a question, or a note on
+when the review will happen. If you hear nothing in that time, comment on the pull request; that
+is a fault on our side, not an imposition on yours.
+
+**Sign your work.** Every commit carries a `Signed-off-by:` line, which `git commit -s` adds. By
+adding it you state that you wrote the change or otherwise have the right to submit it under the
+project's Apache-2.0 licence, as set out in the
+[Developer Certificate of Origin 1.1](https://developercertificate.org/). No contributor licence
+agreement is required. If your employer has a policy on contributing to open-source projects,
+follow it; this project cannot tell you what that policy is.
+
+**Using an AI assistant.** Welcome. You remain responsible for the change: read what it wrote,
+run the checks above yourself, and say in the pull request what you verified.
+
+---
+
 ## Prerequisites
+
+The first-pull-request path above needs none of these. They apply when you change something that
+only a running platform can prove.
 
 - Access to an AAP controller — your own, the maintainer lab, or an RHPDS cluster.
   Which one, and its address, comes from your install inventory. No address is
