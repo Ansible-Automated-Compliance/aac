@@ -19,7 +19,7 @@ This directory holds all AAC docs organized by purpose. Pick the section that ma
 
 The long-form catalog (`DOCUMENTATION_INDEX.md`) was retired 2026-09-01 — 67 of its links were dead (handover audit). This README is the docs landing page; CI now verifies every internal link (`scripts/check_doc_links.py`).
 
-**Review state (2026-12-15).** The 60 documents the handover audit of 2026-08-31 flagged as unverified have each been checked against the tree: 34 were corrected and stay in their section (they carry a `**Last reviewed:** 2026-12-15` line; 17 of them also carry a "Not re-verified" note naming exactly what could not be checked from this repository, such as behaviour only a running AAP controller shows), and 26 were moved to [archive/](archive/). No document under `docs/` carries the audit banner any more.
+**Review state (2026-12-15).** The 60 documents the handover audit of 2026-08-31 flagged as unverified have each been checked against the tree: 34 were corrected and stay in their section (they carry a `**Last reviewed:** 2026-12-15` line; 17 of them also carry a "Not re-verified" note naming exactly what could not be checked from this repository, such as behaviour only a running AAP controller shows), and 26 were moved to [archive/](archive/). No document under `docs/` carries the audit banner any more. The 14 flagged documents outside `docs/` (the ten `aac.host_facts` role READMEs, the `aac_enforceauth_bridge` role, the Windows event-log decision environment, `integrations/external_policy_libraries` and `scripts/INSTALL.md`) were checked against the code beside them the same way and stay where they are; no file in the repository carries the banner.
 
 ---
 
