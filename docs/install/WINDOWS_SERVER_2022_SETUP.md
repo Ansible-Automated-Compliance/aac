@@ -1,14 +1,9 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x6.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Windows Server 2022 CIS Compliance Setup Guide
 
 **Author:** Tim Coulter & Claude
 **Date:** November 24, 2025
 **Repository:** ansible-automated-compliance/aac
+**Last reviewed:** 2026-12-15
 
 ---
 
@@ -33,7 +28,11 @@ Templates), a shared evaluator (`lib.rego`) and the two Manual recommendations a
 server / domain controller, Level 1 / 2, Next Generation), fact contract and decision rules: the module's
 `README.md` in the policies submodule.
 
-- **Entrypoint:** `POST /v1/data/cis_windows_server_2022/main/compliance_report`
+- **Entrypoint:** `POST /v1/data/cis_windows_server_2022/main/compliance_report` on the security OPA service
+  (`opa_security_url`)
+- **Framework key:** `cis_windows_2022` (`cis_windows_2022_key_main.rego`); the directory
+  `policies/benchmarks/cis/windows_server_2022/` holds the earlier single-file policy (package
+  `cis_windows_server_2022_legacy`, catalog entry "CIS Windows Server 2022 (legacy)")
 - **Collector:** `ansible/playbooks/cis_windows_server_2022_assessment.yml`, driven by the policy's
   `data/collector_manifest.json` (registry values, per-user hives, `auditpol /backup`, `secedit /export`,
   `Win32_ComputerSystem.DomainRole`). Survey / extra_vars: `cis_windows_level`, `cis_windows_next_generation`,
@@ -52,8 +51,8 @@ server / domain controller, Level 1 / 2, Next Generation), fact contract and dec
 
 ### Ansible Controller Requirements
 
-1. **pywinrm** Python package installed
-2. **Ansible 2.9+** with Windows support
+1. **pywinrm** Python package installed (the `aac-compliance-ee` and `aac-windows-ee` execution environments include it)
+2. **ansible-core 2.15+** with the `ansible.windows` collection
 3. **Network access** to Windows servers on WinRM ports
 
 ---
@@ -149,7 +148,7 @@ Edit `ansible/inventory/windows_server_2022_test.yml`:
 all:
   hosts:
     win-server-01:
-      ansible_host: 192.168.1.20
+      ansible_host: 192.0.2.20
       ansible_user: Administrator
       ansible_password: "{{ vault_ansible_password }}"  # Use Ansible Vault in production
       ansible_connection: winrm
@@ -166,7 +165,7 @@ all:
 ### Test Connectivity
 
 ```bash
-cd ~/compliance/ansible
+cd ansible   # from the repository root
 
 # Test WinRM connectivity
 ansible -i inventory/windows_server_2022_test.yml all -m win_ping
@@ -182,10 +181,17 @@ ansible -i inventory/windows_server_2022_test.yml all -m win_ping
 
 ## Running Compliance Assessment
 
+The supported way to assess real hosts is an AAP job template (see
+[AAP Job Template Configuration](#aap-job-template-configuration)). The shell form below works from a
+development checkout that has `ansible/vars/site_config.yml` (git-ignored; create it from
+`ansible/vars/site_config.yml.example`), the vault file or database settings that role `aac_store_results`
+needs, and the `policies/` submodule checked out (the playbook reads the collector manifest from it) and
+loaded into OPA.
+
 ### Full Assessment
 
 ```bash
-cd ~/compliance/ansible
+cd ansible   # from the repository root
 
 # Run complete CIS Windows Server 2022 assessment
 ansible-playbook -i inventory/windows_server_2022_test.yml \
@@ -199,48 +205,63 @@ ansible-playbook -i inventory/windows_server_2022_test.yml \
 ### Query OPA Directly
 
 ```bash
-# Check if policies are loaded
-curl http://localhost:8181/v1/policies | jq '.result[].id' | grep win2022
+# The security OPA service (the value of opa_security_url for your install)
+OPA=http://<opa-host>:8181
+
+# Check if policies are loaded (policy ids are windows_server_2022_modular_<module>)
+curl -s $OPA/v1/policies | jq '.result[].id' | grep windows_server_2022_modular_
 
 # Empty facts must fail closed (compliant false, every in-scope recommendation failed)
-curl -s -X POST http://localhost:8181/v1/data/cis_windows_server_2022/main/compliance_report \
+curl -s -X POST $OPA/v1/data/cis_windows_server_2022/main/compliance_report \
   -H 'Content-Type: application/json' \
   -d '{"input": {"cis_profile": {"role": "member_server", "level": 2}}}' | jq '.result | {compliant, total_controls, failed_controls}'
 
 # One section's per-recommendation results
-curl -s -X POST http://localhost:8181/v1/data/cis_windows_server_2022/advanced_audit/compliance_report \
+curl -s -X POST $OPA/v1/data/cis_windows_server_2022/advanced_audit/compliance_report \
   -H 'Content-Type: application/json' -d '{"input": {}}' | jq '.result.results'
 ```
+
+`cis_windows_2022` is not enabled by default in `ansible/vars/framework_catalog.yml`. If the first command
+lists nothing, run "AAC - Load OPA Policies" (`ansible/playbooks/load_opa_policies.yml`) with
+`source: extra_vars` and `frameworks_to_load: cis_windows_2022`, or enable the framework for the tenant.
 
 ---
 
 ## Reports
 
-Assessment reports are saved to `~/compliance/reports/`:
+The collected facts (the OPA input) are saved to `reports/` at the repository root on the control node; inside
+the execution environment when the playbook runs as an AAP job, where the file does not outlive the job:
 
 - **Facts:** `<hostname>_windows_2022_facts_<timestamp>.json`
-- **Compliance Report:** `<hostname>_windows_2022_compliance_report_<timestamp>.json`
+- **Compliance result:** not written as a file. Role `aac_store_results` stores it in `compliance_results`
+  (framework `cis_windows_2022`, policy name "CIS Windows Server 2022").
 
 ### Report Structure
 
+The report OPA returns from `cis_windows_server_2022/main/compliance_report` (keys as in
+`cis_windows_2022_main.rego`; values illustrative, the longer keys left out are `profile`, `section_results`,
+`missing_inputs`, `evaluated_control_ids`, `coverage_accounting`, `no_collector_path`, `control_results` and
+`control_result_counts`):
+
 ```json
 {
-  "assessment_metadata": {
-    "hostname": "win-server-01",
-    "benchmark": "CIS Microsoft Windows Server 2022 Benchmark v1.0.0",
-    "assessment_time": "2025-11-24T..."
-  },
-  "system_info": {
-    "distribution": "Microsoft Windows Server 2022 Datacenter",
-    "architecture": "64-bit"
-  },
-  "compliance_summary": {
-    "overall_compliance": "compliant",
-    "compliance_percentage": 100,
-    "total_violations": 0,
-    "risk_level": "low"
-  },
-  "violations": []
+  "framework": "cis_windows_server_2022",
+  "benchmark": "CIS Microsoft Windows Server 2022 Benchmark v5.1.0",
+  "version": "v5.1.0",
+  "benchmark_total_controls": 408,
+  "standard_total": 408,
+  "total_controls": 378,
+  "controls_basis": "recommendations in scope for input.cis_profile (role, level, next_generation)",
+  "passed_controls": 376,
+  "failed_controls": 2,
+  "not_assessed_controls": 0,
+  "unattested_controls": 2,
+  "compliance_percentage": 99.471,
+  "section_compliance_percentage": 100,
+  "compliant": false,
+  "violations": ["..."],
+  "sections_not_assessed": [],
+  "assessment_coverage_percentage": 100
 }
 ```
 
@@ -248,25 +269,37 @@ Assessment reports are saved to `~/compliance/reports/`:
 
 ## Integration with AAP Workflow
 
-### Add to PostgreSQL Tracking
+### PostgreSQL Tracking
 
-The Windows Server 2022 assessments are compatible with the existing PostgreSQL historical trending workflow:
+The playbook stores its own result; no separate storing playbook is needed:
 
-1. Facts are collected in JSON format
-2. Use `store_compliance_facts.yml` playbook
-3. Use `store_compliance_results.yml` playbook
-4. Query trends via `compliance_trending_report.yml`
+1. Facts are collected over WinRM and saved as JSON
+2. OPA evaluates them (`cis_windows_server_2022/main/compliance_report`); no answer from OPA fails the job and
+   nothing is stored
+3. Role `aac_store_results` writes the row to `compliance_results` (framework `cis_windows_2022`), with the
+   figures taken from the OPA report
+4. Reporting from the stored rows: [Compliance Reporting](../operations/COMPLIANCE_REPORTING.md)
 
 ### AAP Job Template Configuration
 
-**Job Template: "CIS Windows Server 2022 - Assessment"**
-- **Playbook:** `playbooks/cis_windows_server_2022_assessment.yml`
+The Extended install registers this template as `AAC_CIS_Windows_Server_2022_Assessment`
+(`install/existing-aap/extended/playbooks/automation_execution/templates/cis_windows_server_2022_assessment.yml`).
+`ansible/playbooks/seed_windows_hardening_workflow.yml` looks up a template named
+"CIS Windows Server 2022 Assessment" to use as the before/after step of its hardening workflow.
+
+**Job Template: "CIS Windows Server 2022 Assessment"**
+- **Playbook:** `ansible/playbooks/cis_windows_server_2022_assessment.yml`
 - **Inventory:** Windows Server 2022 inventory
-- **Credentials:** Windows WinRM credential
-- **Variables:**
+- **Credentials:** Windows WinRM (machine) credential, plus the vault and evidence-database credentials
+  your install uses for `aac_store_results`
+- **Variables:** `opa_security_url` comes from `ansible/vars/site_config.yml` in the project checkout, or is
+  set on the template as the Extended install does. Optional survey / extra variables:
   ```yaml
-  opa_server_url: http://localhost:8181
-  report_dir: /home/aapuser1/compliance/reports
+  opa_security_url: http://<opa-host>:8181
+  target_hosts: all                  # host pattern, default all
+  cis_windows_level: 2               # 1 or 2, default 2
+  cis_windows_next_generation: false
+  cis_windows_attestations: []       # [{control_id, attested_by, attested_on, evidence_ref}] for 1.2.3 / 2.3.11.6
   ```
 
 ---
@@ -297,7 +330,7 @@ The Windows Server 2022 assessments are compatible with the existing PostgreSQL 
 
 **Error:** `Get-MpComputerStatus` not recognized
 
-**Solution:** Windows Defender module may not be available on Server Core installations. The playbook handles this gracefully with try/catch blocks.
+**Solution:** Windows Defender module may not be available on Server Core installations. The Windows Server 2022 playbook does not call Defender cmdlets: it reads registry values, `auditpol /backup`, `secedit /export` and `Win32_ComputerSystem.DomainRole`. A collection step that fails sends an empty section, which the policy reports as not assessed and counts as failed.
 
 ### Self-Signed Certificate Errors
 
@@ -316,7 +349,7 @@ The Windows Server 2022 assessments are compatible with the existing PostgreSQL 
 
 1. **Use Ansible Vault** for credentials:
    ```bash
-   ansible-vault encrypt_string '{{ vault_windows_password }}' --name 'ansible_password'
+   ansible-vault encrypt_string --stdin-name 'ansible_password'   # reads the value from stdin
    ```
 
 2. **Enable HTTPS WinRM only** (disable HTTP/5985):
@@ -328,7 +361,7 @@ The Windows Server 2022 assessments are compatible with the existing PostgreSQL 
 
 4. **Restrict WinRM firewall rules** to specific source IPs:
    ```powershell
-   Set-NetFirewallRule -Name "WinRM-HTTPS" -RemoteAddress 192.168.1.0/24
+   Set-NetFirewallRule -Name "WinRM-HTTPS" -RemoteAddress 192.0.2.0/24
    ```
 
 5. **Enable logging** for WinRM:
@@ -340,26 +373,37 @@ The Windows Server 2022 assessments are compatible with the existing PostgreSQL 
 
 ## Module Expansion
 
-Current implementation includes **stub modules** (pass by default). To expand coverage:
+The modules are not stubs: 406 recommendations are evaluated from facts and 2 are attestations, and empty
+facts fail closed. They are generated, so they are not edited by hand:
 
-1. Edit module files in `policies/cis_benchmarks/windows_server_2022_modular/`
-2. Add specific CIS control checks
-3. Update `violations` logic
-4. Reload policies into OPA:
-   ```bash
-   curl -X PUT --data-binary @module_validation.rego \
-     http://localhost:8181/v1/policies/win2022_module_validation.rego
-   ```
+1. The module files in `policies/benchmarks/cis/windows_server_2022_modular/` are written by
+   `tools/cis_generators/gen_windows_server_2022.py` in the policy library (the `policies/` submodule's own
+   repository); a change is made there and arrives here as a submodule pin update
+2. The generator also writes `data/collector_manifest.json`, which the playbook reads, so the collector
+   follows the policy
+3. Reload policies into OPA with "AAC - Load OPA Policies" (`ansible/playbooks/load_opa_policies.yml`,
+   `frameworks_to_load: cis_windows_2022`)
 
 ---
 
 ## Multi-OS Platform Status
 
-| OS | Version | Status | Coverage |
-|----|---------|--------|----------|
-| RHEL 9 | 9.x | ✅ Production | 338/338 (100%) |
-| RHEL 8 | 8.x | ✅ Ready | ~300 controls |
-| Windows Server 2022 | 2022 | ✅ **Ready** | ~400 controls (modular foundation) |
+Measured in the `policies/` submodule at the pinned commit on 2026-12-15 (the benchmark named is the one
+each module's report states; the count is what the module reports, not a quoted figure):
+
+| OS | Policy directory under `policies/benchmarks/cis/` | Benchmark the module reports | Recommendations in the module | Assessment playbook |
+|----|----|----|----|----|
+| RHEL 9 | `rhel_9/` | CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0 | 352 | `cis_rhel9_assessment.yml` |
+| RHEL 8 | `rhel_8/` | CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0 | 322 | `cis_rhel8_assessment.yml` |
+| Rocky Linux 8 | `rocky_linux_8/` | CIS Rocky Linux 8 Benchmark v3.0.0 | 322 | `cis_rocky_linux_8_assessment.yml` |
+| Ubuntu 20.04 | `ubuntu_20_04/` | CIS Ubuntu Linux 20.04 LTS Benchmark v3.0.0 | 163 control ids evaluated | `cis_ubuntu_20_04_assessment.yml` |
+| Ubuntu 22.04 | `ubuntu_22_04/` | CIS Ubuntu Linux 22.04 LTS Benchmark v3.0.0 | 306 | `cis_ubuntu_22_04_assessment.yml` |
+| Debian 11 | `debian_11/` | Derived from CIS Ubuntu Linux 20.04 LTS Benchmark v3.0.0 (not authored against a Debian 11 benchmark) | 163 control ids evaluated | `cis_debian_11_assessment.yml` |
+| Windows Server 2019 | `windows_server_2019_modular/` | CIS Microsoft Windows Server 2019 Benchmark v5.0.0 | 400 | `cis_windows_server_2019_assessment.yml` |
+| Windows Server 2022 | `windows_server_2022_modular/` | CIS Microsoft Windows Server 2022 Benchmark v5.1.0 | 408 | `cis_windows_server_2022_assessment.yml` |
+
+How much of each module a dedicated playbook's fact collection feeds differs per operating system; each
+setup guide in this directory states it for its own playbook.
 
 ---
 
@@ -377,5 +421,5 @@ Current implementation includes **stub modules** (pass by default). To expand co
 ---
 
 **Last Updated:** November 24, 2025
-**Status:** Production-ready modular foundation
-**Next Steps:** Expand stub modules with full CIS Windows Server 2022 control logic
+**Status:** Policy module covers all 408 recommendations of v5.1.0; the playbook collects the module's fact contract from the collector manifest and stores results through `aac_store_results`
+**Next Steps:** A mapper so Windows hosts can also be evaluated from stored facts (`evaluate_stored_facts.yml` skips them today)

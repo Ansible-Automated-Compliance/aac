@@ -1,13 +1,11 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx6, RETIRED-HOSTx5, HOST:8181x2, AAP-2.5/2.6x2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A build record (v1.0, 2026-06-02) of installing AAC on a maintainer lab host on 2026-05-31 with the AAP 2.6-1 containerized installer, including four installer problems and their fixes. It stopped being current because it is a dated record for one host and defers to `COMPLETE_INSTALLATION_GUIDE.md`, which was archived on the same date (superseded by the standard install; the demo services it deploys moved to the aac-demos repository). `LAB_UTIL_HOST` and `AAP_HOST` stand for the lab hosts; host names, addresses and account names have been removed.
+> Current replacement: [AAC Standard Install](../../install/standard/README.md) (fresh host: [PROVISION_EC2](../../install/standard/PROVISION_EC2.md)).
 
 # AAC Install Runbook — LAB_UTIL_HOST (LAB_UTIL_HOST)
 
-**Target host:** AIBERZY XG1-370, RHEL 9, hostname `LAB_UTIL_HOST`, IP `LAB_UTIL_HOST`
-**Reference:** `docs/install/COMPLETE_INSTALLATION_GUIDE.md` (the full 13-phase guide)
+**Target host:** one RHEL 9 mini PC, referred to as `LAB_UTIL_HOST`
+**Reference:** `docs/archive/COMPLETE_INSTALLATION_GUIDE.md` (the full 13-phase guide)
 **Build date:** 2026-05-31
 **Version:** v1.0
 
@@ -27,7 +25,7 @@ build that the upstream guide does not yet document.
 ## 0. What you need before you start
 
 - Console + SSH access to LAB_UTIL_HOST as a sudo-capable user
-- A Red Hat account (`rh-ee-tcoulter` works; offline token lives in vault)
+- A Red Hat account (offline token lives in vault)
 - A **Registry Service Account token** from https://access.redhat.com/terms-based-registry/
   — required for the AAP installer to pull container images. ⚠️ **Do NOT use your Red Hat account password.** (See gotcha #3 below.)
 - GitHub PAT with `repo` + `read:packages` scope
@@ -107,9 +105,8 @@ follow, in the order you'll hit them.
 > your Red Hat account password. Create the token at:
 > https://access.redhat.com/terms-based-registry/
 >
-> The AAP_HOST prod inventory still has the actual `rh-ee-tcoulter`
-> account password in `registry_password=` — that's a known
-> tech-debt item. Use a Service Account token for LAB_UTIL_HOST from day 1.
+> Use a Service Account token from day 1; an account password must
+> never be placed in `registry_password=`.
 
 > ### ⚠️ Gotcha #4 — `[execution_nodes]` should stay empty
 >
@@ -250,7 +247,7 @@ sub-steps, ~10 minutes:
 compliance_db_password
 compliance_reader_password
 grafana_admin_password
-vault_redhat_username        # rh-ee-tcoulter on this box
+vault_redhat_username        # your Red Hat account name
 vault_redhat_offline_token   # from step 6 above
 vault_github_pat             # from prerequisites
 vault_aap_admin_password     # the AAP admin pw from Phase 2
@@ -330,10 +327,9 @@ hits the same path.
 - The AAP_HOST prod inventory has `[database]` empty and works
   **only** because the postgres container from an older install was
   still on disk. From-scratch installs need the host listed there.
-- `registry_password` on AAP_HOST is the actual rh-ee-tcoulter
-  account password in plaintext — that account password should be
-  rotated and the prod install switched to a Service Account token at
-  the next maintenance window.
+- `registry_password` must be a Registry Service Account token, never
+  an account password; an install that used an account password should
+  rotate it and switch to a token.
 - Gotcha #2 (Deprovision Instances bug) is in installer **2.6-1**.
   When 2.6-2 or later ships, check `init.yml` first — the upstream
   may have fixed it and the patch will no longer be needed.

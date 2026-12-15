@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx13, AAP-2.5/2.6x11, HOST:8181x6, CONTAINERS-INTERNALx3, STALE-COUNTx2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** The 13-phase manual guide (v3.0, March 2026) for building a single-host AAC stack by hand on AAP 2.6, including the demo services (Sentinel, smart-meter simulator). It stopped being current when the profile-driven standard install became the canonical method (restructure Phase 4, 2026-08-31) and the demo content moved to the aac-demos repository (CHANGELOG, "the demos split"): the seed playbook it runs (`demos/sentinel/playbooks/seed_sentinel_demo_templates.yml`), `deploy_smart_meter_simulator.yml`, the `policies/sentinel/` and `policies/cis_benchmarks/` paths and the fixed job-template ids it names are not in this repository, and it sets literal OPA URLs where playbooks now resolve them through `ansible/tasks/resolve_opa_url.yml`. Its policy, template and control counts are those of March 2026.
+> Current replacement: [AAC Standard Install](../../install/standard/README.md) (fresh EC2 or bare-metal host: [PROVISION_EC2](../../install/standard/PROVISION_EC2.md); all methods: [install/README.md](../../install/README.md)).
 
 # Ansible Automated Compliance (AAC) — Complete Installation Guide
 
