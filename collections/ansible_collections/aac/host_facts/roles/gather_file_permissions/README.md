@@ -229,20 +229,20 @@ host_file_permissions_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 6.1.x - Audit System File Permissions (14 controls):**
-- **6.1.1**: Audit system file permissions (general)
-- **6.1.2**: Ensure permissions on /etc/passwd are configured
-- **6.1.3**: Ensure permissions on /etc/passwd- are configured
-- **6.1.4**: Ensure permissions on /etc/group are configured
-- **6.1.5**: Ensure permissions on /etc/group- are configured
-- **6.1.6**: Ensure permissions on /etc/shadow are configured
-- **6.1.7**: Ensure permissions on /etc/shadow- are configured
-- **6.1.8**: Ensure permissions on /etc/gshadow are configured
-- **6.1.9**: Ensure permissions on /etc/gshadow- are configured
-- **6.1.10**: Ensure no world writable files exist
-- **6.1.11**: Ensure no unowned files or directories exist
-- **6.1.12**: Ensure no ungrouped files or directories exist
-- **6.1.13**: Audit SUID executables
-- **6.1.14**: Audit SGID executables
+- **6.1.1**: owner, group and mode of each file in critical_file_permissions, compared with the expected values in the role defaults
+- **6.1.2**: owner, group and mode of /etc/passwd against its expected values
+- **6.1.3**: owner, group and mode of /etc/passwd- against its expected values
+- **6.1.4**: owner, group and mode of /etc/group against its expected values
+- **6.1.5**: owner, group and mode of /etc/group- against its expected values
+- **6.1.6**: owner, group and mode of /etc/shadow against its expected values
+- **6.1.7**: owner, group and mode of /etc/shadow- against its expected values
+- **6.1.8**: owner, group and mode of /etc/gshadow against its expected values
+- **6.1.9**: owner, group and mode of /etc/gshadow- against its expected values
+- **6.1.10**: regular files with the world-write bit set on every local filesystem (find -xdev -perm -0002), capped at max_world_writable_files, with path, mode, owner, group and size
+- **6.1.11**: files and directories with no matching user (find -nouser) on every local filesystem, capped at max_unowned_files
+- **6.1.12**: files and directories with no matching group (find -nogroup) on every local filesystem, capped at max_unowned_files
+- **6.1.13**: regular files with the setuid bit set (find -perm -4000) on every local filesystem, capped at max_suid_sgid_results
+- **6.1.14**: regular files with the setgid bit set (find -perm -2000) on every local filesystem, capped at max_suid_sgid_results
 
 **Total: ~14 controls** (Note: Some CIS sections may have fewer numbered controls; this role provides comprehensive coverage)
 

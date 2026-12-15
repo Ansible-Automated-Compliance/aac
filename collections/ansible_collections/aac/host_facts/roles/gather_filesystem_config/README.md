@@ -221,58 +221,58 @@ host_filesystem_facts:
 This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 1.1.1.x - Disable Uncommon Filesystems (9 controls):**
-- **1.1.1.1**: Ensure cramfs kernel module is not available
-- **1.1.1.2**: Ensure freevxfs kernel module is not available
-- **1.1.1.3**: Ensure jffs2 kernel module is not available
-- **1.1.1.4**: Ensure hfs kernel module is not available
-- **1.1.1.5**: Ensure hfsplus kernel module is not available
-- **1.1.1.6**: Ensure udf kernel module is not available
-- **1.1.1.7**: Ensure vfat kernel module is not available (if applicable)
-- **1.1.1.8**: Ensure usb-storage kernel module is not available
-- **1.1.1.9**: Ensure other uncommon filesystem modules disabled
+- **1.1.1.1**: whether the cramfs kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
+- **1.1.1.2**: whether the freevxfs kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
+- **1.1.1.3**: whether the jffs2 kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
+- **1.1.1.4**: whether the hfs kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
+- **1.1.1.5**: whether the hfsplus kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
+- **1.1.1.6**: whether the udf kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
+- **1.1.1.7**: whether the vfat kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
+- **1.1.1.8**: whether the usb_storage module is loaded, disabled through a modprobe install override, or neither, against the usb_storage_disabled variable
+- **1.1.1.9**: module state for any further entries in the disabled_filesystems list, reported the same way as the named modules
 
 **Section 1.1.2.1.x - /tmp Partition (4 controls):**
-- **1.1.2.1.1**: Ensure /tmp is a separate partition
-- **1.1.2.1.2**: Ensure nodev option set on /tmp
-- **1.1.2.1.3**: Ensure noexec option set on /tmp
-- **1.1.2.1.4**: Ensure nosuid option set on /tmp
+- **1.1.2.1.1**: whether /tmp is its own mount point, with device and filesystem type from findmnt
+- **1.1.2.1.2**: whether the nodev option is present in the findmnt mount options of /tmp
+- **1.1.2.1.3**: whether the noexec option is present in the findmnt mount options of /tmp
+- **1.1.2.1.4**: whether the nosuid option is present in the findmnt mount options of /tmp
 
 **Section 1.1.2.2.x - /dev/shm Partition (4 controls):**
-- **1.1.2.2.1**: Ensure /dev/shm is a separate partition
-- **1.1.2.2.2**: Ensure nodev option set on /dev/shm
-- **1.1.2.2.3**: Ensure noexec option set on /dev/shm
-- **1.1.2.2.4**: Ensure nosuid option set on /dev/shm
+- **1.1.2.2.1**: whether /dev/shm is its own mount point, with device and filesystem type from findmnt
+- **1.1.2.2.2**: whether the nodev option is present in the findmnt mount options of /dev/shm
+- **1.1.2.2.3**: whether the noexec option is present in the findmnt mount options of /dev/shm
+- **1.1.2.2.4**: whether the nosuid option is present in the findmnt mount options of /dev/shm
 
 **Section 1.1.2.3.x - /home Partition (3 controls):**
-- **1.1.2.3.1**: Ensure /home is a separate partition
-- **1.1.2.3.2**: Ensure nodev option set on /home
-- **1.1.2.3.3**: Ensure nosuid option set on /home
+- **1.1.2.3.1**: whether /home is its own mount point, with device and filesystem type from findmnt
+- **1.1.2.3.2**: whether the nodev option is present in the findmnt mount options of /home
+- **1.1.2.3.3**: whether the nosuid option is present in the findmnt mount options of /home
 
 **Section 1.1.2.4.x - /var Partition (3 controls):**
-- **1.1.2.4.1**: Ensure /var is a separate partition
-- **1.1.2.4.2**: Ensure nodev option set on /var
-- **1.1.2.4.3**: Ensure nosuid option set on /var
+- **1.1.2.4.1**: whether /var is its own mount point, with device and filesystem type from findmnt
+- **1.1.2.4.2**: whether the nodev option is present in the findmnt mount options of /var
+- **1.1.2.4.3**: whether the nosuid option is present in the findmnt mount options of /var
 
 **Section 1.1.2.5.x - /var/tmp Partition (4 controls):**
-- **1.1.2.5.1**: Ensure /var/tmp is a separate partition
-- **1.1.2.5.2**: Ensure nodev option set on /var/tmp
-- **1.1.2.5.3**: Ensure noexec option set on /var/tmp
-- **1.1.2.5.4**: Ensure nosuid option set on /var/tmp
+- **1.1.2.5.1**: whether /var/tmp is its own mount point, with device and filesystem type from findmnt
+- **1.1.2.5.2**: whether the nodev option is present in the findmnt mount options of /var/tmp
+- **1.1.2.5.3**: whether the noexec option is present in the findmnt mount options of /var/tmp
+- **1.1.2.5.4**: whether the nosuid option is present in the findmnt mount options of /var/tmp
 
 **Section 1.1.2.6.x - /var/log Partition (4 controls):**
-- **1.1.2.6.1**: Ensure /var/log is a separate partition
-- **1.1.2.6.2**: Ensure nodev option set on /var/log
-- **1.1.2.6.3**: Ensure noexec option set on /var/log
-- **1.1.2.6.4**: Ensure nosuid option set on /var/log
+- **1.1.2.6.1**: whether /var/log is its own mount point, with device and filesystem type from findmnt
+- **1.1.2.6.2**: whether the nodev option is present in the findmnt mount options of /var/log
+- **1.1.2.6.3**: whether the noexec option is present in the findmnt mount options of /var/log
+- **1.1.2.6.4**: whether the nosuid option is present in the findmnt mount options of /var/log
 
 **Section 1.1.2.7.x - /var/log/audit Partition (4 controls):**
-- **1.1.2.7.1**: Ensure /var/log/audit is a separate partition
-- **1.1.2.7.2**: Ensure nodev option set on /var/log/audit
-- **1.1.2.7.3**: Ensure noexec option set on /var/log/audit
-- **1.1.2.7.4**: Ensure nosuid option set on /var/log/audit
+- **1.1.2.7.1**: whether /var/log/audit is its own mount point, with device and filesystem type from findmnt
+- **1.1.2.7.2**: whether the nodev option is present in the findmnt mount options of /var/log/audit
+- **1.1.2.7.3**: whether the noexec option is present in the findmnt mount options of /var/log/audit
+- **1.1.2.7.4**: whether the nosuid option is present in the findmnt mount options of /var/log/audit
 
 **Section 1.1.x - Additional Controls:**
-- **1.1.22**: Ensure sticky bit is set on all world-writable directories
+- **1.1.22**: world-writable directories on local filesystems that lack the sticky bit (find -xdev -type d), and the mode of each directory in sticky_bit_required
 
 **Total: ~50 controls**
 

@@ -1,0 +1,107 @@
+# collect_pqc_bigip_facts.yml — the cryptographic inventory an F5 BIG-IP states in
+# its own configuration, for the PQC Readiness policy (frameworks/federal/pqc).
+# A sibling of collect_pqc_ios_facts.yml: same line protocol, same mapper
+# (pqc_build_opa_input.yml).
+#
+# iControl REST, GET only. The list of endpoints is fixed in this file (it is not
+# a variable) and every request is a GET under /mgmt/tm/:
+#   ltm/virtual (with its profiles)   which client-SSL and server-SSL profiles serve traffic
+#   ltm/profile/client-ssl            ciphers, cipherGroup, tmOptions, certKeyChain
+#   ltm/profile/server-ssl            ciphers, cipherGroup, tmOptions
+#   ltm/cipher/group, ltm/cipher/rule cipher string, dhGroups (key exchange groups, including
+#                                     a post-quantum hybrid group where the release has one),
+#                                     signatureAlgorithms
+#   sys/file/ssl-cert, sys/file/ssl-key   key type, size, curve, expiry
+#   sys/httpd, sys/sshd               management HTTPS cipher string and protocols; sshd lists
+#   net/ipsec/ike-peer, net/ipsec/ipsec-policy   IKE and IPsec algorithms and groups
+# The IKE peer request selects its algorithm properties only, so a pre-shared key
+# never leaves the device.
+#
+# The replies are parsed on the controller by aac.pqc.pqc_collector_lines('bigip')
+# (collections/ansible_collections/aac/pqc): renames to the policy's spellings
+# only, never a judgement. An endpoint the device does not return becomes
+# missing_cmd|GET /mgmt/tm/<endpoint>; the lines end in end:ok only when at least
+# one endpoint answered. Without end:ok the mapper emits NO crypto_inventory and
+# the playbook refuses to store.
+#
+# Needs: bigip_user and bigip_password from an AAP credential (a custom credential
+# type that injects them as extra vars) or from vault-encrypted inventory
+# variables; an account that may read these objects (the Auditor role is the
+# read-only one). No F5 collection is needed in the execution environment: the
+# requests are made with ansible.builtin.uri from the execution environment
+# (delegate_to: localhost) to bigip_host (default ansible_host).
+#
+# NOT RUN AGAINST A BIG-IP: the parser is tested against fixtures built from F5's
+# iControl REST API reference (tests/pqc_mapper/).
+#
+# Sets pqc_raw.
+
+- name: Stop when no BIG-IP credential was supplied
+  ansible.builtin.assert:
+    that:
+      - (bigip_user | default(ansible_user | default('', true), true) | string | length) > 0
+      - (bigip_password | default(ansible_httpapi_password | default(ansible_password | default('', true), true), true) | string | length) > 0
+    fail_msg: >-
+      bigip_user / bigip_password are not set. Attach the BIG-IP credential to the job
+      template (it injects them) or set them in vault-encrypted inventory variables;
+      never pass a password on the command line or in a survey default.
+    quiet: true
+  no_log: true
+
+# no_log: the request carries the account password and the SSL profile reply
+# carries encrypted key passphrases. The next task reports the HTTP status only.
+- name: Read the BIG-IP configuration (iControl REST, GET only)
+  ansible.builtin.uri:
+    url: "{{ bigip_scheme | default('https') }}://{{ bigip_host | default(ansible_host | default(inventory_hostname)) }}:{{ bigip_port | default(443) }}/mgmt/tm/{{ item.path }}"
+    method: GET
+    url_username: "{{ bigip_user | default(ansible_user | default('', true), true) }}"
+    url_password: "{{ bigip_password | default(ansible_httpapi_password | default(ansible_password | default('', true), true), true) }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: [200, 400, 401, 403, 404, 500, 502, 503]
+    timeout: "{{ bigip_api_timeout | default(60) | int }}"
+    validate_certs: "{{ bigip_validate_certs | default(aac_validate_certs | default(true)) | bool }}"
+    use_proxy: false
+  loop:
+    - {name: "ltm/virtual", path: "ltm/virtual?expandSubcollections=true"}
+    - {name: "ltm/profile/client-ssl", path: "ltm/profile/client-ssl"}
+    - {name: "ltm/profile/server-ssl", path: "ltm/profile/server-ssl"}
+    - {name: "ltm/cipher/group", path: "ltm/cipher/group"}
+    - {name: "ltm/cipher/rule", path: "ltm/cipher/rule"}
+    - {name: "sys/file/ssl-cert", path: "sys/file/ssl-cert"}
+    - {name: "sys/file/ssl-key", path: "sys/file/ssl-key"}
+    - {name: "sys/httpd", path: "sys/httpd"}
+    - {name: "sys/sshd", path: "sys/sshd"}
+    - name: "net/ipsec/ike-peer"
+      path: "net/ipsec/ike-peer?$select=name,partition,fullPath,version,phase1AuthMethod,phase1EncryptAlgorithm,phase1HashAlgorithm,phase1PerfectForwardSecrecy,prf"
+    - {name: "net/ipsec/ipsec-policy", path: "net/ipsec/ipsec-policy"}
+  loop_control:
+    label: "{{ item.name }}"
+  register: pqc_bigip_raw
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Report which endpoints the device returned (HTTP status only)
+  ansible.builtin.debug:
+    msg: "{{ pqc_bigip_raw.results | default([]) | map(attribute='status', default='no reply') | list }}"
+  delegate_to: localhost
+  become: false
+
+- name: Turn the replies into inventory lines (renames only)
+  ansible.builtin.set_fact:
+    pqc_raw:
+      rc: 0
+      stdout_lines: "{{ pqc_bigip_raw.results | default([]) | aac.pqc.pqc_api_replies('json') | aac.pqc.pqc_collector_lines('bigip') }}"
+  delegate_to: localhost
+  become: false
+
+# The raw replies hold encrypted passphrases. Drop them so no later task can print or save them.
+- name: Discard the raw API replies
+  ansible.builtin.set_fact:
+    pqc_bigip_raw: {}
+  delegate_to: localhost
+  become: false
+  no_log: true

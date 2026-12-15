@@ -2,7 +2,7 @@
 # tasks file for gather_file_permissions
 
 # =============================================================================
-# CIS 6.1.1 - AUDIT SYSTEM FILE PERMISSIONS
+# CIS 6.1.1 - OWNER, GROUP AND MODE OF CRITICAL SYSTEM FILES
 # =============================================================================
 
 - name: Check permissions on critical system files
@@ -49,19 +49,19 @@
       {{ analysis }}
 
 # =============================================================================
-# CIS 6.1.2 - ENSURE PERMISSIONS ON /etc/passwd ARE CONFIGURED
-# CIS 6.1.3 - ENSURE PERMISSIONS ON /etc/passwd- ARE CONFIGURED
-# CIS 6.1.4 - ENSURE PERMISSIONS ON /etc/group ARE CONFIGURED
-# CIS 6.1.5 - ENSURE PERMISSIONS ON /etc/group- ARE CONFIGURED
-# CIS 6.1.6 - ENSURE PERMISSIONS ON /etc/shadow ARE CONFIGURED
-# CIS 6.1.7 - ENSURE PERMISSIONS ON /etc/shadow- ARE CONFIGURED
-# CIS 6.1.8 - ENSURE PERMISSIONS ON /etc/gshadow ARE CONFIGURED
-# CIS 6.1.9 - ENSURE PERMISSIONS ON /etc/gshadow- ARE CONFIGURED
+# CIS 6.1.2 - OWNER, GROUP AND MODE OF /ETC/PASSWD
+# CIS 6.1.3 - OWNER, GROUP AND MODE OF /ETC/PASSWD-
+# CIS 6.1.4 - OWNER, GROUP AND MODE OF /ETC/GROUP
+# CIS 6.1.5 - OWNER, GROUP AND MODE OF /ETC/GROUP-
+# CIS 6.1.6 - OWNER, GROUP AND MODE OF /ETC/SHADOW
+# CIS 6.1.7 - OWNER, GROUP AND MODE OF /ETC/SHADOW-
+# CIS 6.1.8 - OWNER, GROUP AND MODE OF /ETC/GSHADOW
+# CIS 6.1.9 - OWNER, GROUP AND MODE OF /ETC/GSHADOW-
 # =============================================================================
 # (Covered by critical_files_analysis above)
 
 # =============================================================================
-# CIS 6.1.10 - ENSURE NO WORLD WRITABLE FILES EXIST
+# CIS 6.1.10 - WORLD-WRITABLE FILE SEARCH
 # =============================================================================
 
 - name: Search for world-writable files
@@ -96,7 +96,7 @@
       {{ files }}
 
 # =============================================================================
-# CIS 6.1.11 - ENSURE NO UNOWNED FILES OR DIRECTORIES EXIST
+# CIS 6.1.11 - FILES WITH NO OWNER
 # =============================================================================
 
 - name: Search for unowned files
@@ -131,7 +131,7 @@
       {{ files }}
 
 # =============================================================================
-# CIS 6.1.12 - ENSURE NO UNGROUPED FILES OR DIRECTORIES EXIST
+# CIS 6.1.12 - FILES WITH NO GROUP
 # =============================================================================
 
 - name: Search for ungrouped files
@@ -166,7 +166,7 @@
       {{ files }}
 
 # =============================================================================
-# CIS 6.1.13 - AUDIT SUID EXECUTABLES
+# CIS 6.1.13 - SETUID FILE SEARCH
 # =============================================================================
 
 - name: Search for SUID executables
@@ -204,7 +204,7 @@
       {{ files }}
 
 # =============================================================================
-# CIS 6.1.14 - AUDIT SGID EXECUTABLES
+# CIS 6.1.14 - SETGID FILE SEARCH
 # =============================================================================
 
 - name: Search for SGID executables

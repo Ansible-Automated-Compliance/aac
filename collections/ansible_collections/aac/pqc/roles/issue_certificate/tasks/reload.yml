@@ -1,0 +1,14 @@
+---
+- name: Reload the systemd unit
+  ansible.builtin.systemd:
+    name: "{{ pqc_cert_service_name }}"
+    state: "{{ pqc_cert_service_action }}"
+  when: pqc_cert_service_name | length > 0
+
+- name: Run the reload command
+  ansible.builtin.command:
+    argv: "{{ pqc_cert_reload_command }}"
+  changed_when: true
+  when:
+    - pqc_cert_service_name | length == 0
+    - pqc_cert_reload_command | length > 0

@@ -1,0 +1,10 @@
+! FIXTURE WRITTEN FROM CISCO DOCUMENTATION - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.
+SSH Enabled - version 2.0
+Authentication methods:publickey
+Authentication Publickey Algorithms:ecdsa-sha2-nistp384
+Hostkey Algorithms:ecdsa-sha2-nistp384
+Encryption Algorithms:aes256-gcm,aes256-ctr
+MAC Algorithms:hmac-sha2-512
+KEX Algorithms:ecdh-sha2-nistp384
+Authentication timeout: 120 secs; Authentication retries: 3
+Minimum expected Diffie Hellman key size : 4096 bits

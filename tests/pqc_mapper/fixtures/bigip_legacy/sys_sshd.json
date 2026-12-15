@@ -1,0 +1,8 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:sys:sshd:sshdstate",
+  "selfLink": "https://localhost/mgmt/tm/sys/sshd?ver=16.1.4",
+  "login": "enabled",
+  "inactivityTimeout": 0,
+  "include": "none"
+}

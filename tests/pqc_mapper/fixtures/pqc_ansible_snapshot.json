@@ -1,0 +1,42 @@
+{
+  "_comment": "WRITTEN FROM the role task files of github.com/ansible-tmm/pqc.ansible (roles/crypto_posture_snapshot/tasks/*.yml, commit c3f4051c, 2026-12-07): the pqc_crypto_report fact. NOT CAPTURED FROM a host; that role was not run. Synthetic names, no key material.",
+  "host": "fixture-snapshot.example.net",
+  "collected_at": "2026-12-01T09:30:00Z",
+  "openssl_version": "OpenSSL 3.2.2 4 Jun 2024 (Library: OpenSSL 3.2.2 4 Jun 2024)",
+  "openssl_version_rc": 0,
+  "openssl_kem_algorithms": "",
+  "openssl_kem_algorithms_rc": 0,
+  "crypto_policy": {"profile": "DEFAULT", "fips_enabled": false, "fips_output": "FIPS mode is disabled.", "local_overrides": [], "backends": []},
+  "system_certificates": [
+    {"path": "/etc/pki/tls/certs/server.pem", "subject": "CN=fixture-snapshot.example.net", "issuer": "CN=Fixture CA", "expires": "Dec  1 00:00:00 2027 GMT", "signature_algorithm": "sha256WithRSAEncryption", "public_key_algorithm": "rsaEncryption", "public_key_size": 2048, "risk": "classical"},
+    {"path": "/etc/pki/tls/certs/api.pem", "subject": "CN=api.example.net", "issuer": "CN=Fixture CA", "expires": "Dec  1 00:00:00 2027 GMT", "signature_algorithm": "ecdsa-with-SHA256", "public_key_algorithm": "id-ecPublicKey", "public_key_size": 256, "risk": "classical"},
+    {"path": "/etc/pki/tls/certs/broken.pem", "subject": "unknown", "issuer": "unknown", "expires": "unknown", "signature_algorithm": "unknown", "public_key_algorithm": "unknown", "public_key_size": 0, "risk": "unknown"}
+  ],
+  "nss_certificates": [],
+  "java_certificates": [],
+  "nginx_present": false,
+  "nginx_certificates": [],
+  "ssh_host_keys": [
+    {"path": "/etc/ssh/ssh_host_rsa_key.pub", "bits": 3072, "fingerprint": "SHA256:fixturefixturefixturefixturefixturefixturefix", "algorithm": "RSA", "risk": "classical"},
+    {"path": "/etc/ssh/ssh_host_ed25519_key.pub", "bits": 256, "fingerprint": "SHA256:fixturefixturefixturefixturefixturefixturefi2", "algorithm": "ED25519", "risk": "classical"}
+  ],
+  "sshd_first_kex": {"name": "mlkem768x25519-sha512", "posture": "pqc"},
+  "sshd_crypto_lines": [
+    "KexAlgorithms mlkem768x25519-sha512,curve25519-sha256,diffie-hellman-group14-sha256",
+    "Ciphers aes256-gcm@openssh.com,aes256-ctr",
+    "MACs hmac-sha2-256,hmac-sha1",
+    "HostKeyAlgorithms ssh-ed25519,rsa-sha2-512",
+    "HostKey /etc/ssh/ssh_host_rsa_key",
+    "KexAlgorithms -diffie-hellman-group1-sha1"
+  ],
+  "sshd_crypto_lines_commented": [],
+  "tls_services": [
+    {"port": 443, "protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384", "key_exchange": "X25519, 253 bits", "key_exchange_risk": "classical", "peer_signature": "RSA-PSS", "server_signature": "unknown"},
+    {"port": 8443, "protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384", "key_exchange": "X25519MLKEM768", "key_exchange_risk": "pqc", "peer_signature": "RSA-PSS", "server_signature": "unknown"},
+    {"port": 9443, "protocol": "TLSv1.2", "cipher": "ECDHE-RSA-AES256-GCM-SHA384", "key_exchange": "ECDH, prime256v1, 256 bits", "key_exchange_risk": "classical", "peer_signature": "unknown", "server_signature": "unknown"}
+  ],
+  "tls13_probes": [
+    {"port": 443, "handshake_ok": true, "protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384", "key_exchange": "X25519, 253 bits", "key_exchange_risk": "classical"},
+    {"port": 9443, "handshake_ok": false, "protocol": "unknown", "cipher": "unknown", "key_exchange": "unknown", "key_exchange_risk": "unknown"}
+  ]
+}

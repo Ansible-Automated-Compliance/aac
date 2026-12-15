@@ -11,8 +11,10 @@
 #   FR 6 — Timely Response to Events (TRE)
 #   FR 7 — Resource Availability (RA)
 #
-# OPA Container: opa-ot (:8183)
-# OPA Endpoint:  POST /v1/data/iec_62443
+# OPA Container: the "ot" bucket of opa_framework_map (resolved from site_config.yml)
+# OPA Endpoint:  POST /v1/data/iec_62443/main/compliance_report
+#                (the root package holds only `main` and private helpers; the
+#                report is the one place that states the findings and the counts)
 # AAP Template:  "AAC - IEC 62443 Assessment" (seeded by this playbook's companion seed)
 #
 # Variables (survey or extra_vars):
@@ -26,7 +28,7 @@
   gather_facts: false
 
   vars:
-    opa_url: "{{ opa_ot_url }}"
+    framework: iec_62443
     db_host: "{{ compliance_db_host | default('localhost') }}"
     db_name: "{{ compliance_db_name | default('compliance') }}"
     db_user: "{{ compliance_db_user | default('postgres') }}"
@@ -38,6 +40,7 @@
 
   vars_files:
     - [ "../vars/vault_secrets.yml", "../vars/empty_fallback.yml" ]
+    - ../vars/site_config.yml
 
   tasks:
 
@@ -62,10 +65,13 @@
             monitoring: "{{ iec_data.monitoring | default({}) }}"
             patch_management: "{{ iec_data.patch_management | default({}) }}"
 
+    - name: Resolve OPA endpoint
+      ansible.builtin.include_tasks: ../tasks/resolve_opa_url.yml
+
     - name: Evaluate IEC 62443 compliance against OPA
       ansible.builtin.uri:
         use_proxy: false
-        url: "{{ opa_url }}/v1/data/iec_62443"
+        url: "{{ opa_server_url }}/v1/data/{{ opa_framework_path[framework] | default(framework, true) }}/main/compliance_report"
         method: POST
         body_format: json
         body: "{{ iec_input }}"
@@ -74,12 +80,39 @@
         timeout: 30
       register: iec_result
 
+    # The report states total_controls, passed_controls, failed_controls (distinct
+    # controls) and violations (the findings, which can outnumber the controls).
+    # An answer without them is not an assessment: fail, never store zeros.
+    - name: Fail when OPA did not return the IEC 62443 report
+      ansible.builtin.fail:
+        msg: >-
+          OPA did not return a usable IEC 62443 compliance report from
+          {{ opa_server_url }}/v1/data/{{ opa_framework_path[framework] | default(framework, true) }}/main/compliance_report.
+          Missing as numbers: {{ _iec_missing | join(', ') }}. Nothing has been stored.
+      vars:
+        _iec_report: "{{ iec_result.json.result | default({}) }}"
+        _iec_numeric: "{{ _iec_report | dict2items | selectattr('value', 'number') | map(attribute='key') | list }}"
+        _iec_missing: "{{ ['total_controls', 'passed_controls', 'failed_controls'] | reject('in', _iec_numeric) | list }}"
+      when: _iec_missing | length > 0
+
     - name: Extract compliance data
+      vars:
+        _r: "{{ iec_result.json.result }}"
+        _applicable: "{{ (_r.total_controls | int) - (_r.not_applicable_controls | default(0) | int) }}"
       ansible.builtin.set_fact:
-        iec_data_result: "{{ iec_result.json.result }}"
-        overall_compliant: "{{ iec_result.json.result.compliant | default(false) }}"
-        total_violations: "{{ iec_result.json.result.violations | default([]) | length }}"
-        compliance_score: "{{ iec_result.json.result.compliance_score | default(0) }}"
+        iec_data_result: "{{ _r }}"
+        overall_compliant: "{{ _r.compliant | default(false) | bool }}"
+        total_violations: "{{ _r.violations | default([]) | length }}"
+        total_controls: "{{ _r.total_controls | int }}"
+        passed_controls: "{{ _r.passed_controls | int }}"
+        failed_controls: "{{ _r.failed_controls | int }}"
+        # the report's own percentage when it states one; else the share of its
+        # applicable controls it says passed (never derived from the finding count)
+        compliance_score: >-
+          {{ (_r.compliance_percentage | float | round(2))
+             if (_r.compliance_percentage is defined and _r.compliance_percentage is number)
+             else (0 if (_applicable | int) <= 0
+                   else ((_r.passed_controls | int) / (_applicable | int) * 100) | round(2)) }}
 
     - name: Save report to file
       ansible.builtin.copy:
@@ -104,7 +137,8 @@
           └──────────────────────────────────────────────────────┘
 
           Compliance Score : {{ compliance_score }}%
-          Violations       : {{ total_violations }}
+          Controls         : {{ passed_controls }} passed, {{ failed_controls }} failed of {{ total_controls }}
+          Findings         : {{ total_violations }}
 
     - name: Print violations
       ansible.builtin.debug:
@@ -119,7 +153,10 @@
         aac_result_policy_name: "IEC 62443-3-3"
         aac_result_framework:   "iec_62443"
         aac_result_policy_version: "IEC 62443-3-3 SL{{ target_sl }}"
-        aac_result_total_controls: "{{ iec_data_result.total_requirements | default(0) | int }}"
+        aac_result_total_controls:  "{{ total_controls }}"
+        aac_result_passed_controls: "{{ passed_controls }}"
+        aac_result_failed_controls: "{{ failed_controls }}"
+        aac_result_compliance_pct:  "{{ compliance_score }}"
         aac_result_violations: "{{ iec_data_result.violations | default([]) }}"
         aac_result_metadata:
           system_name: "{{ system_name }}"

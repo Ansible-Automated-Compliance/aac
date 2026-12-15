@@ -1,0 +1,69 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:ltm:virtual:virtualcollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/ltm/virtual?ver=16.1.4",
+  "items": [
+    {
+      "name": "vs_web",
+      "partition": "Common",
+      "fullPath": "/Common/vs_web",
+      "destination": "/Common/192.0.2.10:443",
+      "ipProtocol": "tcp",
+      "profilesReference": {
+        "link": "https://localhost/mgmt/tm/ltm/virtual/~Common~vs_web/profiles",
+        "isSubcollection": true,
+        "items": [
+          {
+            "name": "tcp",
+            "partition": "Common",
+            "fullPath": "/Common/tcp",
+            "context": "all"
+          },
+          {
+            "name": "http",
+            "partition": "Common",
+            "fullPath": "/Common/http",
+            "context": "all"
+          },
+          {
+            "name": "clientssl-legacy",
+            "partition": "Common",
+            "fullPath": "/Common/clientssl-legacy",
+            "context": "clientside"
+          },
+          {
+            "name": "serverssl",
+            "partition": "Common",
+            "fullPath": "/Common/serverssl",
+            "context": "serverside"
+          }
+        ]
+      }
+    },
+    {
+      "name": "vs_plain",
+      "partition": "Common",
+      "fullPath": "/Common/vs_plain",
+      "destination": "/Common/192.0.2.10:80",
+      "ipProtocol": "tcp",
+      "profilesReference": {
+        "link": "https://localhost/mgmt/tm/ltm/virtual/~Common~vs_plain/profiles",
+        "isSubcollection": true,
+        "items": [
+          {
+            "name": "tcp",
+            "partition": "Common",
+            "fullPath": "/Common/tcp",
+            "context": "all"
+          },
+          {
+            "name": "http",
+            "partition": "Common",
+            "fullPath": "/Common/http",
+            "context": "all"
+          }
+        ]
+      }
+    }
+  ]
+}

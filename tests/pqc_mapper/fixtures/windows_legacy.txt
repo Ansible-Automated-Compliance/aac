@@ -1,0 +1,43 @@
+# FIXTURE WRITTEN FROM MICROSOFT DOCUMENTATION - NOT CAPTURED FROM A WINDOWS HOST. Collector lines as collect_pqc_windows_facts.yml emits them; synthetic thumbprints.
+os_build|17763
+suite|TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+suite|TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+suite|TLS_DHE_RSA_WITH_AES_256_GCM_SHA384
+suite|TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256
+suite|TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA
+suite|TLS_RSA_WITH_AES_128_GCM_SHA256
+suite|TLS_RSA_WITH_AES_128_CBC_SHA
+suite|TLS_RSA_WITH_3DES_EDE_CBC_SHA
+suite|TLS_RSA_WITH_RC4_128_MD5
+curve|curve25519
+curve|NistP256
+curve|NistP384
+proto|SSL 2.0|Server||
+proto|SSL 2.0|Client||
+proto|SSL 3.0|Server|0|1
+proto|SSL 3.0|Client||
+proto|TLS 1.0|Server|1|0
+proto|TLS 1.0|Client||
+proto|TLS 1.1|Server||
+proto|TLS 1.1|Client||
+proto|TLS 1.2|Server|1|0
+proto|TLS 1.2|Client||
+proto|TLS 1.3|Server||
+proto|TLS 1.3|Client||
+cert|Cert:\LocalMachine\My\0000000000000000000000000000000000000A01|rsaEncryption|2048||sha256RSA
+cert|Cert:\LocalMachine\My\0000000000000000000000000000000000000A02|id-ecPublicKey|256|P-256|sha256ECDSA
+cert|rdp-listener:0000000000000000000000000000000000000A03|rsaEncryption|2048||sha1RSA
+cert|winrm-https:0000000000000000000000000000000000000A01|rsaEncryption|2048||sha256RSA
+kex|curve25519-sha256
+kex|ecdh-sha2-nistp256
+kex|diffie-hellman-group14-sha256
+sshcfg|ciphers|chacha20-poly1305@openssh.com
+sshcfg|ciphers|aes128-ctr
+sshcfg|ciphers|aes256-gcm@openssh.com
+sshcfg|macs|hmac-sha2-256-etm@openssh.com
+sshcfg|macs|hmac-sha1
+sshcfg|hostkeyalgorithms|ssh-ed25519
+sshcfg|hostkeyalgorithms|rsa-sha2-512
+sshkey|C:\ProgramData\ssh\ssh_host_rsa_key.pub|RSA|2048
+sshkey|C:\ProgramData\ssh\ssh_host_ed25519_key.pub|ED25519|256
+end:ok

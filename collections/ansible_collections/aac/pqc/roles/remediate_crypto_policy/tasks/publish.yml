@@ -1,0 +1,27 @@
+---
+# The structured result: a host fact for later tasks and a job artifact for the
+# workflow. Writing it to the evidence database is the storing roles' job.
+
+- name: Record the result as a host fact
+  ansible.builtin.set_fact:
+    pqc_remediation_result:
+      remediation: crypto_policy
+      host: "{{ inventory_hostname }}"
+      outcome: "{{ _pqc_cp_outcome }}"          # planned | applied | already_applied | blocked | rolled_back
+      changed: "{{ _pqc_cp_outcome == 'applied' }}"
+      detail: "{{ _pqc_cp_detail | default(_pqc_cp_plan.reason | default('')) }}"
+      platform: "{{ ansible_distribution }} {{ ansible_distribution_version }}"
+      documentation: "{{ _pqc_cp_plan.documentation | default('') }}"
+      requested:
+        policy: "{{ _pqc_cp_plan.target | default('') }}"
+      before: "{{ _pqc_cp_before | default({}) }}"
+      after: "{{ _pqc_cp_after | default(_pqc_cp_before | default({})) }}"
+      restored: "{{ _pqc_cp_restored | default({}) }}"
+      reboot_required: "{{ _pqc_cp_outcome == 'applied' }}"
+      checked_at: "{{ ansible_date_time.iso8601 }}"
+
+- name: Publish the result to the job and the workflow
+  ansible.builtin.set_stats:
+    data:
+      pqc_remediation_results: "{{ {(inventory_hostname ~ ':crypto_policy'): pqc_remediation_result} }}"
+    aggregate: true
