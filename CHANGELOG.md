@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed — no document under `docs/` carries the handover-audit "unverified" banner any more
+
+- The 60 documents flagged by the handover audit of 2026-08-31 were each checked against the tree: **34 corrected** in place (paths, playbook and template names, endpoints, counts measured at the pinned policy commit, site detail replaced by placeholders; each carries `**Last reviewed:** 2026-12-15`, and 17 of them carry a "Not re-verified" note naming exactly what cannot be checked from this repository), **26 archived** to `docs/archive/` with a note saying what the document was, when it stopped being current and what replaces it, **0 deleted**. `docs/README.md` now lists every document and the archive, and its "most-asked-for" links point at current documents (the standard install, the RHPDS pointer, evidence immutability) instead of archived guides.
+
 ### Fixed — stored results: the policy's own counts, the IEC 62443 report, stored-facts profiles
 
 - **Generic framework store.** `generic_framework_assessment.yml` derived `passed`, `failed` and the percentage from the number of findings (`total_controls - violation_count`). The library fixes `total_controls` as a property of the standard and counts distinct failed controls, so a report with more findings than controls stored a negative passed count and percentage (306 findings over 55 controls: passed -251, percentage -456.4). It now stores the report's own `total_controls`, `passed_controls` and `failed_controls`, fails the job naming the framework and the missing field when the report does not state them, stores a null `compliance_percentage` as NULL (never 0), and gives a report with no percentage key the share of its applicable controls it says passed. The finding count stays the finding count (`violation_count`, `violations`).

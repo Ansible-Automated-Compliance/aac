@@ -697,7 +697,7 @@ Compliance Operator comparison if they run OpenShift.
 | 125 ComplianceCheckResults, Compliance Operator v1.9.1 | Measured from a live `ocp4-nerc-cip` scan, 2026-07-31, recorded in the comparison doc |
 | Aggregate score formula and its 0% behaviour | Read from `nerc_cip_main.rego`; the 0%-with-green-standards run is a recorded demo result |
 | Evidence-quality findings and their fix state | Measured against the lab evidence database, 2,744 rows |
-| AMI 2.0: 31 controls, 6 SG families, 3 frameworks, 3 utilities | Counted from `ami_2_0_assessment_scope.md` and the `ami.*` package declarations |
+| AMI 2.0: 31 controls, 6 SG families, 3 frameworks, 3 utilities | Counted from `docs/archive/ami_2_0_assessment_scope.md` and the `ami.*` package declarations |
 | AMI collection is live end-to-end | Read from `ami_compliance_per_utility.yml`: REST GET to the meter endpoint, three OPA POSTs, three PostgreSQL writes — no static input |
 | AMI endpoints are simulators, not production meters | `demos/ami_nerc/meter_simulator.py` — emulates DLMS/COSEM with AMI 2.0 security attributes |
 | Multi-framework evaluation from one fact collection | The same collected host facts are evaluated by CIS, STIG, NIST and CIP packages in the shared policy library |

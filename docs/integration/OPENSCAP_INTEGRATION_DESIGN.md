@@ -334,7 +334,7 @@ oscap-podman <image> xccdf eval --profile <profile> <datastream>
 - DISA CCI ↔ NIST 800-53 mapping — https://public.cyber.mil/stigs/cci/
 
 ## Appendix C — Related AAC docs
-- `docs/architecture/AAC_ARCHITECTURE_ASSESSMENT.md`
+- `docs/archive/AAC_ARCHITECTURE_ASSESSMENT.md` (archived 2026-12-15)
 - `docs/integration/AAP_OPA_INTEGRATION_GUIDE.md`
 - Rego policy currency audit & contract-drift findings (motivating content-drift context)
 
