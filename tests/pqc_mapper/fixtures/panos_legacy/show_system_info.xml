@@ -1,0 +1,2 @@
+<!-- FIXTURE WRITTEN FROM PALO ALTO NETWORKS DOCUMENTATION (pan-os-codegen object specifications, PAN-OS 11.1 CLI Quick Start, Quantum Security administration guide) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses; the secrets are placeholders. The IKEv2 pq-ppk, pq-kem and ake element names and the spelling of a KEM in an ake round are NOT confirmed by vendor documentation. -->
+<response status="success"><result><system><hostname>fw-fixture</hostname><model>PA-VM</model><sw-version>10.2.9</sw-version></system></result></response>

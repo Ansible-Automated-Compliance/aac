@@ -137,7 +137,11 @@ jobs:
           TEST_SUITE: ${{ matrix.test-suite }}
         run: |
           if [ -f "tests/$TEST_SUITE" ]; then
-            opa test policies/ --ignore ".github" --ignore converters "tests/$TEST_SUITE" --format json > "test-results-$TEST_SUITE.json" || true
+            # Same ignores as the run above. Without them this step also ran every
+            # test the library ships (its own CI runs those), six times over: about
+            # 10 minutes per job at pin 98c3291f and past the job timeout at 60e7cc9f,
+            # so all six jobs were cancelled although the suite had passed in seconds.
+            opa test policies/ --ignore ".github" --ignore converters --ignore "*_test.rego" --ignore "test_*.rego" "tests/$TEST_SUITE" --timeout 60s --format json > "test-results-$TEST_SUITE.json" || true
           fi
 
       - name: Upload test results

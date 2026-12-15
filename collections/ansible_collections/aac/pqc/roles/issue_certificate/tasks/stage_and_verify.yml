@@ -1,0 +1,102 @@
+---
+# What the provider returned is checked before any live file is touched:
+# certificates only, the chain verifies against the trust anchor, and the
+# certificate carries the public key of the key generated on this host.
+
+- name: Take the certificates the provider returned (certificates only)
+  ansible.builtin.set_fact:
+    _pqc_leaf_pem: "{{ (_pqc_issued.leaf | aac.pqc.pqc_pem_certificates)[0] }}"
+    _pqc_chain_pem: >-
+      {{ ((_pqc_issued.leaf | aac.pqc.pqc_pem_certificates)[1:]
+          + ((_pqc_issued.chain | aac.pqc.pqc_pem_certificates) if (_pqc_issued.chain | default('') | trim | length > 0) else []))
+         | unique | join('') }}
+
+- name: Write the issued certificate to the working directory
+  ansible.builtin.copy:
+    content: "{{ _pqc_leaf_pem }}"
+    dest: "{{ _pqc_work.path }}/leaf.pem"
+    mode: "0600"
+
+- name: Write the intermediates to the working directory
+  ansible.builtin.copy:
+    content: "{{ _pqc_chain_pem }}"
+    dest: "{{ _pqc_work.path }}/chain.pem"
+    mode: "0600"
+
+- name: Write the supplied trust anchor to the working directory
+  ansible.builtin.copy:
+    content: "{{ pqc_cert_trust_anchor_content | aac.pqc.pqc_pem_certificates | join('') }}"
+    dest: "{{ _pqc_work.path }}/anchor.pem"
+    mode: "0600"
+  when: pqc_cert_trust_anchor_content | length > 0
+
+- name: Verify the chain against the trust anchor
+  ansible.builtin.command:
+    argv: >-
+      {{ [pqc_cert_openssl_bin, 'verify', '-CAfile',
+          pqc_cert_trust_anchor_path if (pqc_cert_trust_anchor_path | length > 0) else (_pqc_work.path ~ '/anchor.pem')]
+         + (['-untrusted', _pqc_work.path ~ '/chain.pem'] if (_pqc_chain_pem | length > 0) else [])
+         + [_pqc_work.path ~ '/leaf.pem'] }}
+  changed_when: false
+
+- name: Read the public key of the key generated on this host
+  ansible.builtin.command:
+    argv: ["{{ pqc_cert_openssl_bin }}", "pkey", "-in", "{{ _pqc_key_new }}", "-pubout"]
+  register: _pqc_key_public
+  changed_when: false
+  no_log: true
+
+- name: Read the public key in the issued certificate
+  ansible.builtin.command:
+    argv: ["{{ pqc_cert_openssl_bin }}", "x509", "-in", "{{ _pqc_work.path }}/leaf.pem", "-noout", "-pubkey"]
+  register: _pqc_cert_public
+  changed_when: false
+
+- name: Stop when the certificate is not for this host's key
+  ansible.builtin.assert:
+    that:
+      - _pqc_key_public.stdout | trim | length > 0
+      - (_pqc_key_public.stdout | trim) == (_pqc_cert_public.stdout | trim)
+    fail_msg: "The certificate the provider returned does not carry the public key of the key generated on {{ inventory_hostname }}."
+    quiet: true
+
+- name: Read the issued certificate
+  ansible.builtin.command:
+    argv:
+      - "{{ pqc_cert_openssl_bin }}"
+      - x509
+      - -in
+      - "{{ _pqc_work.path }}/leaf.pem"
+      - -noout
+      - -serial
+      - -subject
+      - -issuer
+      - -enddate
+      - -fingerprint
+      - -sha256
+      - -nameopt
+      - RFC2253
+      - -text
+  register: _pqc_after_text
+  changed_when: false
+
+- name: Keep what was issued
+  ansible.builtin.set_fact:
+    _pqc_issued_summary: "{{ _pqc_after_text.stdout | aac.pqc.pqc_cert_summary }}"
+
+- name: Stage the certificate beside the live one
+  ansible.builtin.copy:
+    content: "{{ _pqc_leaf_pem ~ (_pqc_chain_pem if (pqc_cert_install_fullchain | bool) else '') }}"
+    dest: "{{ _pqc_cert_new }}"
+    owner: "{{ pqc_cert_owner }}"
+    group: "{{ pqc_cert_group }}"
+    mode: "{{ pqc_cert_mode }}"
+
+- name: Stage the intermediates beside the live chain file
+  ansible.builtin.copy:
+    content: "{{ _pqc_chain_pem }}"
+    dest: "{{ _pqc_chain_new }}"
+    owner: "{{ pqc_cert_owner }}"
+    group: "{{ pqc_cert_group }}"
+    mode: "{{ pqc_cert_mode }}"
+  when: pqc_cert_chain_path | length > 0

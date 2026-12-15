@@ -1,0 +1,43 @@
+---
+# Read-only. Opens TLS handshakes to the listener from the managed host and
+# sets _pqc_nx_measure: the group negotiated when only the first post-quantum
+# group is offered, and when only the first classical group is offered.
+
+- name: Offer the listener only the post-quantum group
+  ansible.builtin.command:
+    argv: "{{ _pqc_nx_s_client + ['-groups', _pqc_nx_groups.post_quantum[0]] }}"
+    stdin: ""
+  register: _pqc_nx_probe_pq
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Offer the listener only a classical group
+  ansible.builtin.command:
+    argv: "{{ _pqc_nx_s_client + ['-groups', _pqc_nx_groups.classical[0]] }}"
+    stdin: ""
+  register: _pqc_nx_probe_classical
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: _pqc_nx_groups.classical | length > 0
+
+- name: Note what the listener negotiated
+  ansible.builtin.set_fact:
+    _pqc_nx_measure:
+      listener: "{{ pqc_nginx_tls_verify_host }}:{{ pqc_nginx_tls_verify_port }}"
+      post_quantum_offered: "{{ _pqc_nx_groups.post_quantum[0] }}"
+      post_quantum_negotiated: >-
+        {{ ((_pqc_nx_probe_pq.stdout | default('')) ~ '\n' ~ (_pqc_nx_probe_pq.stderr | default('')))
+           | aac.pqc.pqc_tls_negotiated_group }}
+      classical_offered: "{{ _pqc_nx_groups.classical[0] | default('') }}"
+      classical_negotiated: >-
+        {{ ((_pqc_nx_probe_classical.stdout | default('')) ~ '\n' ~ (_pqc_nx_probe_classical.stderr | default('')))
+           | aac.pqc.pqc_tls_negotiated_group }}
+
+- name: Note whether the listener does what was asked
+  ansible.builtin.set_fact:
+    _pqc_nx_measure_ok: >-
+      {{ _pqc_nx_measure.post_quantum_negotiated | lower == _pqc_nx_measure.post_quantum_offered | lower
+         and (not (pqc_nginx_tls_keep_classical | bool)
+              or _pqc_nx_measure.classical_negotiated | lower == _pqc_nx_measure.classical_offered | lower) }}

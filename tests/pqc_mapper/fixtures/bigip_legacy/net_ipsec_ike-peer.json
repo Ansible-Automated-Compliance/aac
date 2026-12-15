@@ -1,0 +1,22 @@
+{
+  "_comment": "FIXTURE WRITTEN FROM F5 DOCUMENTATION (iControl REST API reference, BIG-IP 17.5.1 SSL administration manual) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses, no secrets.",
+  "kind": "tm:net:ipsec:ike-peer:ikepeercollectionstate",
+  "selfLink": "https://localhost/mgmt/tm/net/ipsec/ike-peer?ver=16.1.4",
+  "items": [
+    {
+      "name": "peer-branch",
+      "partition": "Common",
+      "fullPath": "/Common/peer-branch",
+      "version": [
+        "v1"
+      ],
+      "mode": "main",
+      "phase1AuthMethod": "rsa-signature",
+      "phase1EncryptAlgorithm": "3des",
+      "phase1HashAlgorithm": "sha1",
+      "phase1PerfectForwardSecrecy": "modp1024",
+      "prf": "sha256",
+      "remoteAddress": "192.0.2.20"
+    }
+  ]
+}

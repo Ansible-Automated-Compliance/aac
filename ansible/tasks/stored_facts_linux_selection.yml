@@ -1,0 +1,31 @@
+---
+# stored_facts_linux_selection.yml -- the profile and attestations for one CIS Linux
+# benchmark other than RHEL 9, for the stored-facts path (evaluate_stored_facts.yml).
+#
+# The library's CIS Linux modules no longer default the profile: no profile means
+# every recommendation is in scope, one "PROFILE NOT SELECTED" finding and a null
+# percentage. So each benchmark that is evaluated from stored facts gets a profile,
+# checked against the profile and attestation names the benchmark's own policy files
+# define (a different directory per OS, same check as the RHEL 9 one).
+#
+# Input:   sel_policy_name   the registry key (e.g. "CIS Ubuntu 22.04")
+#          sel_policy_subdir directory under policies/benchmarks/cis (e.g. ubuntu_22_04)
+#          cis_linux_profile, cis_linux_attestations
+#                            survey / extra vars, same names the other CIS Linux
+#                            playbooks use; default level1_server, no attestations
+# Output:  stored_linux_selections[sel_policy_name]  {profile, attest, attestation_records}
+#
+# Reuses cis_rhel9_profile_attest.yml, which reads the vocabulary from the directory in
+# cis_rhel9_policy_dir. That task also sets cis_rhel9_selection: the caller validates the
+# RHEL 9 selection AFTER this file so the RHEL 9 value is the one that remains.
+
+- name: "Validate the profile and attestations for {{ sel_policy_name }}"
+  ansible.builtin.include_tasks: cis_rhel9_profile_attest.yml
+  vars:
+    cis_rhel9_policy_dir: "{{ playbook_dir }}/../../policies/benchmarks/cis/{{ sel_policy_subdir }}"
+    cis_rhel9_profile: "{{ cis_linux_profile | default('level1_server', true) }}"
+    cis_rhel9_attestations: "{{ cis_linux_attestations | default({}, true) }}"
+
+- name: "Keep the selection for {{ sel_policy_name }}"
+  ansible.builtin.set_fact:
+    stored_linux_selections: "{{ (stored_linux_selections | default({})) | combine({sel_policy_name: cis_rhel9_selection}) }}"
