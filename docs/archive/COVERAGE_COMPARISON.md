@@ -1,14 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 320 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 > [!NOTE]
-> **2026-10-17:** the legacy `ansible/roles/gather_*` roles this document describes were removed
-> from the tree (no playbook called them). The same roles live in the `aac.cis_facts` collection
-> at `collections/ansible_collections/aac/cis_facts/roles/`; the production CIS path uses
-> `ansible/roles/aac_facts_collector` and `ansible/playbooks/cis_rhel9_assessment.yml`.
+> **Archived 2026-12-15.** An October 2025 comparison of AAC's CIS RHEL 9 coverage (then 90 of 338 v2.0.0 controls, six gatherer roles) with the Ansible Lockdown RHEL9-CIS remediation role, with a roadmap to close the gap. It stopped being current when the gap closed: the library implements CIS RHEL 9 v3.0.0 with all 352 recommendations (`policies/benchmarks/cis/rhel_9/`, CHANGELOG "CIS RHEL 9 assessments follow the library's CIS v3.0.0 rebuild"), facts are collected by `ansible/tasks/collect_linux_compliance_facts.yml` and the `aac.host_facts` collection (the legacy `ansible/roles/gather_*` roles were removed 2026-10-17), and the files and commands it names (`collect-cis-facts-with-roles.yml`, `facts-repo/`, `policies/cis_benchmarks/`) are not in this repository. AAC with AAP covers the whole cycle (scan by fact gathering, evaluate in OPA, remediate through AAP job templates and Event-Driven Ansible, validate, report); the "assessment only" position below is the 2025 one.
+> Current replacement: [CIS RHEL 9 data flow](../architecture/cis_rhel9_data_flow.md) and [CIS RHEL 9 Compliance Assessment - Quick Start Guide](../frameworks/CIS_ASSESSMENT_QUICKSTART.md).
 
 # CIS RHEL 9 Coverage Comparison: Our Implementation vs Ansible Lockdown
 
