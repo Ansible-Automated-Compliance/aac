@@ -96,14 +96,19 @@ $PY - <<'EOF'
 import json, sys, yaml
 sys.path.insert(0, 'tests/cis_mapper'); import render_mapper as rm
 build = next(t for t in yaml.safe_load(open('ansible/tasks/cis_linux_build_opa_input.yml')) if t.get('name', '').startswith('Build CIS Linux OPA input'))
-json.dump(rm.render(build, json.load(open('tests/cis_mapper/fixtures/ubuntu2204_facts.fixture.json'))), open('/tmp/ubuntu_input.json', 'w'), default=str)
+sel = {'cis_selection': {'profile': 'level1_server', 'attest': {}, 'attestation_records': []}}  # what cis_linux_profile_attest.yml hands the mapper
+json.dump(rm.render(build, json.load(open('tests/cis_mapper/fixtures/ubuntu2204_facts.fixture.json')), sel), open('/tmp/ubuntu_input.json', 'w'), default=str)
 EOF
 opa eval -f pretty -d policies/benchmarks/cis/ubuntu_22_04/ -i /tmp/ubuntu_input.json \
     'object.filter(data.cis_ubuntu_22_04.main.compliance_report, {"total_controls","passed_controls","failed_controls"})'
 ```
 
-Expected at library `98c3291f` (level1_server): 246 controls, 117 passed, 129
-failed, of which 36 are evidence missing. Those 36 are what the container
+Expected at the product pin `847596d7` (level1_server, OPA 1.10.0, measured
+2026-12-15): 246 controls, 118 passed, 128 failed, of which 35 are evidence
+missing and 14 not attested (at library `98c3291f`: 117 / 129, 36 evidence
+missing). The library no longer defaults the profile: rendered without the
+selection the report says `profile: unrecognised` and counts all 306
+recommendations. The evidence-missing ones are what the container
 cannot show (no kernel module tree, no mounts, no `/boot/grub/grub.cfg` mode,
 no local filesystem to sweep) plus 2.4.1.7. On a real Ubuntu 22.04 host
 (2026-11-19) the same code gave 140 passed, 106 failed and one evidence missing:
