@@ -1,15 +1,12 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_logging_config
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
-Gathers comprehensive logging and audit configuration for CIS RHEL 9 compliance validation.
+> **Not re-verified (2026-12-15):** the run time under "Performance Considerations" and the values in "Example Output" come from a live host and were not repeated (the layout of the output was matched to the summary task); "Remediation Examples" and the "Logging Architecture Decision Tree" describe rsyslog, journald and logrotate on a RHEL 9 host, not this role. Everything else was checked against the role on that date.
+
+Gathers comprehensive logging and audit configuration for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection.
 
 ## Description
 
@@ -25,7 +22,8 @@ This role performs extensive logging configuration analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges
 
 ## Role Variables
@@ -56,18 +54,21 @@ expected_log_permissions:
     owner: root
     group: root
 
-# Critical journald settings (CIS 4.2.2.x)
+# Critical journald settings (CIS 4.2.2.x). Defined, not read by the tasks:
+# the role compares Storage, Compress and ForwardToSyslog with these same
+# values directly.
 required_journald_settings:
   Storage: persistent
   Compress: "yes"
   ForwardToSyslog: "yes"
 
-# Critical rsyslog settings
+# Critical rsyslog settings (defined, not read by the tasks)
 required_rsyslog_modules:
   - imjournal
   - imuxsock
 
-# Remote logging configuration
+# Remote logging configuration (defined, not read by the tasks: the role
+# reports every forwarding directive it finds, whatever the host)
 remote_log_host: ""  # Set if remote logging is required
 remote_log_port: 514
 
@@ -75,6 +76,12 @@ remote_log_port: 514
 log_directories:
   - /var/log
   - /var/log/audit
+
+# Expected service states (defined, not read by the tasks)
+journald_service_expected_state: active
+journald_service_expected_enabled: true
+rsyslog_service_expected_state: active
+rsyslog_service_expected_enabled: true
 ```
 
 ## Dependencies
@@ -89,7 +96,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_logging_config
+    - aac.host_facts.gather_logging_config
 
 - name: Display logging issues
   hosts: rhel9_servers
@@ -140,7 +147,7 @@ host_logging_facts:
     remote_logging_d_configs:
       - file: /etc/rsyslog.d/remote.conf
         config: "*.* @@backup-log.example.com:514"
-    compliant: true
+    compliant: true                   # installed, active, enabled and file_create_mode 0640 or 0600
 
   journald:
     config:
@@ -181,6 +188,7 @@ host_logging_facts:
         expected_mode: "0640"
         mode_compliant: false
         fully_compliant: false
+      # a file that does not exist: file, exists: false, fully_compliant: false
     all_compliant: false
     files_with_issues_count: 1
 
@@ -205,14 +213,14 @@ host_logging_facts:
         mode: "0666"
         owner: root
         group: root
-        issue: world or group writable
+        issue: world-accessible or group-writable
     count: 1
     has_issues: true
 
   logrotate:
     installed: true
     config_summary:
-      raw_config: 42
+      raw_config: 42                  # number of lines in /etc/logrotate.conf
       rotate_configured: true
       schedule_configured: true
 
@@ -231,7 +239,7 @@ host_logging_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the earlier edition of the benchmark the role was written against (logging as section 4.2). The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where system logging is section 6.1 (`policies/benchmarks/cis/rhel_9/logging_validation.rego`).
 
 **Section 4.2.1.x - Configure rsyslog (7 controls):**
 - **4.2.1.1**: whether the rsyslog package is installed (rpm query)
@@ -249,32 +257,34 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - **4.2.2.4**: the ForwardToSyslog value in journald.conf, read the opposite way to 4.2.1.3 (which of the two applies depends on the site's logging strategy)
 
 **Section 4.2.3 - Log file permissions (1 control):**
-- **4.2.3**: owner, group and mode of the critical log files and of the log directories, plus any file under /var/log whose mode is looser than the configured limit
+- **4.2.3**: owner, group and mode of the critical log files and of the log directories, plus any `*.log` file under /var/log that grants any permission to others or write permission to the group
 
-**Additional Log Security Controls (~5 controls):**
+**Additional Log Security Controls (5 further items, not numbered controls):**
 - Log directory permissions
 - Excessive permission detection
 - Logrotate installation and configuration
 - Remote logging validation
 - Log file ownership verification
 
-**Total: ~17 controls**
+**Total: 12 numbered controls** (7 + 4 + 1), plus the five further items
 
 ## Usage with OPA
 
-The facts collected by this role can be fed directly into OPA for policy evaluation:
+The facts collected by this role can be posted to OPA for policy evaluation. Set `opa_url` to your OPA service and `logging_policy_path` to a policy written for this dictionary; do not hard-code the address:
 
 ```yaml
-- name: Evaluate logging compliance with OPA
-  uri:
-    url: "http://localhost:8181/v1/data/cis/rhel9/section_4/logging"
+- name: Evaluate logging facts with OPA
+  ansible.builtin.uri:
+    url: "{{ opa_url }}/v1/data/{{ logging_policy_path }}"
     method: POST
     body_format: json
     body:
       input: "{{ host_logging_facts }}"
-    return_content: yes
+    return_content: true
   register: opa_logging_result
 ```
+
+The matching CIS RHEL 9 module in the pinned Rego library (package `cis_rhel9.logging`, `policies/benchmarks/cis/rhel_9/logging_validation.rego`) reads a different input document (`input.rsyslog`, `input.journald`, `input.log_file_permissions`, `input.services`, `input.packages`), so it does not evaluate this dictionary as posted above; map the facts into that document first, or evaluate them with a policy of your own.
 
 ## Security Checks Performed
 
@@ -393,8 +403,8 @@ MaxRetentionSec=31536000  # 1 year
 - Find all `.log` files in `/var/log` recursively
 - Check each file's permissions
 - Flag files with:
-  - World-writable (others can write)
-  - Group-writable (unless explicitly approved)
+  - Any permission for others (read, write or execute)
+  - Group-writable
 
 **Common Issues:**
 - Application logs created with overly permissive defaults
@@ -403,7 +413,7 @@ MaxRetentionSec=31536000  # 1 year
 
 ### 8. Logrotate Configuration
 
-**Configuration:** `/etc/logrotate.conf` and `/etc/logrotate.d/*.conf`
+**Configuration:** `/etc/logrotate.conf` and `/etc/logrotate.d/*.conf` (the role reads `/etc/logrotate.conf` only, and reports whether it holds a `rotate` directive and a daily, weekly or monthly schedule)
 
 **Why Important:**
 - Prevents log partitions from filling up

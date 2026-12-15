@@ -1,19 +1,15 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: none specific — unreviewed for 320 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_ssh_config
 
-Gathers comprehensive SSH server configuration facts for CIS RHEL 9 compliance validation.
+**Last reviewed:** 2026-12-15
+
+Gathers comprehensive SSH server configuration facts for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection; the role only gathers, it holds no policy logic.
 
 ## Description
 
 This role collects detailed SSH configuration information including:
 - SSH package installation status
 - SSH service status (enabled/running)
-- Complete sshd_config parameter parsing
+- Complete sshd_config parameter parsing (the file named in `sshd_config_file`; keywords are stored in lower case)
 - SSH host key file permissions (public and private)
 - Cipher suite analysis (weak vs strong)
 - MAC algorithm analysis
@@ -23,16 +19,26 @@ This role collects detailed SSH configuration information including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
 - Root or sudo privileges
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 
 ## Role Variables
 
-See `defaults/main.yml` for configurable weak/strong algorithm lists.
+Defaults (see `defaults/main.yml` for the full lists):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `sshd_config_file` | `/etc/ssh/sshd_config` | Configuration file that is read and parsed |
+| `ssh_host_keys_dir` | `/etc/ssh` | Directory searched for `ssh_host_*_key*` files |
+| `weak_ciphers` | 10 entries (CBC ciphers, arcfour) | Ciphers reported in `ciphers.weak_found` |
+| `weak_macs` | 14 entries (MD5, SHA-1, RIPEMD-160, UMAC) | MACs reported in `macs.weak_found` |
+| `weak_kex` | 3 entries (SHA-1 Diffie-Hellman groups) | Key exchange algorithms reported in `kex_algorithms.weak_found` |
+| `recommended_ciphers`, `recommended_macs`, `recommended_kex` | 6, 4 and 6 entries | Reference lists; defined, not read by the tasks |
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the earlier edition of the benchmark the role was written against (SSH server as section 5.2). The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where the SSH server is section 5.1 (`policies/benchmarks/cis/rhel_9/ssh_validation.rego`).
 
 - **5.2.1**: owner, group and mode of the sshd_config file
 - **5.2.2**: owner, group and mode of each private host key file found under the host key directory
@@ -66,7 +72,7 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
   hosts: all
   become: yes
   roles:
-    - gather_ssh_config
+    - aac.host_facts.gather_ssh_config
 
 - name: Display SSH security status
   hosts: all
@@ -82,6 +88,55 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 ## Facts Generated
 
 This role sets the `host_ssh_facts` variable with comprehensive SSH configuration data.
+
+### Structure:
+
+```yaml
+host_ssh_facts:
+  package_installed: true/false          # rpm -q openssh-server
+  service_enabled: "enabled" | "disabled" | "unknown"   # "N/A" when the package is not installed
+  service_running: "active" | "inactive" | "unknown"    # "N/A" when the package is not installed
+  config_file:
+    path: "/etc/ssh/sshd_config"
+    owner: "root"
+    group: "root"
+    mode: "0600"
+    permissions_octal: "600"
+  ssh_config:                            # every keyword set in the file, lower-cased
+    permitrootlogin: "no"
+    # ...
+  ssh_host_keys:
+    - path: "/etc/ssh/ssh_host_ed25519_key"
+      private: true/false
+      owner: "root"
+      group: "ssh_keys"
+      mode: "0640"
+      permissions_octal: "640"
+  ciphers:
+    configured: []                       # the Ciphers list, empty when not set in the file
+    weak_found: []
+    using_weak: true/false
+  macs:            { configured: [], weak_found: [], using_weak: true/false }
+  kex_algorithms:  { configured: [], weak_found: [], using_weak: true/false }
+  security_checks:                       # value from the file, or "not set"
+    permit_root_login: "no"
+    password_authentication: "not set"
+    permit_empty_passwords: "no"
+    x11_forwarding: "no"
+    use_pam: "yes"
+    log_level: "INFO"
+    max_auth_tries: "4"
+    client_alive_interval: "15"
+    client_alive_count_max: "3"
+    login_grace_time: "60"
+    banner: "/etc/issue.net"
+    hostbased_authentication: "no"
+    ignore_rhosts: "yes"
+    permit_user_environment: "no"
+    max_sessions: "10"
+    max_startups: "10:30:60"
+  collection_timestamp: "2025-10-15T12:34:56Z"
+```
 
 ## License
 

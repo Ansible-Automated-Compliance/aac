@@ -1,12 +1,10 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_firewalld_detailed
 
-Gathers comprehensive firewalld configuration facts for CIS RHEL 9 compliance validation.
+**Last reviewed:** 2026-12-15
+
+> **Not re-verified (2026-12-15):** the run times under "Performance Considerations" and the values in "Example Output" come from a live host and were not repeated (the layout of the output was matched to the summary task). Everything else was checked against the role on that date.
+
+Gathers comprehensive firewalld configuration facts for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection.
 
 ## Description
 
@@ -26,7 +24,8 @@ This role performs extensive firewalld configuration analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges
 - Firewalld installed (role handles gracefully if not installed)
 
@@ -35,7 +34,8 @@ This role performs extensive firewalld configuration analysis including:
 Available variables with defaults (see `defaults/main.yml`):
 
 ```yaml
-# Expected firewall backend
+# Expected firewall backend (defined, not read by the tasks: the backend
+# read from /etc/firewalld/firewalld.conf is compared with "nftables")
 expected_backend: "nftables"
 
 # Allowed essential services (CIS recommended)
@@ -53,14 +53,21 @@ potentially_dangerous_services:
   - samba
   - nfs
   - rpc-bind
+  - mountd
   - mysql
   - postgresql
   - vnc-server
+  - x11
 
 # Conflicting firewall packages
 conflicting_packages:
   - iptables-services
   - nftables
+
+# Defined, not read by the tasks
+check_service_masking: true
+require_default_zone: true
+check_panic_mode: true
 ```
 
 ## Dependencies
@@ -75,7 +82,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_firewalld_detailed
+    - aac.host_facts.gather_firewalld_detailed
 
 - name: Display firewall issues
   hosts: rhel9_servers
@@ -107,7 +114,7 @@ host_firewalld_facts:
   package_installed: true
   service_enabled: "enabled"
   service_running: "active"
-  service_state: "running"
+  service_state: "running"           # the three service values are "N/A" when firewalld is not installed
 
   conflicting_packages:
     installed: ["iptables-services"]  # Should be empty
@@ -116,7 +123,7 @@ host_firewalld_facts:
   configuration:
     default_zone: "public"
     default_zone_set: true
-    backend: "nftables"
+    backend: "nftables"               # FirewallBackend= in /etc/firewalld/firewalld.conf; "not_configured" when the file is absent
     backend_is_nftables: true
     panic_mode: false
     lockdown_mode: false
@@ -183,7 +190,7 @@ host_firewalld_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the earlier edition of the benchmark the role was written against (firewall as section 3.5.1). The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where the host-based firewall is section 4 (`policies/benchmarks/cis/rhel_9/network_validation.rego`).
 
 **Section 3.5.1.x - Firewall Configuration:**
 - **3.5.1.1**: whether the firewalld package is installed (rpm query)
@@ -194,23 +201,25 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - **3.5.1.6**: the zone each network interface is assigned to, with interfaces that have no zone listed as unassigned
 - **3.5.1.7**: the services enabled in every zone, with services on the role's potentially-dangerous list flagged
 
-**Total: 7 controls** (Note: CIS has 7 firewall controls, we gather facts for 6 main ones)
+**Total: 7 controls**
 
 ## Usage with OPA
 
-The facts collected by this role can be fed directly into OPA for policy evaluation:
+The facts collected by this role can be posted to OPA for policy evaluation. Set `opa_url` to your OPA service and `firewall_policy_path` to a policy written for this dictionary; do not hard-code the address:
 
 ```yaml
-- name: Evaluate firewall compliance with OPA
-  uri:
-    url: "http://localhost:8181/v1/data/cis/rhel9/section_3/firewall"
+- name: Evaluate firewall facts with OPA
+  ansible.builtin.uri:
+    url: "{{ opa_url }}/v1/data/{{ firewall_policy_path }}"
     method: POST
     body_format: json
     body:
       input: "{{ host_firewalld_facts }}"
-    return_content: yes
+    return_content: true
   register: opa_firewall_result
 ```
+
+The matching CIS RHEL 9 module in the pinned Rego library (package `cis_rhel9.network`, `policies/benchmarks/cis/rhel_9/network_validation.rego`) reads a different input document (`input.firewall`, `input.sysctl_parameters`, `input.packages`, `input.services`), so it does not evaluate this dictionary as posted above; map the facts into that document first, or evaluate them with a policy of your own.
 
 ## Security Checks Performed
 
@@ -254,8 +263,8 @@ The facts collected by this role can be fed directly into OPA for policy evaluat
 - Lockdown mode (prevents runtime changes)
 
 ### 7. Backend Configuration
-- Validates firewall backend (should be nftables on RHEL 9)
-- Ensures proper backend configuration
+- Reads the firewall backend from `/etc/firewalld/firewalld.conf`
+- Reports whether it is `nftables`
 
 ## Common Issues Detected
 
