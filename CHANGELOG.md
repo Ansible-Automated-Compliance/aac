@@ -9,7 +9,7 @@
 - **RSA key transport.** A listener that negotiates a suite with no key-exchange part below TLS 1.3 is still reported as `RSA` key establishment (from the suite line), not as unprobed.
 - **CSWP 39 attestations reach the policy.** `pqc_attestations.cswp39` (the two scope flags and `practices`) is forwarded as `input.pqc.cswp39`; it was never sent, so the report's `crypto_agility_cswp39` section said nothing was attested whatever the site declared. The block is in `pqc_attestations.yml.example`.
 - `sntrup761x25519` is described with the class module v1.2 gives it (`hybrid_non_nist`; it fails the approved-only control under the federal and nss profiles).
-- **Open.** Twelve tests that read the RHEL 10 capture (`tests/pqc_mapper/captured/linux_rhel10.txt`) fail: the capture holds a listed port that refused the handshake, which #102 expected as a row named `unknown` and which is now an incomplete collection. The expectations are left for a maintainer to decide.
+- **The RHEL 10 capture is tested as what it is.** `tests/pqc_mapper/captured/linux_rhel10.txt` holds a listed port (9443) that refused the handshake. #102 expected that as a row named `unknown`; under the fail-closed rule it makes the collection incomplete. The capture, unchanged, is now the test of exactly that (`collector_ok` false, no inventory, report not compliant). The row-level tests read a set derived in the test from the same file with that listener's two lines removed, and a test holds the derived set to that difference only. A fresh capture in which every listed port is readable is still to be taken.
 
 ### Added — PQC remediation: a replacement certificate issued by the site's CA
 

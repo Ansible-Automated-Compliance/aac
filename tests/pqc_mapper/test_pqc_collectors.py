@@ -613,8 +613,25 @@ def _linux_raw(name):
     return text[1:]
 
 
-def _linux(name):
+# The RHEL 10 capture has one listed listener the collector could not read: 9443 offers only RSA key
+# transport, which RHEL 10's DEFAULT policy refuses, so no handshake completed and no suite came back.
+# A listed port that was not read makes the WHOLE collection incomplete (fail closed): the mapper files
+# no inventory from it and the policy reports the host as not assessed. The capture is kept exactly as
+# taken and tested as that below (_linux_as_captured). The row-level tests need a complete collection,
+# so they read a DERIVED set: the same capture with that listener's two lines taken out. Derived here,
+# in code, from the captured file, so the two cannot drift; it is not a second capture. A fresh RHEL 10
+# capture in which every listed port is readable replaces this when one is taken.
+UNREAD_LISTENER = {"linux_rhel10": ("tls|9443|", "tls13|tls:9443|")}
+
+
+def _linux_as_captured(name):
     return lines_for(_linux_raw(name), "linux")
+
+
+def _linux(name):
+    unread = UNREAD_LISTENER.get(name)
+    raw = _linux_raw(name)
+    return lines_for([l for l in raw if not (unread and l.startswith(unread))], "linux")
 
 
 def test_linux_parser_copies_every_other_line_unchanged_and_in_order():
@@ -658,12 +675,28 @@ def test_linux_rsa_key_transport_names_the_tls_row():
     assert "tls|443|unknown|TLSv1.3|no" in out and "tls|444|unknown|unknown|no" in out
 
 
-def test_linux_listener_that_refused_the_handshake_keeps_its_unknown_row():
-    # RHEL 10's DEFAULT policy does not offer RSA key transport, so the 9443 listener gave no suite
-    lines = _linux("linux_rhel10")
+def test_linux_listener_that_refused_the_handshake_makes_the_collection_incomplete(tmp_path):
+    # RHEL 10's DEFAULT policy does not offer RSA key transport, so the 9443 listener gave no suite.
+    # The capture says so in the collector's older spelling; the mapper reads it as "not read", never as a row.
+    assert "tls|9443|unknown|unknown|no" in _linux_raw("linux_rhel10")
+    lines = _linux_as_captured("linux_rhel10")
     assert "tls|9443|unknown|unknown|no" in lines and "tls13|tls:9443|unknown" in lines
     assert not any(l.startswith("alg|tls:9443|") for l in lines)
-    assert "tls|8443|X25519MLKEM768|TLSv1.3|negotiated" in lines
+    assert "tls|8443|X25519MLKEM768|TLSv1.3|negotiated" in lines     # what was read is still there
+    out = _render(lines, _attested("federal"), host="web-01")
+    assert out["system_info"]["collector_ok"] is False
+    assert out["system_info"]["collector_incomplete"] == ["tls_unprobed|9443"]
+    assert out["pqc"]["crypto_inventory"] == []                       # no inventory from partial evidence
+    report = _evaluate(out, tmp_path)
+    assert report["compliant"] is False
+
+
+def test_the_derived_rhel10_set_is_the_capture_minus_the_unread_listener_only():
+    raw = _linux_raw("linux_rhel10")
+    dropped = [l for l in raw if l.startswith(UNREAD_LISTENER["linux_rhel10"])]
+    assert dropped == ["tls|9443|unknown|unknown|no", "tls13|tls:9443|unknown"]
+    assert _linux("linux_rhel10") == lines_for([l for l in raw if l not in dropped], "linux")
+    assert "end:ok" in _linux("linux_rhel10") and UNREAD_LISTENER.keys() == {"linux_rhel10"}
 
 
 @pytest.mark.parametrize("name,rows", [
@@ -710,7 +743,7 @@ def test_linux_rows_reach_the_mapper_with_protocol_and_asset(fixture):
     assert out["pqc"]["federal"]["tls_1_3_supported"] is False        # 443 is TLS 1.2 only: measured
 
 
-@pytest.mark.parametrize("fixture,unrecognised", [("linux_rhel9", []), ("linux_rhel10", ["unknown"])])
+@pytest.mark.parametrize("fixture,unrecognised", [("linux_rhel9", []), ("linux_rhel10", [])])
 def test_policy_classifies_the_captured_linux_names(fixture, unrecognised, tmp_path):
     opa_input = _render(_linux(fixture), _attested("federal"), host="web-01")
     report = _evaluate(opa_input, tmp_path)

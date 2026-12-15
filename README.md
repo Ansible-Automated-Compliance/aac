@@ -13,7 +13,7 @@
 [![OPA](https://img.shields.io/badge/OPA-Rego_v1-green.svg)](https://www.openpolicyagent.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue.svg)](https://www.postgresql.org/)
 [![Frameworks](https://img.shields.io/badge/Frameworks-100+-orange.svg)](#compliance-frameworks)
-[![Policies](https://img.shields.io/badge/Rego_Policies-1083-brightgreen.svg)](https://github.com/ynotbhatc/rego_policy_libraries)
+[![Policies](https://img.shields.io/badge/Rego_Policies-1%2C200%2B-brightgreen.svg)](https://github.com/ynotbhatc/rego_policy_libraries)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **Repository:** [https://github.com/ansible-automated-compliance/aac](https://github.com/ansible-automated-compliance/aac)
