@@ -19,10 +19,12 @@
 #
 # The replies are parsed on the controller by aac.pqc.pqc_collector_lines('bigip')
 # (collections/ansible_collections/aac/pqc): renames to the policy's spellings
-# only, never a judgement. An endpoint the device does not return becomes
-# missing_cmd|GET /mgmt/tm/<endpoint>; the lines end in end:ok only when at least
-# one endpoint answered. Without end:ok the mapper emits NO crypto_inventory and
-# the playbook refuses to store.
+# only, never a judgement. An endpoint the device does not return with HTTP 200
+# (401 or 403 for an account that may not read it, 404, an error) becomes
+# missing_cmd|GET /mgmt/tm/<endpoint>, and the mapper marks the collection
+# incomplete: the playbook refuses to evaluate or store the device. The lines
+# end in end:ok only when at least one endpoint answered; without end:ok the
+# mapper emits NO crypto_inventory.
 #
 # Needs: bigip_user and bigip_password from an AAP credential (a custom credential
 # type that injects them as extra vars) or from vault-encrypted inventory

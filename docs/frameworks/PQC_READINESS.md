@@ -1,6 +1,6 @@
 # PQC Readiness — what is collected, what is attested, what the policy decides
 
-**Version:** v1.3
+**Version:** v1.4
 **Date:** 2026-12-14
 **Authors:** Tim Coulter · Claude (Anthropic)
 
@@ -107,10 +107,10 @@ certificate body or key material leaves the host.
 |---|---|---|
 | `cert\|path\|alg\|bits\|curve\|sigalg` | every `*.crt` / `*.pem` in `/etc/pki/tls/certs` and `pqc_extra_cert_dirs`, through `openssl x509 -text` | one `signature` row (`RSA-2048`, `ECDSA-P-256`, `DSA-1024`, `ED25519`, `ML-DSA-65`, …) and one `hashing` row for the signature hash (`SHA-256`, `SHA-1`, `MD5`) |
 | `sshkey\|path\|type\|bits` | `/etc/ssh/ssh_host_*_key.pub` through `ssh-keygen -lf` | one `signature` row (`RSA-3072`, `ECDSA-P256`, `ED25519`) |
-| `sshkey\|file\|type\|bits` (authorized keys) | each user's `authorized_keys` file, at the paths sshd's `AuthorizedKeysFile` setting names, through `ssh-keygen -lf` | one `signature` row per distinct key type and size in the file, on asset `<host>:<file>`. These are the keys that can log in to the host; only type and size are kept. The file belongs to its user and the collector runs as root, so each file is read with that user's privileges (`runuser`), up to 1 MB and for 10 seconds at most; a file that cannot be read that way, or holds no key, is a collector note |
+| `sshkey\|file\|type\|bits` (authorized keys) | each user's `authorized_keys` file, at the paths sshd's `AuthorizedKeysFile` setting names, through `ssh-keygen -lf` | one `signature` row per distinct key type and size in the file, on asset `<host>:<file>`. These are the keys that can log in to the host; only type and size are kept. The file belongs to its user and the collector runs as root, so each file is read with that user's privileges (`runuser`), up to 1 MB and for 10 seconds at most, and what was read is then given to `ssh-keygen -lf -`, also as that user. A file that was read and holds no key is a collector note (`sshkey\|file\|unparsable`). A file that was not read (the read failed or timed out, it is larger than 1 MB, `ssh-keygen` did not run) is `not_read\|authorized_keys\|file\|why` and makes the collection incomplete. Without `getent` the users cannot be listed: `missing_cmd\|getent` |
 | `cert\|nssdir#nickname\|…` | every certificate in an NSS database (`/etc/pki/nssdb`, `/etc/ipsec.d`, `/var/lib/ipsec/nss`, `/etc/httpd/alias`, `/etc/ipa/nssdb`, `/etc/dirsrv/slapd-*`, `pqc_extra_nss_db_dirs`), through `certutil -L`. Listing certificates needs no password | the same two rows as a certificate file, on asset `<host>:<directory>#<nickname>` |
 | `cert\|keystore#n\|…` | Java and PKCS#12 key stores under `pqc_keystore_dirs` (default `/etc /opt /srv /usr/local`; files named `*.jks *.jceks *.p12 *.pfx *.keystore *.truststore`): every certificate, read with `openssl pkcs12` (then again with the legacy provider, for stores written with RC2 or 3DES) and then `keytool -list -rfc`. Each store is first read **without a password**: a JKS store lists without one, a PKCS#12 store usually does not. A store that stays closed is tried with the password in `pqc_keystore_passwords`, when one is set for its path or for `*` | the same two rows, on asset `<host>:<file>#<n>` (n = position in the store) |
-| `not_read\|kind\|path\|why` | an NSS database or key store that exists and could not be read (password needed, `certutil` or `keytool` not installed) | a collector note in the stored evidence, so the store is on record as not assessed. The empty system database that ships with the `nss` package gives no note. No password is sent to a host unless `pqc_keystore_passwords` is set (see below) |
+| `not_read\|nss\|…`, `not_read\|keystore\|…` | an NSS database or key store that exists and could not be read (password needed, `certutil` or `keytool` not installed) | a collector note in the stored evidence, so the store is on record as not assessed. The empty system database that ships with the `nss` package gives no note. No password is sent to a host unless `pqc_keystore_passwords` is set (see below) |
 | `kex\|alg` | sshd's effective list, `sshd -T` → `kexalgorithms` | one `key_establishment` row per algorithm on asset `<host>:sshd`; `diffie-hellman-group*` is renamed `DH-group*` so the policy's finite-field DH prefix matches |
 | `tls\|port\|group\|protocol` | for each port in `pqc_tls_probe_ports` that is listening, and for every other listening TCP port that answers a TLS handshake (discovery, below), the group `openssl s_client` negotiates with the listener: the curve from the `Server Temp Key` / `Peer Temp Key` line (OpenSSL 3.5 renamed it), or the `Negotiated TLS1.3 group` line for a KEM-based group | one `key_establishment` row on asset `<host>:tls:<port>` (`X25519`, `X25519MLKEM768`, `prime256v1`, `ffdhe2048`) |
 | `sshcfg\|list\|alg` | sshd's effective `ciphers`, `macs` and `hostkeyalgorithms` lists, from the same `sshd -T` output | one row per algorithm, as on Windows: ciphers as `symmetric` on `<host>:ssh:encryption`, MACs as `hashing` on `<host>:ssh:mac`, host-key algorithms as `signature` on `<host>:ssh:hostkey_algorithms`. These are the lists sshd would negotiate from, so a host-key algorithm row says the algorithm is accepted, not that a key of that type exists (the `sshkey` rows say that) |
@@ -183,6 +183,11 @@ certificate is identified by its store path and thumbprint.
 A suite's authentication part (`_RSA_`, `_ECDSA_`) is not a row: the key that signs is the
 certificate's, and the certificate rows carry it with its size.
 
+A cmdlet that is not there (`Get-TlsEccCurve`, or `ssh-keygen.exe` beside an installed `sshd.exe`)
+is `missing_cmd|<name>` and makes the collection incomplete: the playbook refuses the host. OpenSSH
+that is not installed is not a gap: the collector checks the registered service and the system
+directory and says so (`info|openssh_server|not installed`).
+
 ## What the collector reads on a Cisco IOS / IOS-XE device
 
 Show commands only; the list is fixed in the task file and nothing enters configuration mode.
@@ -202,7 +207,16 @@ The renames are spelling only. IKE group numbers follow the IANA IKEv2 Transform
 a number that is not in it is emitted as printed (`group99`), which the policy reports as
 unrecognised, with a collector note. A size the device did not print is never filled in:
 `esp-aes` with no key size is emitted as `AES` with an `unsized` note, and a suite hash printed as
-`sha2` produces a note and no row. A command the device refuses is recorded as `missing_cmd`; the
+`sha2` produces a note and no row. A command the device refuses is recorded as `missing_cmd` and
+makes the collection incomplete, so the playbook refuses the device. A refusal is any reply that is
+not the command's output: the CLI parser (`% Invalid input detected`, `% Incomplete command`,
+`% Ambiguous command`, `% Unknown command`), AAA command authorization or a parser view
+(`Command authorization failed.`, `% Authorization failed.`, `Command rejected`, `% Permission
+denied`), or another error reply (`% Error`, `% <facility> Error:`, `ERROR:`). The credential needs
+privilege 15 or a parser view that includes all seven commands. A switch image that has no IPsec
+genuinely has no IKE or IPsec commands; for such devices, and only for them, name those commands in
+`pqc_optional_commands` (`{ios: ['show crypto ikev2 proposal', 'show crypto isakmp policy', 'show
+crypto ipsec transform-set']}` in their group variables), and their refusal is then a note. The
 collector ends in `end:ok` when at least one command answered.
 
 ## What the collector reads on an F5 BIG-IP
@@ -235,9 +249,11 @@ output; not yet run against a BIG-IP.**
   and a collector note names it. The expansion is on the device (`tmsh show ltm cipher rule`);
   reading it is the next collector step. Until then, pair the device with `pqc_platform: endpoint`
   under a second inventory name to record what a virtual server negotiates.
-- **Fail closed.** An endpoint the device does not return is `missing_cmd|GET /mgmt/tm/<endpoint>`;
-  a cipher group or rule that is referenced and not in the reply is `not_read`. When no endpoint
-  answers, the playbook refuses to store a result.
+- **Fail closed.** An endpoint the device does not return with HTTP 200 (401 or 403 for an account
+  that may not read it, 404, an error) is `missing_cmd|GET /mgmt/tm/<endpoint>` and makes the
+  collection incomplete: the playbook refuses the device. Give the account a role that may read
+  every endpoint listed above (Auditor). A cipher group or rule that is referenced and not in the
+  reply is `not_read`, a note. When no endpoint answers, the playbook refuses to store a result.
 - **Credential.** `bigip_user` and `bigip_password`, injected by an AAP credential (a custom
   credential type with those two extra vars) or set in vault-encrypted inventory variables; an
   account that may read these objects (the Auditor role is the read-only one). The request task
@@ -288,7 +304,9 @@ documentation; not yet run against a firewall.**
   The parser copies algorithm names, object names and certificate public parts only; the request
   task runs with `no_log` and the raw reply is discarded once the lines are built.
 - **Fail closed.** When the running configuration is not returned, is not well-formed, or declares a
-  DTD, the playbook refuses to store a result.
+  DTD, the playbook refuses to store a result. `show system info` gives the software version and model
+  only (no inventory row), so when it is not returned that is a note: it is the one default entry
+  of `pqc_optional_commands` for PAN-OS (`{panos: []}` makes it decisive).
 - **Credential.** `panos_api_key`, injected by an AAP credential (the credential type the CIS PAN-OS
   assessment uses): the key of a read-only admin role that allows XML API operational requests.
 
@@ -318,10 +336,15 @@ pqc_endpoint_ssh_port: 22                                         # 0 (the defau
 | the same, after STARTTLS | a `port/protocol` entry: `smtp lmtp pop3 imap ftp xmpp xmpp-server irc nntp sieve ldap postgres mysql` | the same |
 | `kex`, `sshcfg\|ciphers/macs/hostkeyalgorithms` | the algorithm lists the SSH server sends in its key-exchange message, before any authentication | as on Linux: `<host>:sshd`, `<host>:ssh:encryption`, `<host>:ssh:mac`, `<host>:ssh:hostkey_algorithms` |
 | `sshkey\|ssh:<port>:hostkey:<type>` | `ssh-keyscan`: the type and size of each host key | one signature row per key |
-| `not_read\|endpoint\|<port>\|…` | a listed port that accepted no TCP connection from the execution environment | a collector note |
+| `not_read\|endpoint\|tls:<port>\|…`, `not_read\|endpoint\|ssh:<port>[:hostkey]\|…` | a listed port that was not read: no TCP connection from the execution environment, an SSH port that sent no key-exchange message, or no host key from `ssh-keyscan` | no row; the collection is incomplete |
 
-- **Fail closed.** When no listed port accepts a connection, the block ends in `end:unreachable` and
-  the playbook refuses to store a result.
+- **Fail closed.** A listed port that was not read makes the collection incomplete, as a Linux
+  listener that could not be read does: the playbook refuses the endpoint even when another listed
+  port answered. Make the port reachable from the execution environment, or take it out of
+  `pqc_endpoint_tls_ports` / `pqc_endpoint_ssh_port`. A tool the reader needs for a listed SSH port
+  (`ssh`, `ssh-keyscan`, `ssh-keygen`) that is not in the execution environment is a `missing_cmd`
+  and does the same. When no listed port accepts a connection, the block ends in `end:unreachable`
+  and the playbook refuses to store a result.
 - **What the target sees.** A few TLS handshakes per port, and for SSH one connection that asks for
   no authentication method as user `pqc-readiness-probe`, plus the `ssh-keyscan` connections. An
   SSH server logs these as connections closed before authentication.
@@ -971,7 +994,8 @@ new values. Source: the library's CHANGELOG entry of 2026-12-10.
 - OpenSSH's `sntrup761x25519-sha512` hybrid is quantum-resistant but not a NIST-approved algorithm,
   so module v1.2 gives it the class `hybrid_non_nist`, does not count it as post-quantum, and fails it on the approved-only control under the federal and nss profiles. Under NIST IR 8547 the migration
   target is `mlkem768x25519-sha256` (OpenSSH 9.9 and later), which does count as protected.
-- The inventory must be complete to be evaluated: the collector ran to `end:ok`, nothing was truncated, and every required section (certificates, SSH host keys, sshd key exchange, TLS listeners) was read. A missing `find`, `ssh-keygen`, `sshd` or `ss`, the certificate cap, an `sshd -T` that prints no key exchange, a listening TLS port whose group cannot be read (`tls_unprobed|<port>`) or an unreadable host key each make it incomplete: the job fails for that host and nothing is stored, because the policy cannot be told that one asset class is missing. The same holds for a discovered port that answers TLS and whose group cannot be read, and for any cap that was hit (`truncated|<tag>`), discovery's 40-port cap included. An `authorized_keys` file with no key `ssh-keygen` accepts and a key store that needs a password stay notes. The collectors other than the Linux one keep their own end marker as their rule for a command they could not run (a refused show command or an absent cmdlet is a note); a `truncated` line, an unparsable host key file or a `tls_unprobed` line makes any of them incomplete, so the endpoint reader is refused when a listed port accepted a connection and its group could not be read.
+- The inventory must be complete to be evaluated: the collector ran to `end:ok`, nothing was truncated, and every required section (certificates, SSH host keys, sshd key exchange, TLS listeners) was read. A missing `find`, `ssh-keygen`, `getent`, `sshd` or `ss`, the certificate cap, an `sshd -T` that prints no key exchange, a listening TLS port whose group cannot be read (`tls_unprobed|<port>`), an unreadable host key or an `authorized_keys` file that was not read (`not_read|authorized_keys`) each make it incomplete: the job fails for that host and nothing is stored, because the policy cannot be told that one asset class is missing. The same holds for a discovered port that answers TLS and whose group cannot be read, and for any cap that was hit (`truncated|<tag>`), discovery's 40-port cap included. An `authorized_keys` file that was read and holds no key `ssh-keygen` accepts, and a key store or NSS database that needs a password, stay notes.
+- **A command that did not run decides on every platform.** On Windows, Cisco IOS, F5 BIG-IP, PAN-OS, the endpoint reader and the CBOM and snapshot imports, `missing_cmd|<command>` (an absent cmdlet, a show command the device refused for any reason, a REST endpoint or XML API command that did not return HTTP 200, a tool the endpoint reader needs) makes the collection incomplete as on Linux, and so does a listed endpoint port that was not read. **Expect more hosts to fail the job** than before this rule was applied to them, wherever a credential is refused a command or a port is unreachable; the failure message names each command or port. Fix the cause (privilege, role, reachability, package). A feature that is genuinely absent is reported by the collector's own positive check (`info|openssh_server|not installed` on Windows), never by a refused command. The exceptions are named per platform in `pqc_optional_commands` (`{platform: [command, ...]}`, each site entry replaces that platform's default list): by default PAN-OS `show system info` (version and model only, no row) and, for the AAP control plane, `openssl` and `timeout` (without them every endpoint is already an `unreadable` row the policy fails). Name a command there only for a device that does not have the feature at all; the entry silences that command on every host the variable is set for, so set it in the group variables of those devices only.
 - A certificate file the host cannot parse is recorded in `system_info.collector_notes`
   and produces no inventory row; it is evidence missing, not a classification.
 - CBOM: the export was validated against the CycloneDX 1.6 JSON schema. The import was tested on

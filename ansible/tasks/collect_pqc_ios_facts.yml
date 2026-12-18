@@ -16,12 +16,18 @@
 # The device's text is parsed on the controller by
 # aac.pqc.pqc_collector_lines('ios') (collections/ansible_collections/aac/pqc):
 # renames to the policy's spellings only, never a judgement. A command the
-# device refuses becomes missing_cmd|<command>; the lines end in end:ok only
-# when at least one command answered. Without end:ok the mapper emits NO
-# crypto_inventory and the playbook refuses to store.
+# device refuses (the CLI parser, AAA command authorization, a parser view, an
+# error reply) becomes missing_cmd|<command>, and the mapper then marks the
+# collection incomplete: the playbook refuses to evaluate or store the device.
+# The lines end in end:ok only when at least one command answered; without
+# end:ok the mapper emits NO crypto_inventory.
 #
-# Each command is sent on its own so that one the platform does not have
-# (a switch image without IPsec, for example) does not cost the others.
+# Each command is sent on its own so that one refusal does not stop the others:
+# the failure names every command that was refused, not only the first. A
+# device that genuinely lacks a
+# feature (a switch image without IPsec, for example) is named by the site:
+# pqc_optional_commands: {ios: [<those show commands>]} in that group's
+# variables (pqc_build_opa_input.yml explains the rule).
 #
 # Needs: connection ansible.netcommon.network_cli with ansible_network_os
 # cisco.ios.ios (inventory), a credential that may run these show commands

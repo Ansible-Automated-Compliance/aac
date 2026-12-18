@@ -75,9 +75,11 @@ no `openssl` command (`missing_cmd|openssl`, `end:skipped`).
 
 `captured/endpoint_rhel9.txt` is the endpoint collector's own shell block, run in one RHEL 9.8
 container against a second one over the container network (first line of the file says what was
-listening). Through the mapper and the policy at the pinned library commit, federal profile:
-44 inventory rows, 22 quantum-vulnerable, none unrecognised, one `not_read` note for the port
-nothing listened on.
+listening). As captured it holds one listed port nothing listened on (9999,
+`not_read|endpoint|tls:9999`), so the collection is incomplete and the playbook refuses it; a test
+holds exactly that. With that one line taken out (derived in the test, pinned to that difference),
+through the mapper and the policy at the pinned library commit, federal profile: 44 inventory rows,
+22 quantum-vulnerable, none unrecognised.
 
 ## Linux: sshd lists, authorised keys, NSS databases, key stores, TLS listeners
 

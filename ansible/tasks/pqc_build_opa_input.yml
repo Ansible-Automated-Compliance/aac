@@ -49,8 +49,8 @@
 # answered 401, 403, 404 or nothing. The collection is incomplete, as on Linux.
 # A refusal is not an absence: a collector that needs to say a feature is absent
 # says so with its own line from a positive check (info|openssh_server|not
-# installed on Windows, a listed port nothing listens on, which the Linux
-# collector does not probe), never with a missing command. The only exceptions
+# installed on Windows: no sshd.exe registered or in the system directory),
+# never with a missing command. The only exceptions
 # are named, per platform, in pqc_optional_commands ({platform: [command, ...]});
 # a missing_cmd for a command listed under this run's platform is a note. The
 # default list, entry by entry:
@@ -68,14 +68,16 @@
 # platform: `pqc_optional_commands: {ios: ['show crypto ikev2 proposal']}` for a
 # switch image that has no IPsec, `{panos: []}` to make the version read
 # decisive). Name only a command whose class the device genuinely does not have;
-# an entry silences that command on every host of that platform in scope.
+# an entry silences that command on every host the variable is set for.
 # The two settings meet like this: a missing_cmd is a note only when its command
 # is in the platform's pqc_optional_commands list, or when pqc_section_of_command
 # maps it only to sections that pqc_required_sections leaves out. Otherwise it
 # makes the collection incomplete.
 # Every other line above means the same on every platform: truncated,
-# tls_unprobed (the endpoint reader shares the Linux TLS probe) and an
-# unparsable host key file make the collection incomplete whoever printed them.
+# tls_unprobed (the endpoint reader shares the Linux TLS probe), an unparsable
+# host key file and not_read|authorized_keys make the collection incomplete
+# whoever printed them; not_read|endpoint does too, except on aap, whose reader
+# re-files it beside an `unreadable` row the policy fails.
 # Each collector keeps its own end marker for a read that did not happen at all:
 # Windows ends in end:partial when a Schannel or certificate store read threw,
 # IOS, BIG-IP and PAN-OS in end:skipped when nothing answered, the endpoint and

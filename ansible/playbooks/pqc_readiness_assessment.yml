@@ -340,12 +340,19 @@
           no key exchange. tls_unprobed|<port>: the listener's key-exchange group could not
           be read; fix the listener or remove the port from pqc_tls_probe_ports
           and attest it. unparsable|sshkey: the host key file could not be read.
-          Windows: did Get-TlsCipherSuite and the certificate store read run?
-          IOS: did the credential run any of the show commands?
-          BIG-IP: did the account read any /mgmt/tm endpoint? PAN-OS: did the API key return the
-          running configuration?
-          Endpoint: did any listed port accept a connection from the execution environment?
+          not_read|authorized_keys|<file>: that user's authorized_keys file could not be read as
+          the user, timed out or is over 1 MB; fix the file or its permissions.
+          Every platform: missing_cmd|<command> is a command that did not run, and the class it
+          reads is missing. Windows: install the cmdlet or tool named; did Get-TlsCipherSuite and
+          the certificate store read run? IOS: the credential was refused the show command named
+          (parser, AAA or view): give it privilege 15 or a view with the seven show commands.
+          BIG-IP: the account could not GET the endpoint named (401/403: give it the Auditor role).
+          PAN-OS: did the API key return the running configuration?
+          Endpoint: not_read|endpoint|<port> is a listed port that was not read; make it reachable
+          from the execution environment or remove it from pqc_endpoint_tls_ports / _ssh_port.
           AAP: did any platform endpoint accept a connection from the execution environment?
+          Only a feature the device genuinely does not have (an IOS image without IPsec) is named
+          in pqc_optional_commands: {<platform>: [<command>]}.
           Import: is the file a CycloneDX 1.6 CBOM (or a pqc_crypto_report), dated, and not
           older than pqc_import_max_age_days?
 
