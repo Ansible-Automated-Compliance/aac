@@ -108,21 +108,40 @@
       sig=$(printf '%s\n' "$2" | awk -F': ' '/Signature Algorithm:/{print $2; exit}')
       echo "cert|$1|$(nm "$alg" cert)|$bits|$(nm "$curve" cert)|$(nm "$sig" cert)"
     }
-    # pemcerts <where>: stdin is PEM text; one cert line per certificate in it
+    # pemcerts <where>: stdin is PEM text; one cert line per certificate in it. The text comes from
+    # a key store a service account may own, so it is split by one linear awk pass under its own
+    # timeout, never line by line in the shell: at most 16 MiB in all, 4096 bytes a line, 64 KiB a
+    # certificate and 100 certificates. A line or a certificate over its cap is
+    # malformed|keystore_entry, a listing that is not split in time is not_read; both make the
+    # collection incomplete.
     pemcerts() {
-      local i=0 c="" line t
-      while IFS= read -r line; do
-        case "$line" in
-          *"BEGIN CERTIFICATE"*) c="$line" ;;
-          *"END CERTIFICATE"*)
-            [ -n "$c" ] || continue
-            i=$((i + 1)); if [ "$i" -gt 100 ]; then echo "truncated|keystore_entries"; break; fi
-            t=$(printf '%s\n%s\n' "$c" "$line" | openssl x509 -noout -text 2>/dev/null)
-            if [ -n "$t" ]; then certline "$1#$i" "$t"; else echo "cert|$1#$i|unparsable|||"; fi
-            c="" ;;
-          *) if [ -n "$c" ]; then c=$(printf '%s\n%s' "$c" "$line"); fi ;;
-        esac
-      done
+      local i=0 out certs c t prc
+      out=$( { timeout -k 2 30 head -c 16777217 | timeout -k 2 30 awk '
+          { tot += length($0) + 1; if (tot > 16777216) { print "!big"; exit } }
+          length($0) > 4096 { print "!long"; exit }
+          /BEGIN CERTIFICATE/ { inb = 1; c = $0; sz = length($0); next }
+          inb {
+            c = c "\001" $0; sz += length($0) + 1
+            if (sz > 65536) { print "!big"; exit }
+            if ($0 ~ /END CERTIFICATE/) { n++; if (n > 100) { print "!cap"; exit }; print c; inb = 0 }
+          }'; echo "!rc=$?"; } 2>/dev/null )
+      prc=$(printf '%s\n' "$out" | sed -n 's/^!rc=\([0-9]*\)$/\1/p')
+      case "$prc" in
+        (0) ;;
+        (124|137) echo "not_read|keystore|$1|its certificates were not split in time"; return ;;
+        (*) echo "not_read|keystore|$1|its certificates were not split, exit $prc"; return ;;
+      esac
+      case "$out" in
+        (*'!long'*|*'!big'*) echo "malformed|keystore_entry|$1"; return ;;
+      esac
+      certs=$(printf '%s\n' "$out" | grep -v '^!')
+      while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        i=$((i + 1))
+        t=$(printf '%s\n' "$c" | tr '\001' '\n' | timeout -k 2 10 openssl x509 -noout -text 2>/dev/null)
+        if [ -n "$t" ]; then certline "$1#$i" "$t"; else echo "cert|$1#$i|unparsable|||"; fi
+      done <<<"$certs"
+      case "$out" in (*'!cap'*) echo "truncated|keystore_entries" ;; esac
     }
     # p12 <file> <password>: the certificates of a PKCS#12 store; the second try loads the
     # legacy provider, which OpenSSL 3 needs for stores written with RC2 or 3DES
@@ -246,7 +265,7 @@
       }
       # akfile <user> <file> <name as printed>: the lines for one authorized_keys file
       akfile() {
-        local u=$1 f=$2 sf=$3 ps sz kl kt
+        local u=$1 f=$2 sf=$3 ps sz kt prc
         akt=$(mktemp) && kout=$(mktemp) || { echo "not_read|authorized_keys|$sf|no temporary file could be made"; rm -f "$akt"; return; }
         ( nofds; timeout -k 2 10 runuser -u "$u" -- head -c 1048577 -- "$f" ) </dev/null 2>/dev/null | timeout -k 2 12 head -c 1048577 >"$akt"
         ps=("${PIPESTATUS[@]}")
@@ -261,9 +280,7 @@
         timeout -k 2 12 head -c 1048576 -- "$akt" | ( nofds; timeout -k 2 10 runuser -u "$u" -- ssh-keygen -lf - ) 2>/dev/null | timeout -k 2 12 head -c 4194305 >"$kout"
         ps=("${PIPESTATUS[@]}")
         sz=$(wc -c <"$kout"); sz=${sz//[!0-9]/}
-        kl=$(head -c 4194304 -- "$kout")
-        rm -f "$akt" "$kout"
-        if [ "${sz:-0}" -gt 4194304 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen printed more than 4 MiB"; return; fi
+        if [ "${sz:-0}" -gt 4194304 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen printed more than 4 MiB"; rm -f "$akt" "$kout"; return; fi
         # a feed cut short (124, 137 on ps[0]) may have let ssh-keygen list part of the file
         case "${ps[0]}:${ps[1]}:${ps[2]}" in
           (124:*|137:*|*:124:*|*:137:*|*:*:124|*:*:137) echo "not_read|authorized_keys|$sf|ssh-keygen timed out after 10 s"; return ;;
@@ -273,14 +290,32 @@
         if [ "${ps[1]}" != 0 ] && [ "${ps[1]}" != 255 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen did not run as its user, exit ${ps[1]}"; return; fi
         if [ "${ps[2]}" != 0 ]; then echo "not_read|authorized_keys|$sf|the output of ssh-keygen was not read, exit ${ps[2]}"; return; fi
         case "${ps[0]}" in (0|141) ;; (*) echo "not_read|authorized_keys|$sf|the file was not fed to ssh-keygen, exit ${ps[0]}"; return ;; esac
-        # one line per distinct key type and size in the file, not one per key
-        kt=$(printf '%s\n' "$kl" | while IFS= read -r l; do
-          bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
-          # patterns open with a parenthesis: bash before 4.0 cannot parse a bare one inside $( )
-          case "$bits" in (""|*[!0-9]*) continue ;; esac
-          case "$typ" in (""|*[!A-Za-z0-9-]*) continue ;; esac
-          echo "$typ $bits"
-        done | sort -u)
+        # One line per distinct key type and size in the file, not one per key. What ssh-keygen
+        # printed is user-controlled text, so it is parsed by one linear awk pass under its own
+        # timeout, with every descriptor above 2 closed: a line over 4096 bytes, or more than 64
+        # distinct type and size pairs, stops the parse and the file is not_read. A valid line is
+        # "<bits> <fingerprint> <comment> (<TYPE>)".
+        kt=$( ( nofds; timeout -k 2 10 awk '
+          length($0) > 4096 { print "!long"; exit }
+          {
+            if ($1 !~ /^[0-9]+$/) next
+            if (!match($0, /[(][A-Za-z0-9-]+[)]$/)) next
+            k = substr($0, RSTART + 1, RLENGTH - 2) " " $1
+            if (!(k in seen)) { seen[k] = 1; n++; if (n > 64) { print "!cap"; exit }; print k }
+          }' "$kout"; echo "!rc=$?" ) </dev/null 2>/dev/null | sort -u)
+        rm -f "$akt" "$kout"
+        # the status of the parse travels as a line of its own (a substitution keeps no PIPESTATUS)
+        prc=$(printf '%s\n' "$kt" | sed -n 's/^!rc=\([0-9]*\)$/\1/p')
+        kt=$(printf '%s\n' "$kt" | grep -v '^!rc=')
+        case "$prc" in
+          (0) ;;
+          (124|137) echo "not_read|authorized_keys|$sf|parsing the ssh-keygen output timed out"; return ;;
+          (*) echo "not_read|authorized_keys|$sf|the ssh-keygen output was not parsed, exit ${ps[0]}"; return ;;
+        esac
+        case "$kt" in
+          (*'!long'*) echo "not_read|authorized_keys|$sf|ssh-keygen printed a line over 4096 bytes"; return ;;
+          (*'!cap'*) echo "not_read|authorized_keys|$sf|more than 64 distinct key types and sizes"; return ;;
+        esac
         if [ -z "$kt" ]; then echo "sshkey|$sf|unparsable|"; return; fi
         printf '%s\n' "$kt" | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
       }
@@ -338,7 +373,8 @@
         [ "$objs" = 0 ] || echo "not_read|nss|$sd|certutil is not installed"
         continue
       fi
-      lst=$(timeout 20 certutil -L -d "$db" </dev/null 2>/dev/null) || { echo "not_read|nss|$sd|certutil could not list the database"; continue; }
+      # at most 1 MiB of listing: a longer one fails the pipeline (pipefail) and is not_read
+      lst=$(set -o pipefail; timeout -k 2 20 certutil -L -d "$db" </dev/null 2>/dev/null | head -c 1048576) || { echo "not_read|nss|$sd|certutil could not list the database"; continue; }
       while IFS= read -r nick; do
         [ -n "$nick" ] || continue
         nn=$((nn + 1)); if [ "$nn" -gt 200 ]; then echo "truncated|nss"; break 2; fi

@@ -1265,3 +1265,77 @@ def test_the_users_looked_at_are_held_to_the_users_listed():
     code = "\n".join(l for l in block.splitlines() if not l.lstrip().startswith("#"))
     assert "pwl=$(getent passwd)" in code and "< <(getent passwd)" not in code
     assert 'not_read|authorized_keys|users|$np of $nl passwd entries were looked at' in code
+
+
+def test_the_ssh_keygen_output_is_parsed_with_bounded_lines_and_entries(tmp_path):
+    """What ssh-keygen prints is user-controlled: a 4 MiB single line, many long lines, more distinct
+    key types and sizes than the cap. Root parses it in one bounded pass; each case makes only that
+    file not_read (or, for long lines that hold no key under the line limit, a file with no key)."""
+    long_line = "head -c 4000000 /dev/zero | tr '\\0' a; exit 0"
+    many_long = "yes \"$(head -c 4000 /dev/zero | tr '\\0' b)\" | head -n 900; exit 0"
+    over_cap = "i=0; while [ $i -lt 100 ]; do i=$((i+1)); echo \"$i SHA256:x c (ED25519)\"; done; exit 0"
+    at_cap = "i=0; while [ $i -lt 64 ]; do i=$((i+1)); echo \"$i SHA256:x c (ED25519)\"; done; exit 0"
+    behaviours = {
+        "lina": ("lina:ssh-keygen", long_line),
+        "manny": ("manny:ssh-keygen", many_long),
+        "cap": ("cap:ssh-keygen", over_cap),
+        "atcap": ("atcap:ssh-keygen", at_cap),
+        "ok": ("", ""),
+    }
+    lines, seconds, ak = _run_hostile_users(tmp_path, behaviours)
+    assert "not_read|authorized_keys|%s|ssh-keygen printed a line over 4096 bytes" % ak["lina"] in lines
+    assert "sshkey|%s|unparsable|" % ak["manny"] in lines            # 4000-byte lines, none a key
+    assert "not_read|authorized_keys|%s|more than 64 distinct key types and sizes" % ak["cap"] in lines
+    assert len([l for l in lines if l.startswith("sshkey|%s|ED25519|" % ak["atcap"])]) == 64
+    assert "sshkey|%s|ED25519|256" % ak["ok"] in lines
+    assert seconds < 30, "%.1f s" % seconds
+
+
+def _run_pemcerts(tmp_path, pem_text):
+    """The collector's own certline and pemcerts functions, run by bash on the given PEM text."""
+    import shutil
+    import subprocess
+    real_timeout = shutil.which("timeout") or shutil.which("gtimeout")
+    if not (real_timeout and shutil.which("openssl") and shutil.which("bash")):
+        pytest.skip("needs bash, GNU timeout and openssl")
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    if not (bindir / "timeout").exists():
+        (bindir / "timeout").symlink_to(real_timeout)
+    shell = yaml.safe_load((TASKS / "collect_pqc_crypto_facts.yml").read_text())[0]["shell"]
+    funcs = shell[shell.index("certline() {"):shell.index("# p12 <file> <password>:")]
+    src = tmp_path / "in.pem"
+    src.write_text(pem_text)
+    script = "nm() { printf '%s' \"$1\"; }\n" + funcs + '\npemcerts "store.p12" <"%s"\n' % src
+    env = dict(__import__("os").environ, PATH=str(bindir) + ":" + __import__("os").environ["PATH"])
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120, env=env)
+    return res.stdout.splitlines()
+
+
+def _pem(tmp_path):
+    import subprocess
+    out = tmp_path / "c.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-keyout", str(tmp_path / "k.pem"), "-out", str(out), "-subj", "/CN=fixture", "-days", "1"],
+                   check=True, capture_output=True)
+    return out.read_text()
+
+
+def test_key_store_text_is_split_with_bounded_lines_certificates_and_count(tmp_path):
+    pem = _pem(tmp_path)
+    lines = _run_pemcerts(tmp_path, pem + pem)
+    assert [l.split("|")[1] for l in lines if l.startswith("cert|")] == ["store.p12#1", "store.p12#2"]
+    assert all("|id-ecPublicKey|256|" in l for l in lines if l.startswith("cert|"))
+    # a line over 4096 bytes, and a certificate over 64 KiB: malformed, nothing else read
+    assert _run_pemcerts(tmp_path, "x" * 5000 + "\n" + pem) == ["malformed|keystore_entry|store.p12"]
+    body = pem.splitlines()
+    big = "\n".join([body[0]] + ["A" * 64] * 1100 + body[1:]) + "\n"
+    assert _run_pemcerts(tmp_path, big) == ["malformed|keystore_entry|store.p12"]
+    # more than 100 certificates: the first 100 and truncated
+    lines = _run_pemcerts(tmp_path, pem * 101)
+    assert len([l for l in lines if l.startswith("cert|")]) == 100 and lines[-1] == "truncated|keystore_entries"
+    # a single 8 MiB line ends at once, without a line-by-line shell loop
+    import time
+    started = time.monotonic()
+    assert _run_pemcerts(tmp_path, "B" * 8 * 1024 * 1024) == ["malformed|keystore_entry|store.p12"]
+    assert time.monotonic() - started < 20
