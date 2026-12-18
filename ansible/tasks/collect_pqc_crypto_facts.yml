@@ -380,7 +380,9 @@
       # last line (a substitution keeps no PIPESTATUS)
       lst=$(timeout -k 2 20 certutil -L -d "$db" </dev/null 2>/dev/null | head -c 1048577; printf '\n!rc=%s' "${PIPESTATUS[0]}")
       lrc=${lst##*!rc=}; lst=${lst%!rc=*}
-      if [ "${#lst}" -ge 1048576 ]; then echo "not_read|nss|$sd|the listing is over 1 MiB"; continue; fi
+      # (the length is counted with wc: the shell length form opens a Jinja comment for Ansible)
+      lsz=$(printf '%s' "$lst" | wc -c); lsz=${lsz//[!0-9]/}
+      if [ "${lsz:-0}" -ge 1048576 ]; then echo "not_read|nss|$sd|the listing is over 1 MiB"; continue; fi
       if [ "$lrc" != 0 ]; then echo "not_read|nss|$sd|certutil could not list the database"; continue; fi
       while IFS= read -r nick; do
         [ -n "$nick" ] || continue
