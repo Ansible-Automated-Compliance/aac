@@ -18,10 +18,15 @@ updates:
     # One consolidated PR per weekly run instead of a PR per package (Juan's
     # ask 2026-09-28). Security majors still arrive individually via
     # Dependabot security updates, which ignore grouping for clarity.
+    # No update-types filter on the group: on 2026-11-30 the pinned (==)
+    # manifest arrived as one grouped PR while every range (>=) requirement
+    # arrived as its own PR, ten of them. A range bump has no single
+    # "from" version to classify as minor or patch, so the filter left those
+    # outside the group. Without the filter a major bump joins the weekly PR;
+    # read its notes before merging.
     groups:
       python-deps:
         patterns: ["*"]
-        update-types: ["minor", "patch"]
     labels:
       - "dependencies"
       - "security"
