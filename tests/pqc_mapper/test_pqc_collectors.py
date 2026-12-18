@@ -269,6 +269,41 @@ def test_ios_refused_command_is_a_note_and_a_silent_device_has_no_end_ok():
     assert "end:ok" not in silent and silent[-1] == "end:skipped"
 
 
+@pytest.mark.parametrize("reply", [
+    "Command authorization failed.\n",                                   # TACACS+ command authorization, no "%"
+    "show crypto pki certificates verbose\n% Authorization failed.\n",
+    "Command rejected: not permitted in this view\n",                    # parser view without the command
+    "% Permission denied\n",
+    "% Access denied\n",
+    "% Not authorized to run this command\n",
+    "show crypto pki certificates verbose\n                    ^\n% Invalid input detected at '^' marker.\n",
+    "% Incomplete command.\n",
+    "% Ambiguous command:  \"show crypto pki certificates verbose\"\n",
+    "% Unknown command or computer name, or unable to find computer address\n",
+    "%Error opening the certificate store\n",
+    "% PKI Error: the subsystem is not ready\n",
+    "ERROR: command failed\n",
+])
+def test_ios_any_refusal_reply_is_a_missing_command_never_an_empty_answer(reply):
+    """A refusal parsed as output gives no certificate row and looks like a device with no
+    certificates. Every refusal form IOS prints (parser, AAA, error) is missing_cmd."""
+    raw = _ios_raw("ios_legacy")
+    raw["show crypto pki certificates verbose"] = reply
+    lines = lines_for(raw, "ios")
+    assert "missing_cmd|show crypto pki certificates verbose" in lines
+    assert not [l for l in lines if l.startswith("cert|pki:")]
+
+
+def test_ios_data_lines_that_begin_with_percent_are_output_not_a_refusal():
+    """`show crypto key mypubkey all` prints "% Key pair was generated at: ..." as data."""
+    for fixture in ("ios_legacy", "ios_cnsa"):
+        raw = _ios_raw(fixture)
+        assert any(l.startswith("% Key pair") for l in raw["show crypto key mypubkey all"].splitlines())
+        for command, text in raw.items():
+            assert not plugin._ios_refused(text), (fixture, command)
+        assert not [l for l in lines_for(raw, "ios") if l.startswith("missing_cmd|")], fixture
+
+
 def test_hostile_device_string_is_hashed_not_copied():
     text = "KEX Algorithms:good-alg,evil|alg\n"
     lines = lines_for({"show ip ssh": text}, "ios")

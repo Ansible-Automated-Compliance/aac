@@ -568,6 +568,39 @@ _IOS_SECTIONS = (
     ("show ip http server secure status", _ios_https),
 )
 
+# What IOS / IOS-XE prints INSTEAD of a show command's output when it does not run the command.
+# A reply that holds one of these is a refusal (missing_cmd), never an empty answer: parsed as
+# output it would give no row, and the class would look read and empty.
+#   the CLI parser     "% Invalid input detected at '^' marker.", "% Incomplete command.",
+#                      "% Ambiguous command: ...", "% Unknown command or computer name, ..."
+#   AAA (TACACS+ command authorization, or a parser view without the command)
+#                      "Command authorization failed." (no "%"), "% Authorization failed.",
+#                      "Command rejected: ...", "% Permission denied", "% Access denied"
+#   other errors       "% Error ...", "%<FACILITY> Error: ...", "ERROR: ..."
+# The list is the error replies the cisco.ios terminal plugin treats as a failed command
+# (plugins/terminal/ios.py, terminal_stderr_re: "% ?Error", "ERROR:", "invalid input",
+# "(?:incomplete|ambiguous) command", "Command authorization failed", "Command Rejected:",
+# "% Invalid", "% ?(\S+) ?Error:"), plus the AAA and parser forms above that it does not name.
+# Matched at the start of a line only: `show crypto key mypubkey all` prints data lines that
+# begin with "%" ("% Key pair was generated at: ..."), and they are output, not a refusal.
+_IOS_REFUSAL = re.compile(
+    r"^[ \t]*(?:"
+    r"% ?(?:Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)\b"
+    r"|%?[ \t]*(?:Command )?authorization failed"
+    r"|%?[ \t]*Command rejected"
+    r"|%?[ \t]*(?:Permission|Access) denied"
+    r"|%?[ \t]*Not authorized"
+    r"|% ?Error\b"
+    r"|% ?\S+ ?Error:"
+    r"|ERROR:"
+    r")",
+    re.I | re.M)
+
+
+def _ios_refused(text):
+    """True when the reply is not the command's output: nothing came back, or IOS refused it."""
+    return not isinstance(text, str) or bool(_IOS_REFUSAL.search(text))
+
 
 def _parse_ios(raw):
     """raw: {command: output text, or None when the device refused the command}."""
@@ -580,7 +613,7 @@ def _parse_ios(raw):
     answered = 0
     for command, parser in _IOS_SECTIONS:
         text = raw.get(command)
-        if not isinstance(text, str) or re.search(r"^\s*% ?(Invalid|Incomplete|Ambiguous|Unknown)", text, re.M):
+        if _ios_refused(text):
             out.note("missing_cmd", command)
             continue
         answered += 1
