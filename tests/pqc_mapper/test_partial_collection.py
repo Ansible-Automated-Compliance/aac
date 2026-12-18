@@ -585,7 +585,7 @@ def _run_authorized_keys_block(tmp_path, getent=True, runuser=True):
         ("getent() { printf '%s\\n' " + " ".join("'%s'" % p for p in passwd) + "; }") if getent else "",
         ("runuser() { local u=$2; shift 3; case \"$u:$1\" in carol:head) return 1 ;; erin:ssh-keygen) return 126 ;; esac; \"$@\"; }"
          if runuser else ""),
-        "timeout() { shift; case \"$*\" in *'-u dave -- head'*) return 124 ;; esac; \"$@\"; }",
+        "timeout() { [ \"$1\" = -k ] && shift 2; shift; case \"$*\" in *'-u dave -- head'*) return 124 ;; esac; \"$@\"; }",
     ])
     script = stubs + "\n" + _authorized_keys_block()
     if not getent:
@@ -1127,13 +1127,13 @@ def test_a_process_run_as_the_user_reaches_no_collector_descriptor_and_cannot_ha
     runuser = bindir / "runuser"
     runuser.write_text("""#!/bin/bash
 u=$2; shift 3
-for fd in 3 4 5 6 7 8 9; do eval "echo LEAK-fd$fd-$u >&$fd" 2>/dev/null; done
+for fd in 3 4 5 6 7 8 9 10 11 12 20 63 100; do eval "echo LEAK-fd$fd-$u >&$fd" 2>/dev/null; done
 if [ "$u" = ivan ] && [ "$1" = head ]; then (sleep 20 &); fi
 exec "$@"
 """)
     runuser.chmod(0o755)
     script = "\n".join([
-        "exec 3>&1 4>&1 5>&1 6>&1 7>&1 8>&1 9>&1",       # the collector channel and leaked descriptors
+        "exec 3>&1 4>&1 5>&1 6>&1 7>&1 8>&1 9>&1 10>&1 11>&1 12>&1 20>&1 63>&1 100>&1",   # the channel and leaked fds
         "nm() { printf '%s' \"$1\"; }", "st=''",
         "getent() { printf '%s\\n' " + " ".join("'%s'" % p for p in passwd) + "; }",
         _authorized_keys_block()])
@@ -1151,16 +1151,22 @@ exec "$@"
 
 
 def test_every_command_run_as_a_user_closes_the_collector_descriptors():
-    """Static, every PQC collector: each runuser / su / sudo -u command closes descriptors 3 to 9 and
-    never reads or writes a root file directly (its stdin and stdout are pipes or /dev/null)."""
+    """Static, every PQC collector: each runuser / su / sudo -u command runs in a subshell that first
+    closes every descriptor above 2 (nofds), under timeout -k, and never reads or writes a root file
+    directly (its stdin and stdout are pipes or /dev/null)."""
+    seen = 0
     for path in sorted(TASKS.glob("collect_pqc_*.yml")):
         for n, line in enumerate(path.read_text().splitlines(), 1):
             code = line.split("#", 1)[0]
             if not re.search(r"\b(runuser -u|sudo -u|su -c|su -s)\b", code):
                 continue
-            assert all("%d>&-" % fd in code for fd in range(3, 10)), "%s:%d %s" % (path.name, n, line.strip())
-            run = code[code.index("runuser"):].split("|")[0]
-            assert not re.search(r'[<>]\s*"\$(akt|kout)"', run), "%s:%d a root file on a user command" % (path.name, n)
+            seen += 1
+            where = "%s:%d %s" % (path.name, n, line.strip())
+            assert re.search(r"\(\s*nofds;\s*timeout -k 2 \d+ runuser -u", code), where
+            run = code[code.index("( nofds"):]
+            run = run[:run.index(")") + 1]
+            assert not re.search(r'[<>]\s*"\$(akt|kout)"', run), where + ": a root file on a user command"
+    assert seen == 2
 
 
 @pytest.mark.parametrize("line", ["crypto_policy|LEGACY", "fips|0", "openssl|1.0.2k", "mlkem_available|no",
@@ -1183,3 +1189,79 @@ def test_the_fixture_prints_each_singleton_once():
     out = _render()
     assert out["system_info"]["collector_ok"] is True
     assert not [g for g in out["system_info"]["collector_incomplete"] if g.startswith("duplicate|")]
+
+
+def _run_hostile_users(tmp_path, behaviours, budget=None):
+    """The authorized_keys block with the real `timeout`, `head`, `cat` and `ssh-keygen` and a
+    `runuser` PROGRAM that, as each user, does what that user makes it do (a process run as a user is
+    fully controlled by that user). Returns (output lines, seconds, {user: authorized_keys path})."""
+    import os
+    import shutil
+    import subprocess
+    import time
+    real_timeout = shutil.which("timeout") or shutil.which("gtimeout")
+    if not (real_timeout and shutil.which("ssh-keygen") and shutil.which("bash") and shutil.which("yes")):
+        pytest.skip("needs bash, GNU timeout, yes and ssh-keygen")
+    key = tmp_path / "k"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", str(key)], check=True)
+    passwd, paths = [], {}
+    for user in behaviours:
+        home = tmp_path / "home" / user
+        (home / ".ssh").mkdir(parents=True)
+        paths[user] = home / ".ssh" / "authorized_keys"
+        paths[user].write_text(key.with_suffix(".pub").read_text())
+        passwd.append("%s:x:1000:1000::%s:/bin/bash" % (user, home))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "timeout").symlink_to(real_timeout)
+    body = "#!/bin/bash\nu=$2; shift 3\nstage=$1\ncase \"$u:$stage\" in\n" + "\n".join(
+        "  %s) %s ;;" % (pattern, action) for pattern, action in behaviours.values() if pattern) + "\nesac\nexec \"$@\"\n"
+    (bindir / "runuser").write_text(body)
+    (bindir / "runuser").chmod(0o755)
+    script = "\n".join(["exec 3>&1", "nm() { printf '%s' \"$1\"; }", "st=''",
+                        "getent() { printf '%s\\n' " + " ".join("'%s'" % p for p in passwd) + "; }",
+                        _authorized_keys_block()])
+    env = dict(os.environ, PATH=str(bindir) + ":" + os.environ["PATH"])
+    if budget is not None:
+        env["PQC_AK_BUDGET"] = str(budget)
+    started = time.monotonic()
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=180, env=env)
+    return res.stdout.splitlines(), time.monotonic() - started, {u: str(p) for u, p in paths.items()}
+
+
+def test_a_hostile_user_process_makes_only_its_own_file_not_read_and_root_bounds_it(tmp_path):
+    behaviours = {
+        "flora": ("flora:head", "exec yes AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),          # floods the read
+        "dora": ("dora:head", "while :; do printf a; sleep 1; done"),                   # drips
+        "terry": ("terry:head", "trap '' TERM; exec sleep 60"),                         # ignores TERM
+        "sten": ("sten:ssh-keygen", "exec yes '256 SHA256:x (ED25519)'"),                # floods ssh-keygen output
+        "nils": ("nils:ssh-keygen", "exec 1>&-; exec sleep 60"),                        # closes stdout, hangs
+        "ann": ("", ""),                                                               # an honest user after them
+    }
+    lines, seconds, ak = _run_hostile_users(tmp_path, behaviours)
+    assert "not_read|authorized_keys|%s|too_large" % ak["flora"] in lines
+    assert "not_read|authorized_keys|%s|reading it as its user timed out after 10 s" % ak["dora"] in lines
+    assert "not_read|authorized_keys|%s|reading it as its user timed out after 10 s" % ak["terry"] in lines
+    assert "not_read|authorized_keys|%s|ssh-keygen printed more than 4 MiB" % ak["sten"] in lines
+    assert "not_read|authorized_keys|%s|ssh-keygen timed out after 10 s" % ak["nils"] in lines
+    assert "sshkey|%s|ED25519|256" % ak["ann"] in lines                   # nothing spilled onto the next user
+    assert not [l for l in lines if l.startswith("sshkey|") and "ann" not in l]
+    assert seconds < 60, "root did not bound the user processes (%.1f s)" % seconds
+    assert not [l for l in lines if l.startswith("not_read|authorized_keys|users|")]
+
+
+def test_the_block_stops_at_its_time_budget_and_says_so(tmp_path):
+    behaviours = {"slow": ("slow:head", "sleep 2; exec \"$@\""), "next": ("", "")}
+    lines, _, ak = _run_hostile_users(tmp_path, behaviours, budget=1)
+    assert "sshkey|%s|ED25519|256" % ak["slow"] in lines
+    assert [l for l in lines if l.startswith("truncated|authorized_keys_time|")]
+    assert not [l for l in lines if ak["next"] in l]
+
+
+def test_the_users_looked_at_are_held_to_the_users_listed():
+    """Static: the block compares the passwd entries it looked at with the entries listed, and the list
+    is held in a variable (no descriptor while a user process runs)."""
+    block = _authorized_keys_block()
+    code = "\n".join(l for l in block.splitlines() if not l.lstrip().startswith("#"))
+    assert "pwl=$(getent passwd)" in code and "< <(getent passwd)" not in code
+    assert 'not_read|authorized_keys|users|$np of $nl passwd entries were looked at' in code
