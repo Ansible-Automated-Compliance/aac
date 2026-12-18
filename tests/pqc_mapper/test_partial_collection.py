@@ -460,9 +460,23 @@ def test_cswp39_attestations_are_forwarded_to_the_policy_input():
              "practices": {"3.2": True, "3.4.1-a": True}}
     out = _render(pqc_attestations={"profile": "general", "agility": {"algorithms_replaceable": True}, "cswp39": block})
     assert out["pqc"]["cswp39"] == block and out["pqc"]["agility"] == {"algorithms_replaceable": True}
-    # never invented: absent stays absent, and something that is not a mapping is not forwarded
+    # never invented: absent stays absent
     assert "cswp39" not in _render(pqc_attestations={"profile": "general"})["pqc"]
-    assert "cswp39" not in _render(pqc_attestations={"profile": "general", "cswp39": "yes"})["pqc"]
+
+
+@pytest.mark.parametrize("stated", ["yes", ["3.2"], None, True])
+def test_a_cswp39_declaration_that_is_not_an_object_reaches_the_policy_and_is_reported(stated, tmp_path):
+    """Dropped, a malformed declaration would read as "not declared"; forwarded, the policy's own input
+    contract reports it. Evaluated with OPA against the pinned library."""
+    out = _render(pqc_attestations={"profile": "general", "cswp39": stated})
+    assert "cswp39" in out["pqc"] and out["pqc"]["cswp39"] == stated
+    report = _collectors()._evaluate(out, tmp_path)["crypto_agility_cswp39"]
+    assert "NIST CSWP 39 Input Contract: input.pqc.cswp39 must be an object" in report["violations"]
+    assert report["compliant"] is False
+    # the well-formed declaration does not get that finding
+    good = _render(pqc_attestations={"profile": "general", "cswp39": {"practices": {"3.2": True}}})
+    assert "NIST CSWP 39 Input Contract: input.pqc.cswp39 must be an object" not in \
+        _collectors()._evaluate(good, tmp_path)["crypto_agility_cswp39"]["violations"]
 
 
 def test_the_attestation_example_states_every_block_the_mapper_forwards():

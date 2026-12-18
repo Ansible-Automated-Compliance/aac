@@ -156,7 +156,9 @@
 # cswp39_crypto_agility.rego: the two scope flags and practices {"<id>": true})
 # is forwarded as input.pqc.cswp39 like the other attestation blocks. Absent,
 # it stays absent and the policy's crypto_agility_cswp39 section reports every
-# applicable practice unattested.
+# applicable practice unattested. Stated but not a mapping (a string, a list,
+# an empty `cswp39:`), it is forwarded as it is and the policy reports
+# "input.pqc.cswp39 must be an object"; it is never dropped.
 # Sets: opa_input
 
 - name: Build PQC OPA input from the collected cryptographic inventory (no fabricated values)
@@ -321,8 +323,12 @@
         {%- set _ = b.update({'host': h}) -%}
       {%- endif -%}
       {%- if _profile -%}{%- set _ = b.update({'profile': _profile}) -%}{%- endif -%}
+      {#- cswp39 is forwarded whatever it holds: cswp39_crypto_agility.rego checks its shape itself and reports
+          "input.pqc.cswp39 must be an object", so a malformed declaration is a finding, never silently dropped.
+          The other four stay mappings only: the policy reads their fields (a non-mapping fails every one of
+          them as unattested either way) and federal must be a mapping for the TLS 1.3 override below -#}
       {%- for k in ['inventory', 'agility', 'federal', 'nss', 'cswp39'] -%}
-        {%- if _att[k] is defined and _att[k] is mapping -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}
+        {%- if _att[k] is defined and (_att[k] is mapping or k == 'cswp39') -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}
       {%- endfor -%}
       {#- a measured endpoint without TLS 1.3 overrides the attestation; a measured "yes" never sets it -#}
       {%- if (_tls13.not_supported | length) > 0 -%}
