@@ -925,9 +925,11 @@ def pqc_snapshot_import(report, today=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
 
     for p in report.get("tls13_probes") if isinstance(report.get("tls13_probes"), list) else []:
         port = str(p.get("port") or "") if isinstance(p, dict) else ""
-        if port.isdigit():
-            ok = p.get("handshake_ok")
-            out.append("tls13|tls:%s|%s" % (port, "yes" if ok is True else ("no" if ok is False else "unknown")))
+        if not port.isdigit():
+            n.note("malformed", "tls13_probes")
+            continue
+        ok = p.get("handshake_ok")
+        out.append("tls13|tls:%s|%s" % (port, "yes" if ok is True else ("no" if ok is False else "unknown")))
 
     return _mark_unsafe({"rows": [], "lines": out + n.lines + ["end:ok"]})
 

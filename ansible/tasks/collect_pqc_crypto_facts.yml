@@ -13,9 +13,11 @@
 #                                        (the files sshd's AuthorizedKeysFile names), read
 #                                        with the privileges of the user, not as root.
 #                                        sshkey|<file>|unparsable: read, holds no key (a note)
-#   not_read|authorized_keys|<file>|<why> an authorized_keys file that was not read: the read
-#                                        as its user failed or timed out, it is larger than
-#                                        1 MB, or ssh-keygen did not run. The SSH key class is
+#   not_read|authorized_keys|<file>|<why> an authorized_keys file that was not read: runuser is
+#                                        not installed (a file is never read as root), the read
+#                                        as its user failed or timed out, it is over 1 MiB
+#                                        (too_large, measured on the read itself), or ssh-keygen
+#                                        did not run. The SSH key class is
 #                                        then incomplete. missing_cmd|getent: no user list
 #   cert|<nss directory>#<nickname>|...  every certificate in an NSS database (/etc/pki/nssdb,
 #                                        /etc/ipsec.d, /var/lib/ipsec/nss, /etc/httpd/alias,
@@ -208,6 +210,8 @@
     if command -v ssh-keygen >/dev/null 2>&1 && command -v getent >/dev/null 2>&1; then
       akp=$(printf '%s\n' "$st" | awk '$1=="authorizedkeysfile"{$1=""; print; exit}')
       [ -n "$akp" ] || akp=".ssh/authorized_keys"
+      # one root-owned 0600 file holds what each user file gave, for the parse step; removed below
+      akt=$(mktemp)
       nu=0; nf=0; akseen="|"
       while IFS=: read -r u _ _ _ _ h _; do
         [ -n "$h" ] && [ -d "$h" ] || continue
@@ -220,26 +224,27 @@
           [ -f "$f" ] && [ -s "$f" ] || continue
           nf=$((nf + 1)); if [ "$nf" -gt 200 ]; then echo "truncated|authorized_keys"; break 2; fi
           sf=$(nm "$f" sshkey)
-          # The file is under the control of its user and this block runs as root, so it is
-          # read with the privileges of that user (a link to a file only root can read gives
-          # nothing), with a size cap and a time limit. Reading and parsing are two steps,
-          # because ssh-keygen -lf exits 255 both when it cannot open a file and when the file
-          # holds no key. A file that was NOT READ (the read failed or timed out, or ssh-keygen
-          # did not run) is not_read|authorized_keys, and the collection is incomplete. A file
-          # that was read and holds no key ssh-keygen accepts is sshkey|<file>|unparsable, a note.
-          if [ "$(stat -Lc %s "$f" 2>/dev/null || echo 9999999)" -gt 1048576 ]; then echo "not_read|authorized_keys|$sf|larger than 1 MB"; continue; fi
-          if command -v runuser >/dev/null 2>&1; then
-            as=(runuser -u "$u" --)
-          elif [ ! -L "$f" ] && [ "$(stat -c %U "$f" 2>/dev/null)" = "$u" ]; then
-            as=()
-          else
-            echo "not_read|authorized_keys|$sf|runuser is not installed and the file is a link or is not owned by its user"; continue
+          # The file is under the control of its user and this block runs as root, so it is read
+          # ONLY with the privileges of that user (runuser; a link to a file only root can read
+          # gives nothing), with a time limit, and the size cap is enforced on the read itself:
+          # head -c reads at most 1 MiB + 1 byte into a root-owned temporary file, and more than
+          # 1 MiB read means the file is too large (no stat before the read, so nothing changes
+          # between the check and the read). Reading and parsing are two steps, because
+          # ssh-keygen -lf exits 255 both when it cannot open a file and when it holds no key.
+          # A file that was NOT READ (no runuser, the read failed or timed out, too large,
+          # ssh-keygen did not run) is not_read|authorized_keys, and the collection is
+          # incomplete. A file that was read and holds no key is sshkey|<file>|unparsable, a note.
+          if ! command -v runuser >/dev/null 2>&1; then
+            echo "not_read|authorized_keys|$sf|runuser is not installed, and the file is never read as root"; continue
           fi
-          kc=$(timeout 10 "${as[@]}" cat -- "$f" </dev/null 2>/dev/null); rc=$?
+          : >"$akt"
+          timeout 10 runuser -u "$u" -- head -c 1048577 -- "$f" </dev/null >"$akt" 2>/dev/null; rc=$?
           if [ "$rc" = 124 ]; then echo "not_read|authorized_keys|$sf|reading it as its user timed out after 10 s"; continue; fi
           if [ "$rc" != 0 ]; then echo "not_read|authorized_keys|$sf|it could not be read as its user, exit $rc"; continue; fi
-          kl=$(printf '%s\n' "$kc" | timeout 10 "${as[@]}" ssh-keygen -lf - 2>/dev/null); rc=$?
-          kc=""
+          sz=$(wc -c <"$akt"); sz=${sz//[!0-9]/}
+          if [ "${sz:-0}" -gt 1048576 ]; then echo "not_read|authorized_keys|$sf|too_large"; continue; fi
+          kl=$(timeout 10 runuser -u "$u" -- ssh-keygen -lf - <"$akt" 2>/dev/null); rc=$?
+          : >"$akt"
           if [ "$rc" = 124 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen timed out after 10 s"; continue; fi
           # 0: keys listed; 255: ssh-keygen read the text and found no key in it. Anything else
           # means it did not run (runuser could not start it, a signal)
@@ -256,6 +261,7 @@
           printf '%s\n' "$kt" | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
         done
       done < <(getent passwd)
+      rm -f "$akt"
     elif command -v ssh-keygen >/dev/null 2>&1; then
       # without getent the users, and so their authorized_keys files, cannot be listed
       echo "missing_cmd|getent"

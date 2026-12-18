@@ -387,7 +387,7 @@
           be read; fix the listener or remove the port from pqc_tls_probe_ports
           and attest it. unparsable|sshkey: the host key file could not be read.
           not_read|authorized_keys|<file>: that user's authorized_keys file could not be read as
-          the user, timed out or is over 1 MB; fix the file or its permissions.
+          the user, timed out or is over 1 MiB (too_large), or runuser is missing; fix the cause.
           Every platform: missing_cmd|<command> is a command that did not run, and the class it
           reads is missing; section_error|<section> is a part of the collector or its parser that
           failed (the notes say which). Windows: install the cmdlet or tool named; did Get-TlsCipherSuite and

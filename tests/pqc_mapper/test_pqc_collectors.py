@@ -436,7 +436,11 @@ def _render(stdout_lines, extra=None, host="fixture-target"):
 #   they hold no SSH asset, and a CBOM states nothing about a class it holds no asset of. The site
 #   accepts that for SSH; without it the import is incomplete (test_pqc_cbom.py,
 #   test_a_cbom_with_no_asset_of_a_required_class_is_incomplete).
-CAPTURE_SITE_ACCEPTED_GAPS = {"linux": ["keystore"], "cbom": ["cbom|ssh_host_keys", "cbom|ssh_kex"]}
+# - aap: the API fixture holds one gateway service node record with no address, so that the reader is
+#   seen to report it (unparsed|aap|gateway service node). A record the reader drops makes the collection
+#   incomplete; the test site accepts that one (test_aap_a_record_the_reader_drops_is_incomplete).
+CAPTURE_SITE_ACCEPTED_GAPS = {"linux": ["keystore"], "cbom": ["cbom|ssh_host_keys", "cbom|ssh_kex"],
+                              "aap": ["unparsed|aap"]}
 
 
 def _attested(profile=None, **federal):
@@ -999,7 +1003,7 @@ def test_linux_key_file_or_store_that_could_not_be_read_is_never_a_row():
     # database certutil cannot list (the oversized file and the database produced for real in a ubi9
     # container, 2026-12-05)
     held_no_key = "sshkey|/home/bob/.ssh/authorized_keys|unparsable|"
-    oversized = "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB"
+    oversized = "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|too_large"
     nss = "not_read|nss|/etc/brokennss|certutil could not list the database"
     read = "sshkey|/home/frank/.ssh/authorized_keys|ED25519|256"
     site = dict(_attested("general"), pqc_accepted_gaps={"linux": ["nss"]})     # the site accepts the database
@@ -1811,7 +1815,7 @@ def test_bigip_profile_rows_come_from_the_cipher_string_and_the_cipher_rule():
 def test_bigip_keyword_in_a_cipher_string_is_a_row_as_printed_and_a_note():
     lines = _lines("bigip_legacy")
     assert "alg|clientssl:/Common/clientssl-legacy|symmetric|DEFAULT|tls" in lines
-    assert any(l.startswith("unparsed|ltm profile client-ssl ciphers|DEFAULT|") for l in lines)
+    assert any(l.startswith("unrenamed|ltm profile client-ssl ciphers|DEFAULT|") for l in lines)   # a row, as printed: not a drop
     assert _info(lines)["clientssl:/Common/clientssl-legacy:excluded"] == "!SSLv3"
     raw = _bigip_raw("bigip_pqc")
     raw["ltm/cipher/rule"]["items"][0].update(cipher="ECDHE+AES-GCM:HIGH", dhGroups="DEFAULT", signatureAlgorithms="DEFAULT")

@@ -189,7 +189,7 @@ def _suite_rows(out, asset, name, tag, skip_ecdhe=False):
     rows carry it with its size."""
     p = split_tls_suite(name)
     if not p["cipher"]:
-        out.note("unparsed", tag, name)
+        out.note("unrenamed", tag, name)
         out.alg(asset, "symmetric", name, tag)
         return
     if p["kex"] and p["kex"] not in ("PSK", "SRP"):
@@ -404,7 +404,7 @@ def _ios_isakmp(text, out):
                 alg = "DES"
             else:
                 alg = value
-                out.note("unparsed", "show crypto isakmp policy", value)
+                out.note("unrenamed", "show crypto isakmp policy", value)
             out.alg(asset, "symmetric", alg, "ikev1")
         elif field == "hash algorithm":
             bits = re.search(r"\((\d+) bit\)", value)
@@ -416,7 +416,7 @@ def _ios_isakmp(text, out):
                 alg = "MD5"
             else:
                 alg = value
-                out.note("unparsed", "show crypto isakmp policy", value)
+                out.note("unrenamed", "show crypto isakmp policy", value)
             out.alg(asset, "hashing", alg, "ikev1")
         elif field == "authentication method":
             if "rivest-shamir-adleman" in low or low.startswith("rsa"):
@@ -428,7 +428,7 @@ def _ios_isakmp(text, out):
                 out.add("info|%s|pre-shared key" % out.nm(asset + ":authentication", "ikev1"))
             else:
                 out.alg(asset, "signature", value, "ikev1")
-                out.note("unparsed", "show crypto isakmp policy", value)
+                out.note("unrenamed", "show crypto isakmp policy", value)
         else:
             g = re.search(r"#?\s*(\d+)", value)
             if g:
@@ -485,7 +485,7 @@ def _ios_transform_sets(text, out):
             else:
                 # esp-null, esp-seal, anything newer: as printed, the policy reports it
                 out.alg(asset, "symmetric", printed, "ipsec")
-                out.note("unparsed", "show crypto ipsec transform-set", t)
+                out.note("unrenamed", "show crypto ipsec transform-set", t)
             if t in ("esp-aes", "esp-gcm", "esp-gmac") and not size and not IOS_ESP_DEFAULT_AES_BITS:
                 out.note("unsized", "show crypto ipsec transform-set", m.group(1), t + " printed with no key size")
 
@@ -720,7 +720,7 @@ def _cipher_string_rows(out, asset, text, where, tag="tls", skip_ecdhe=False):
         is13 = bool(re.match(r"^TLS(13|_?1_?3)?[-_]", name.upper())) and not p["kex"]
         if not (_SUITE_CIPHER.match(p["cipher"]) and (p["hash"] or is13)) or "+" in name:
             out.alg(asset, "symmetric", name, tag)
-            out.note("unparsed", where, name, "keyword, members not named in the configuration")
+            out.note("unrenamed", where, name, "keyword, members not named in the configuration")
             continue
         if is13:
             tls13 = True
@@ -749,7 +749,7 @@ def _list_rows(out, asset, text, usage, where, tag="tls"):
             continue
         out.alg(asset, usage, tok, tag)
         if tok.upper() == "DEFAULT":
-            out.note("unparsed", where, tok, "keyword, members not named in the configuration")
+            out.note("unrenamed", where, tok, "keyword, members not named in the configuration")
 
 
 def _bigip_version(raw):
@@ -1005,7 +1005,7 @@ def _bigip_ipsec(raw, out):
             out.alg(asset, "signature", "ECDSA-P" + m.group(1), "ike")
         elif auth:
             out.alg(asset, "signature", peer["phase1AuthMethod"], "ike")
-            out.note("unparsed", where, peer["phase1AuthMethod"])
+            out.note("unrenamed", where, peer["phase1AuthMethod"])
         for field in ("phase1EncryptAlgorithm", "phase1HashAlgorithm", "phase1PerfectForwardSecrecy", "phase1AuthMethod"):
             if not peer.get(field):
                 out.note("not_printed", where, _path(peer), field)
@@ -1529,7 +1529,7 @@ def _linux_suite_rows(out, asset, protocol, name):
     """
     p = split_tls_suite(name)
     if not p["cipher"]:
-        out.note("unparsed", "tlssuite", name)
+        out.note("unrenamed", "tlssuite", name)
         out.alg(asset, "symmetric", name, "tlssuite")
         return
     # OpenSSL spells triple DES in CBC mode DES-CBC3
@@ -2036,7 +2036,7 @@ def pqc_aap_plan(api_results, settings):
     # automation mesh: one receptor listener per instance that has a listener_port
     instances = _aap_rows(api, "controller_instances", out)
     if instances is not None:
-        kinds, listeners = {}, 0
+        kinds, listeners, mesh_skipped = {}, 0, 0
         for i in instances:
             kind = _aap_role(i.get("node_type"), "node")
             kinds[kind] = kinds.get(kind, 0) + 1
@@ -2044,10 +2044,14 @@ def pqc_aap_plan(api_results, settings):
                 continue
             listeners += 1
             if not settings.get("read_mesh", True):
+                mesh_skipped += 1
                 continue
             add("mesh-" + kind, i.get("hostname") or i.get("ip_address"), i["listener_port"], plaintext=(
                 "recorded by the controller with protocol ws. The connection itself was not observed"
                 if str(i.get("protocol") or "") == "ws" else ""))
+        if mesh_skipped:
+            # a site choice, but evidence not read all the same: accepted only through pqc_accepted_gaps (aap|mesh)
+            out.note("not_read", "aap", "mesh", "%d mesh listeners not read: pqc_aap_read_mesh is false" % mesh_skipped)
         out.add("info|aap_instances|%s, of which %d with a mesh listener%s" % (
             ", ".join("%d %s" % (kinds[k], k) for k in sorted(kinds)) or "none", listeners,
             "" if settings.get("read_mesh", True) else ", not read because pqc_aap_read_mesh is false"))

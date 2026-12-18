@@ -26,7 +26,7 @@
 #                   not_read|endpoint|ssh:<port>:hostkey (ssh-keyscan gave no key), and
 #                   not_read|authorized_keys|<file>|<why>: a user's authorized_keys
 #                   file that was not read (the read as its user failed or timed out,
-#                   it is larger than 1 MB, ssh-keygen did not run). An authorized_keys
+#                   it is over 1 MiB, no runuser, ssh-keygen did not run). An authorized_keys
 #                   file with no key ssh-keygen accepts (sshkey|<file>|unparsable) is
 #                   a note: the file was read, it holds no key
 #   ssh_kex         missing_cmd|sshd, sshd_t_unavailable|, and from the endpoint
@@ -102,10 +102,48 @@
 # a list (an empty list is a reading that found nothing); an absent key is
 # not_read|snapshot|<section>, as is an sshd list with no KexAlgorithms. A CycloneDX
 # CBOM has no way to say a class was read and is empty, so a required section
-# counts as read only when the document holds an asset of its class (certificates:
-# protocol x509; ssh_host_keys: ssh signature; ssh_kex: ssh key establishment;
-# tls_listeners: tls); otherwise not_read|cbom|<section>. pqc_required_sections
+# counts as read only when the document holds an asset of that section's own kind
+# (the discriminators are listed beside the check below: a host key asset, not any
+# ssh signature row); otherwise not_read|cbom|<section>. pqc_required_sections
 # (the sections the site requires of that document) or pqc_accepted_gaps narrows it.
+#
+# EVERY MARKER THE COLLECTORS AND PARSERS EMIT, and what it does here
+# (incomplete = the collection is incomplete when the section it reads is required,
+# unless pqc_optional_commands / pqc_accepted_gaps names it; note = system_info only;
+# data = a row or a system_info value):
+#   end:ok                     the block ran to the end; without it (end:skipped,
+#                              end:partial, end:unreachable) nothing is evaluated
+#   missing_cmd|<command>      incomplete: a command or read did not run
+#   truncated|<tag>            incomplete: a cap was hit, more exists
+#   section_error|<section>    incomplete: a part of the collector or parser failed
+#   sshd_t_unavailable|        incomplete: sshd -T printed no key exchange
+#   tls_unprobed|<port>        incomplete: a listener whose group could not be read
+#                              (also a tls row whose group is empty or "unknown")
+#   not_read|<kind>|<what>     incomplete: evidence not read (see above)
+#   untrusted_path|<what>      incomplete: a binary outside the trusted directories, not run
+#   unparsed|<where>|...       incomplete: an input entry the parser does not understand
+#                              and DROPPED (an unknown element, a key type, a list written as
+#                              a change to a default, an AAP record with no address)
+#   malformed|<what>           incomplete: an entry of the wrong shape, DROPPED
+#   sshkey|<host key file>|unparsable
+#                              incomplete: a host key file ssh-keygen could not read
+#   sshkey|<other file>|unparsable, cert|<path>|unparsable
+#                              note: read, holds no key / is not a certificate
+#   unrenamed|<where>|<name>   note: a name the parser has no rename for, emitted AS PRINTED
+#                              in a row; the policy reports it as unrecognised
+#   unknown_group|...          note: an IKE group number not in the IANA registry, emitted
+#                              as groupN in a row
+#   unsized|...                note: a row whose size the source did not print
+#   not_printed|...            note: the source states no value for a field (a release
+#                              default applies, or the device prints no list); nothing dropped
+#   not_assessable|cbom|...    note: a CBOM entry kept as a row with the field missing; the
+#                              policy reports the row as malformed
+#   unsafe_name|<tag>          note: a value replaced by unsafe:<hash> in its row
+#   read_elsewhere|aap|...     note: a key the API returns encrypted, read on the node
+#   cert|, sshkey|, kex|, alg|, tls|, tlssuite|, sshcfg|, tls13|
+#                              data: rows and the measured TLS 1.3 fact
+#   info|, openssl|, mlkem_available|, crypto_policy|, fips|
+#                              data: system_info (collector_info, the host block)
 #
 # Every other line above means the same on every platform: truncated,
 # section_error, tls_unprobed (the endpoint reader shares the Linux TLS probe), an unparsable
@@ -268,19 +306,42 @@
           {%- if not (kind == 'endpoint' and _platform_in == 'aap')
                 and kind not in _accepted_gaps and (kind ~ '|' ~ what) not in _accepted_gaps
                 and (secs is none or (secs | select('in', _required) | list | length) > 0) -%}{%- set _ = n.append(l) -%}{%- endif -%}
+        {#- an input entry the parser could not read and DROPPED (unparsed: an element, key or list it does not
+            understand; malformed: an entry of the wrong shape). What it held is not in the inventory. A site may
+            accept one by name: unparsed|<where> / malformed|<what> -#}
+        {%- elif p[0] in ['unparsed', 'malformed'] and (p | length) >= 2 -%}
+          {%- if p[0] not in _accepted_gaps and (p[0] ~ '|' ~ p[1]) not in _accepted_gaps -%}{%- set _ = n.append(l) -%}{%- endif -%}
         {%- elif p[0] == 'tls_unprobed' and 'tls_listeners' in _required -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
         {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required and ((p[1] | default('')) is search('(^|[/\\\\])ssh_host_[^/\\\\]*_key\\.pub$')) -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}
         {%- endif -%}
       {%- endfor -%}
       {#- a CBOM states no coverage: a required section counts as read only when the document holds an asset of
-          its class (x509 certificate; ssh signature = host keys; ssh key establishment; tls) -#}
+          that section's own kind (the part of the asset after "<host>:", as the mapper and the platform parsers
+          name it), not any row that merely shares a protocol:
+            certificates   protocol x509, usage signature (a certificate's key row)
+            ssh_host_keys  protocol ssh, usage signature, on a host key asset: a ssh_host_*_key[.pub] file,
+                           ssh:<port>:hostkey:<type> (endpoint), ssh:hostkey (IOS), ssh:mgmt:hostkey (PAN-OS).
+                           Not ssh:hostkey_algorithms (what sshd accepts), ssh_client:* or an authorized_keys file
+            ssh_kex        protocol ssh, usage key_establishment, on any asset but ssh_client:* (the execution
+                           environment's own client, AAP). An SSH key exchange row is otherwise always a server's
+                           (sshd, ssh:kex, another tool's name for the SSH service)
+            tls_listeners  protocol tls, any usage. Every tls row a collector emits is a TLS service's (a
+                           listener, a profile, Schannel); nothing client-side is tls. A key_establishment
+                           row is not required: IOS does not print the group of a TLS 1.3 server, so its
+                           suites give only cipher and hash rows, and requiring one would refuse a TLS
+                           service that was read -#}
       {%- if _platform_in == 'cbom' -%}
-        {%- set rows = (pqc_imported_rows | default([])) | select('mapping') | list -%}
-        {%- set have = {'certificates': rows | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'x509') | list | length,
-                        'ssh_host_keys': rows | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'ssh') | selectattr('usage', 'defined') | selectattr('usage', 'equalto', 'signature') | list | length,
-                        'ssh_kex': rows | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'ssh') | selectattr('usage', 'defined') | selectattr('usage', 'equalto', 'key_establishment') | list | length,
-                        'tls_listeners': rows | selectattr('protocol', 'defined') | selectattr('protocol', 'equalto', 'tls') | list | length} -%}
+        {%- set have = {'certificates': 0, 'ssh_host_keys': 0, 'ssh_kex': 0, 'tls_listeners': 0} -%}
+        {%- for r in (pqc_imported_rows | default([])) if r is mapping -%}
+          {%- set what = (r.asset | default('') | string).split(':', 1) | last -%}
+          {%- set proto = r.protocol | default('') | string -%}
+          {%- set usage = r.usage | default('') | string -%}
+          {%- if proto == 'x509' and usage == 'signature' -%}{%- set _ = have.update({'certificates': 1}) -%}{%- endif -%}
+          {%- if proto == 'ssh' and usage == 'signature' and (what is search('(^|[/\\\\])ssh_host_[^/\\\\]*_key(\\.pub)?$') or what is match('^ssh:([0-9]+:|mgmt:)?hostkey(:[A-Za-z0-9_.-]+)?$')) -%}{%- set _ = have.update({'ssh_host_keys': 1}) -%}{%- endif -%}
+          {%- if proto == 'ssh' and usage == 'key_establishment' and not what.startswith('ssh_client:') -%}{%- set _ = have.update({'ssh_kex': 1}) -%}{%- endif -%}
+          {%- if proto == 'tls' -%}{%- set _ = have.update({'tls_listeners': 1}) -%}{%- endif -%}
+        {%- endfor -%}
         {%- for sec in _all_sections if sec in _required and have[sec] == 0 and 'cbom' not in _accepted_gaps and ('cbom|' ~ sec) not in _accepted_gaps -%}
           {%- set _ = n.append('not_read|cbom|' ~ sec ~ '|the document holds no asset of this class and states nothing about it') -%}
         {%- endfor -%}
@@ -386,7 +447,7 @@
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
-        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'tls_unprobed', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed', 'malformed', 'not_read', 'not_assessable', 'read_elsewhere'] -%}{%- set _ = n.append(l) -%}
+        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'tls_unprobed', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed', 'malformed', 'not_read', 'not_assessable', 'read_elsewhere', 'unrenamed'] -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
         {%- elif p[0] == 'alg' and not ((p | length) >= 4 and p[1] and p[3] and p[2] in ['key_establishment', 'signature', 'symmetric', 'hashing']) -%}{%- set _ = n.append('malformed|' ~ l) -%}
         {%- elif p[0] in ['cert', 'sshkey'] and (p | length) >= 3 and p[2] == 'unparsable' -%}{%- set _ = n.append('unparsable|' ~ p[0] ~ '|' ~ p[1]) -%}

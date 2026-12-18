@@ -543,6 +543,8 @@ AK_USERS = {
     "dave": "slow",        # the read as dave times out
     "erin": "norun",       # read, and ssh-keygen could not be started as erin
     "frank": "multi",      # read, holds an ED25519 key, two RSA 2048 keys and a comment: every type and size
+    "gina": "big",         # 1 MiB + 1 byte: the cap is on the read, not on a stat before it
+    "hal": "exact",        # exactly 1 MiB, a key at the end: read whole, not too large
 }
 
 
@@ -552,9 +554,9 @@ def _authorized_keys_block():
     return shell[start:shell.index("# ── NSS certificate databases")]
 
 
-def _run_authorized_keys_block(tmp_path, getent=True):
+def _run_authorized_keys_block(tmp_path, getent=True, runuser=True):
     """The collector's own authorized_keys block, run by bash with the commands that need root or a
-    real user (getent, stat -c, runuser, timeout) replaced by functions; ssh-keygen is the real one."""
+    real user (getent, runuser, timeout) replaced by functions; ssh-keygen is the real one."""
     import shutil
     import subprocess
     if not shutil.which("ssh-keygen") or not shutil.which("bash"):
@@ -572,19 +574,24 @@ def _run_authorized_keys_block(tmp_path, getent=True):
         body = key.with_suffix(".pub").read_text() if kind != "nokey" else "# no key here\n"
         if kind == "multi":
             body = "# keys for frank\n" + body + rsa[0] + 'from="192.0.2.0/24" ' + rsa[1]
+        if kind in ("big", "exact"):
+            pad = 1048576 - len(body) - 1 + (1 if kind == "big" else 0)
+            body = "#" + "x" * (pad - 1) + "\n" + body
         (home / ".ssh" / "authorized_keys").write_text(body)
         passwd.append("%s:x:1000:1000::%s:/bin/bash" % (user, home))
     stubs = "\n".join([
         "nm() { printf '%s' \"$1\"; }",
         "st=''",
-        "stat() { case \"$2\" in %s) wc -c < \"$3\" | tr -d ' ' ;; %U) echo root ;; esac; }",
         ("getent() { printf '%s\\n' " + " ".join("'%s'" % p for p in passwd) + "; }") if getent else "",
-        "runuser() { local u=$2; shift 3; case \"$u:$1\" in carol:cat) return 1 ;; erin:ssh-keygen) return 126 ;; esac; \"$@\"; }",
-        "timeout() { shift; case \"$*\" in *'-u dave -- cat'*) return 124 ;; esac; \"$@\"; }",
+        ("runuser() { local u=$2; shift 3; case \"$u:$1\" in carol:head) return 1 ;; erin:ssh-keygen) return 126 ;; esac; \"$@\"; }"
+         if runuser else ""),
+        "timeout() { shift; case \"$*\" in *'-u dave -- head'*) return 124 ;; esac; \"$@\"; }",
     ])
     script = stubs + "\n" + _authorized_keys_block()
     if not getent:
         script = script.replace("command -v getent >/dev/null 2>&1", "false")
+    if not runuser:
+        script = script.replace("if ! command -v runuser >/dev/null 2>&1; then", "if true; then")
     res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
     assert res.returncode == 0, res.stderr
     return res.stdout.splitlines()
@@ -601,8 +608,11 @@ def test_the_collector_tells_a_file_it_could_not_read_from_a_file_with_no_key(tm
     assert "not_read|authorized_keys|%s|it could not be read as its user, exit 1" % ak["carol"] in lines
     assert "not_read|authorized_keys|%s|reading it as its user timed out after 10 s" % ak["dave"] in lines
     assert "not_read|authorized_keys|%s|ssh-keygen did not run as its user, exit 126" % ak["erin"] in lines
+    assert "not_read|authorized_keys|%s|too_large" % ak["gina"] in lines
+    assert not [l for l in lines if l.startswith("sshkey|") and ak["gina"] in l]
+    assert "sshkey|%s|ED25519|256" % ak["hal"] in lines                # 1 MiB exactly: read whole
     # none of the three that were not read is reported as a file with no key
-    assert not [l for l in lines if l.startswith("sshkey|") and any(ak[u] in l for u in ("carol", "dave", "erin"))]
+    assert not [l for l in lines if l.startswith("sshkey|") and any(ak[u] in l for u in ("carol", "dave", "erin", "gina"))]
     # through the mapper: the file with no key is a note, each file not read makes the collection incomplete
     out = _render(lambda fixture: _before_end(fixture, *lines))
     assert out["system_info"]["collector_incomplete"] == [l for l in lines if l.startswith("not_read|authorized_keys|")]
@@ -612,6 +622,20 @@ def test_the_collector_tells_a_file_it_could_not_read_from_a_file_with_no_key(tm
     assert "unparsable|sshkey|%s" % ak["bob"] in out["system_info"]["collector_notes"]
 
 
+def test_without_runuser_no_authorized_keys_file_is_read_as_root(tmp_path):
+    lines = _run_authorized_keys_block(tmp_path, runuser=False)
+    assert lines and all(l.startswith("not_read|authorized_keys|") and
+                         l.endswith("|runuser is not installed, and the file is never read as root") for l in lines)
+    assert len(lines) == len(AK_USERS)
+
+
+def test_the_collector_checks_no_size_before_the_read():
+    """Static: no stat of the file before reading it (time of check, time of use); the cap is head -c."""
+    block = _authorized_keys_block()
+    code = "\n".join(l for l in block.splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\bstat\b", code) and "head -c 1048577" in code and 'cat -- "$f"' not in block
+
+
 def test_without_getent_the_authorized_keys_are_a_missing_command(tmp_path):
     lines = _run_authorized_keys_block(tmp_path, getent=False)
     assert lines == ["missing_cmd|getent"]
@@ -619,10 +643,10 @@ def test_without_getent_the_authorized_keys_are_a_missing_command(tmp_path):
     assert out["system_info"]["collector_incomplete"] == ["missing_cmd|getent"]
 
 
-@pytest.mark.parametrize("why", ["larger than 1 MB", "it could not be read as its user, exit 1",
+@pytest.mark.parametrize("why", ["too_large", "it could not be read as its user, exit 1",
                                  "reading it as its user timed out after 10 s", "ssh-keygen timed out after 10 s",
                                  "ssh-keygen did not run as its user, exit 126",
-                                 "runuser is not installed and the file is a link or is not owned by its user"])
+                                 "runuser is not installed, and the file is never read as root"])
 def test_an_authorized_keys_file_that_was_not_read_makes_the_collection_incomplete(why):
     line = "not_read|authorized_keys|/home/bob/.ssh/authorized_keys|" + why
     out = _render(lambda lines: _before_end(lines, line))
@@ -884,21 +908,43 @@ def _aap(ssh_client="captured", api_status=200):
     return base.lines_for({"plan": plan, "reads": reads, "ssh_client": client}, "aap")
 
 
+# the API fixture holds one gateway service node with no address; the test site accepts that record
+AAP_FIXTURE_GAP = ["unparsed|aap"]
+
+
+def test_aap_a_record_the_reader_drops_is_incomplete():
+    lines = _aap()
+    line = "unparsed|aap|gateway service node|no address or service_cluster"
+    assert line in lines
+    _refused(_render_lines(lines, "aap"), line)
+    _whole(_render_lines(lines, "aap", pqc_accepted_gaps={"aap": AAP_FIXTURE_GAP}))
+
+
 def test_aap_a_read_that_did_not_happen_makes_the_collection_incomplete():
-    _whole(_render_lines(_aap(), "aap"))
     lines = _aap(ssh_client=None)                                     # ssh -G did not run
     line = next(l for l in lines if l.startswith("not_read|aap|ssh_client|"))
-    _refused(_render_lines(lines, "aap"), line)
-    assert _render_lines(lines, "aap", pqc_accepted_gaps={"aap": ["aap|ssh_client"]})["system_info"]["collector_ok"] is True
+    _refused(_render_lines(lines, "aap", pqc_accepted_gaps={"aap": AAP_FIXTURE_GAP}), line)
+    accepted = {"aap": AAP_FIXTURE_GAP + ["aap|ssh_client"]}
+    assert _render_lines(lines, "aap", pqc_accepted_gaps=accepted)["system_info"]["collector_ok"] is True
     lines = _aap(api_status=401)                                      # an API read the token was refused
     line = next(l for l in lines if l.startswith("not_read|aap|api controller_instances|"))
-    _refused(_render_lines(lines, "aap"), line)
+    _refused(_render_lines(lines, "aap", pqc_accepted_gaps={"aap": AAP_FIXTURE_GAP}), line)
+
+
+def test_aap_mesh_listeners_the_site_chose_not_to_read_are_a_gap_it_must_accept():
+    base = _collectors()
+    plan = base._aap_plan(read_mesh=False)
+    reads = [base._aap_read(e["host"], e["ports"]) for e in plan["endpoints"]]
+    lines = base.lines_for({"plan": plan, "reads": reads, "ssh_client": _ssh_client()}, "aap")
+    line = next(l for l in lines if l.startswith("not_read|aap|mesh|"))
+    _refused(_render_lines(lines, "aap", pqc_accepted_gaps={"aap": AAP_FIXTURE_GAP}), line)
+    assert _render_lines(lines, "aap", pqc_accepted_gaps={"aap": AAP_FIXTURE_GAP + ["aap|mesh"]})["system_info"]["collector_ok"] is True
 
 
 def test_aap_a_credential_whose_key_is_read_on_the_managed_node_is_a_note():
     """Not a read that failed: the API returns the key encrypted, and the Linux collector reads its
     algorithm from authorized_keys where it is used (read_elsewhere)."""
-    out = _render_lines(_aap(), "aap")
+    out = _render_lines(_aap(), "aap", pqc_accepted_gaps={"aap": AAP_FIXTURE_GAP})
     assert [n for n in out["system_info"]["collector_notes"] if n.startswith("read_elsewhere|aap|credential:")]
     assert out["system_info"]["collector_ok"] is True
 
@@ -964,3 +1010,91 @@ def test_the_default_accepts_no_gap_and_a_string_accepts_nothing():
         extra = {} if value is None else {"pqc_accepted_gaps": value}
         out = _render(lambda lines: _before_end(lines, line), **extra)
         assert out["system_info"]["collector_incomplete"] == [line], value
+
+
+# ── a CBOM section counts as read only from an asset of that section's own kind ──
+
+def _cbom_rows(*rows):
+    return [dict(zip(("asset", "algorithm", "usage", "protocol"), r)) for r in rows]
+
+
+@pytest.mark.parametrize("rows, missing", [
+    # rows that share a protocol with a section but are not its evidence
+    (_cbom_rows(("h:ssh:hostkey_algorithms", "ssh-ed25519", "signature", "ssh"),
+                ("h:ssh_client:hostkey_algorithms", "rsa-sha2-512", "signature", "ssh"),
+                ("h:/home/bob/.ssh/authorized_keys", "ED25519", "signature", "ssh"),
+                ("h:ssh_client:kex", "curve25519-sha256", "key_establishment", "ssh"),
+                ("h:/etc/pki/tls/certs/a.pem", "SHA-256", "hashing", "x509")),
+     ["certificates", "ssh_host_keys", "ssh_kex", "tls_listeners"]),
+    # each section's own evidence
+    (_cbom_rows(("h:/etc/ssh/ssh_host_ed25519_key.pub", "ED25519", "signature", "ssh"),
+                ("h:sshd", "mlkem768x25519-sha256", "key_establishment", "ssh"),
+                ("h:/etc/pki/tls/certs/a.pem", "RSA-2048", "signature", "x509"),
+                ("h:tls:443", "X25519MLKEM768", "key_establishment", "tls")), []),
+    (_cbom_rows(("h:ssh:22:hostkey:RSA", "RSA-3072", "signature", "ssh"), ("h:ssh:kex", "curve25519-sha256", "key_establishment", "ssh"),
+                ("h:C:\\ProgramData\\ssh\\ssh_host_rsa_key.pub", "RSA-2048", "signature", "ssh"),
+                ("h:https:suite:tls13-aes256-gcm-sha384", "AES256-GCM", "symmetric", "tls")), ["certificates"]),
+    (_cbom_rows(("h:ssh:mgmt:hostkey", "ECDSA-P384", "signature", "ssh"), ("h:ssh:hostkey", "RSA-2048", "signature", "ssh")),
+     ["certificates", "ssh_kex", "tls_listeners"]),
+])
+def test_a_cbom_section_is_read_only_from_an_asset_of_its_own_kind(rows, missing):
+    out = _render_lines(["info|platform|cbom", "end:ok"], "cbom", pqc_imported_rows=rows)
+    assert [g.split("|")[2] for g in out["system_info"]["collector_incomplete"]] == missing
+
+
+# ── an input entry a parser dropped (unparsed, malformed) makes the collection incomplete ──
+
+def test_panos_an_element_the_parser_does_not_read_makes_the_collection_incomplete():
+    base = _collectors()
+    raw = base._panos_raw("panos_legacy")
+    _whole(_render_lines(base.lines_for(raw, "panos"), "panos"))
+    cfg = raw["show config running"]
+    assert "</ike-crypto-profiles>" in cfg
+    raw["show config running"] = cfg.replace("<dh-group>", "<future-option>yes</future-option><dh-group>", 1)
+    lines = base.lines_for(raw, "panos")
+    line = next(l for l in lines if l.startswith("unparsed|") and "future-option" in l)
+    _refused(_render_lines(lines, "panos"), line)
+    where = line.split("|")[1]
+    assert _render_lines(lines, "panos", pqc_accepted_gaps={"panos": ["unparsed|" + where]})["system_info"]["collector_ok"] is True
+
+
+def test_ios_a_key_pair_whose_type_is_not_read_makes_the_collection_incomplete():
+    base = _collectors()
+    raw = base._ios_raw("ios_legacy")
+    raw["show crypto key mypubkey all"] = raw["show crypto key mypubkey all"].replace("Key type: RSA KEYS", "Key type: XMSS KEYS", 1)
+    lines = base.lines_for(raw, "ios")
+    line = next(l for l in lines if l.startswith("unparsed|show crypto key mypubkey all|"))
+    _refused(_render_lines(lines, "ios"), line)
+
+
+@pytest.mark.parametrize("change, marker", [
+    (lambda r: r.update(tls13_probes=r["tls13_probes"] + [{"port": "https", "handshake_ok": True}]), "malformed|tls13_probes"),
+    (lambda r: r.update(ssh_host_keys=r["ssh_host_keys"] + ["not a mapping"]), "malformed|ssh_host_keys"),
+    (lambda r: r.update(tls_services=r["tls_services"] + [{"port": None}]), "malformed|tls_services"),
+    (lambda r: r.update(sshd_crypto_lines=["Ciphers +aes128-cbc"] + r["sshd_crypto_lines"]), "unparsed|sshd|Ciphers"),
+])
+def test_snapshot_an_entry_the_import_dropped_makes_the_collection_incomplete(change, marker):
+    import copy
+    base = _collectors()
+    cbom = _cbom_module()
+    report = json.loads((HERE / "captured" / "pqc_ansible_crypto_report_rhel10.json").read_text())
+    report = report.get("pqc_crypto_report", report)
+    lines = base.lines_for(cbom.pqc_snapshot_import(copy.deepcopy(report), "2026-12-07", 30)["lines"], "linux")
+    _whole(_render_lines(lines, "pqc_ansible_snapshot"))
+    broken = copy.deepcopy(report)
+    change(broken)
+    lines = base.lines_for(json.loads(json.dumps(cbom.pqc_snapshot_import(broken, "2026-12-07", 30)))["lines"], "linux")
+    assert marker in lines
+    _refused(_render_lines(lines, "pqc_ansible_snapshot"), marker)
+
+
+def test_a_name_emitted_as_printed_is_a_row_and_a_note_not_a_gap():
+    """unrenamed: the parser had no rename for a name and emitted the row as printed (the policy reports
+    it as unrecognised). Nothing was dropped, so it is a note: the BIG-IP fixture's DEFAULT keyword."""
+    base = _collectors()
+    lines = base.lines_for(base._bigip_raw("bigip_legacy"), "bigip")
+    note = next(l for l in lines if l.startswith("unrenamed|ltm profile client-ssl ciphers|DEFAULT|"))
+    assert "alg|clientssl:/Common/clientssl-legacy|symmetric|DEFAULT|tls" in lines
+    out = _render_lines(lines, "bigip")
+    _whole(out)
+    assert note in out["system_info"]["collector_notes"]
