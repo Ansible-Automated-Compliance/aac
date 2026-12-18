@@ -263,8 +263,10 @@
         done
         return 0
       }
-      # akfile <user> <file> <name as printed>: the lines for one authorized_keys file
-      akfile() {
+      # akfile <user> <file> <name as printed>: the lines for one authorized_keys file. The work is
+      # in akfile1; akfile removes both temporary files after it on every path
+      akfile() { akfile1 "$@"; rm -f "$akt" "$kout"; akt=""; kout=""; }
+      akfile1() {
         local u=$1 f=$2 sf=$3 ps sz kt prc
         akt=$(mktemp) && kout=$(mktemp) || { echo "not_read|authorized_keys|$sf|no temporary file could be made"; rm -f "$akt"; return; }
         ( nofds; timeout -k 2 10 runuser -u "$u" -- head -c 1048577 -- "$f" ) </dev/null 2>/dev/null | timeout -k 2 12 head -c 1048577 >"$akt"
@@ -373,8 +375,13 @@
         [ "$objs" = 0 ] || echo "not_read|nss|$sd|certutil is not installed"
         continue
       fi
-      # at most 1 MiB of listing: a longer one fails the pipeline (pipefail) and is not_read
-      lst=$(set -o pipefail; timeout -k 2 20 certutil -L -d "$db" </dev/null 2>/dev/null | head -c 1048576) || { echo "not_read|nss|$sd|certutil could not list the database"; continue; }
+      # at most 1 MiB of listing: 1 MiB + 1 byte is read, and the length is checked, so a cap that
+      # is hit is said (never a silently shortened listing). The status of certutil travels as a
+      # last line (a substitution keeps no PIPESTATUS)
+      lst=$(timeout -k 2 20 certutil -L -d "$db" </dev/null 2>/dev/null | head -c 1048577; printf '\n!rc=%s' "${PIPESTATUS[0]}")
+      lrc=${lst##*!rc=}; lst=${lst%!rc=*}
+      if [ "${#lst}" -ge 1048576 ]; then echo "not_read|nss|$sd|the listing is over 1 MiB"; continue; fi
+      if [ "$lrc" != 0 ]; then echo "not_read|nss|$sd|certutil could not list the database"; continue; fi
       while IFS= read -r nick; do
         [ -n "$nick" ] || continue
         nn=$((nn + 1)); if [ "$nn" -gt 200 ]; then echo "truncated|nss"; break 2; fi

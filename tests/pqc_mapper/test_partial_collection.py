@@ -1191,7 +1191,7 @@ def test_the_fixture_prints_each_singleton_once():
     assert not [g for g in out["system_info"]["collector_incomplete"] if g.startswith("duplicate|")]
 
 
-def _run_hostile_users(tmp_path, behaviours, budget=None):
+def _run_hostile_users(tmp_path, behaviours, budget=None, tmpdir=None):
     """The authorized_keys block with the real `timeout`, `head`, `cat` and `ssh-keygen` and a
     `runuser` PROGRAM that, as each user, does what that user makes it do (a process run as a user is
     fully controlled by that user). Returns (output lines, seconds, {user: authorized_keys path})."""
@@ -1224,6 +1224,8 @@ def _run_hostile_users(tmp_path, behaviours, budget=None):
     env = dict(os.environ, PATH=str(bindir) + ":" + os.environ["PATH"])
     if budget is not None:
         env["PQC_AK_BUDGET"] = str(budget)
+    if tmpdir is not None:
+        env["TMPDIR"] = str(tmpdir)
     started = time.monotonic()
     res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=180, env=env)
     return res.stdout.splitlines(), time.monotonic() - started, {u: str(p) for u, p in paths.items()}
@@ -1339,3 +1341,65 @@ def test_key_store_text_is_split_with_bounded_lines_certificates_and_count(tmp_p
     started = time.monotonic()
     assert _run_pemcerts(tmp_path, "B" * 8 * 1024 * 1024) == ["malformed|keystore_entry|store.p12"]
     assert time.monotonic() - started < 20
+
+
+
+def test_no_temporary_file_outlives_its_authorized_keys_file_on_any_path(tmp_path):
+    """Every return of the per-file work (a timeout, an ssh-keygen status, a read that failed) leaves
+    no temporary file behind."""
+    tmpdir = tmp_path / "tmp"
+    tmpdir.mkdir()
+    behaviours = {
+        "slowkey": ("slowkey:ssh-keygen", "exec sleep 60"),           # ssh-keygen times out
+        "badkey": ("badkey:ssh-keygen", "exit 1"),                    # ssh-keygen exits 1
+        "badread": ("badread:head", "exit 1"),                        # the read fails
+        "flood": ("flood:head", "exec yes AAAAAAAAAAAAAAAA"),         # too_large
+        "fine": ("", ""),
+    }
+    lines, _, ak = _run_hostile_users(tmp_path, behaviours, tmpdir=tmpdir)
+    assert "not_read|authorized_keys|%s|ssh-keygen timed out after 10 s" % ak["slowkey"] in lines
+    assert "not_read|authorized_keys|%s|ssh-keygen did not run as its user, exit 1" % ak["badkey"] in lines
+    assert "not_read|authorized_keys|%s|it could not be read as its user, exit 1" % ak["badread"] in lines
+    assert "not_read|authorized_keys|%s|too_large" % ak["flood"] in lines
+    assert "sshkey|%s|ED25519|256" % ak["fine"] in lines
+    assert list(tmpdir.iterdir()) == []
+
+
+def _run_nss_listing(tmp_path, listing_cmd):
+    """The collector's NSS block on one database directory, with a certutil that runs listing_cmd."""
+    import os
+    import shutil
+    import subprocess
+    real_timeout = shutil.which("timeout") or shutil.which("gtimeout")
+    if not (real_timeout and shutil.which("bash")):
+        pytest.skip("needs bash and GNU timeout")
+    db = tmp_path / "nssdb"
+    db.mkdir()
+    (db / "cert9.db").write_text("")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "timeout").symlink_to(real_timeout)
+    (bindir / "certutil").write_text("#!/bin/bash\n" + listing_cmd + "\n")
+    (bindir / "certutil").chmod(0o755)
+    shell = yaml.safe_load((TASKS / "collect_pqc_crypto_facts.yml").read_text())[0]["shell"]
+    block = shell[shell.index("# ── NSS certificate databases"):shell.index("# ── Java and PKCS#12 key stores")]
+    script = "export LC_ALL=C\nnm() { printf '%s' \"$1\"; }\n" + block
+    env = dict(os.environ, PATH=str(bindir) + ":" + os.environ["PATH"], PQC_NSS_DB_DIRS=str(db))
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120, env=env)
+    return [l for l in res.stdout.splitlines() if str(db) in l]
+
+
+@pytest.mark.parametrize("listing, expected", [
+    ("head -c 2097152 /dev/zero | tr '\\0' x", "the listing is over 1 MiB"),      # well over the cap
+    ("head -c 1048576 /dev/zero | tr '\\0' x", "the listing is over 1 MiB"),      # exactly at the cap
+    ("head -c 1048577 /dev/zero | tr '\\0' x; exit 0", "the listing is over 1 MiB"),
+    ("echo 'Certificate Nickname    Trust Attributes'; echo '    SSL,S/MIME,JAR/XPI'; exit 1", "certutil could not list the database"),
+])
+def test_an_nss_listing_at_or_over_its_cap_is_not_read_never_shortened(tmp_path, listing, expected):
+    lines = _run_nss_listing(tmp_path, listing)
+    assert len(lines) == 1 and lines[0].startswith("not_read|nss|") and lines[0].endswith("|" + expected), lines
+
+
+def test_an_nss_listing_under_the_cap_is_read(tmp_path):
+    lines = _run_nss_listing(tmp_path, "echo 'Certificate Nickname    Trust Attributes'; echo '    SSL,S/MIME,JAR/XPI'; exit 0")
+    assert lines == []                                              # an empty database: no line, no gap
