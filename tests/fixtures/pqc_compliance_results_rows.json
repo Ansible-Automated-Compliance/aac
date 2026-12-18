@@ -1,0 +1,23 @@
+{
+  "_comment": "CONSTRUCTED fixture: rows in the shape ansible/playbooks/pqc_cmdb_join_report.yml selects from compliance_results (framework = 'pqc'), with the metadata keys pqc_readiness_assessment.yml stores.",
+  "rows": [
+    {"hostname": "app01.example.com", "compliant": false, "compliance_percentage": 40.0,
+     "violations": [{"control_id": "PQC NIST IR 8547", "severity": "high", "message": "constructed"}],
+     "metadata": {"inventory_assets_total": 12, "inventory_assets_quantum_vulnerable": 9, "inventory_assets_pqc": 3,
+                  "mlkem_available": true, "openssl_version": "3.5.1", "crypto_policy": "DEFAULT", "profile": "general"},
+     "evaluation_timestamp": "2026-12-01 10:00:00"},
+    {"hostname": "APP01.example.com", "compliant": false, "compliance_percentage": 30.0,
+     "violations": [], "metadata": {"inventory_assets_total": 12, "inventory_assets_quantum_vulnerable": 11, "inventory_assets_pqc": 1},
+     "evaluation_timestamp": "2026-11-01 10:00:00"},
+    {"hostname": "DB01", "compliant": false, "compliance_percentage": 20.0,
+     "violations": "[{\"control_id\": \"PQC CNSA 2.0\", \"severity\": \"high\", \"message\": \"constructed\"}, {\"control_id\": \"PQC EO 14412\", \"severity\": \"high\", \"message\": \"constructed\"}]",
+     "metadata": "{\"inventory_assets_total\": 7, \"inventory_assets_quantum_vulnerable\": 7, \"inventory_assets_pqc\": 0, \"mlkem_available\": false, \"openssl_version\": \"1.1.1k\"}",
+     "evaluation_timestamp": "2026-12-01 10:05:00"},
+    {"hostname": "web01.example.com", "compliant": false, "compliance_percentage": 50.0,
+     "violations": [], "metadata": {"inventory_assets_total": 5, "inventory_assets_quantum_vulnerable": 2, "inventory_assets_pqc": 3},
+     "evaluation_timestamp": "2026-12-01 10:10:00"},
+    {"hostname": "newhost.example.com", "compliant": false, "compliance_percentage": 60.0,
+     "violations": [], "metadata": {},
+     "evaluation_timestamp": "2026-12-01 10:15:00"}
+  ]
+}

@@ -18,9 +18,31 @@ ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS change_provider varchar(50
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS external_ref    varchar(100);
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS phase           varchar(40);
 ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS outcome         varchar(40);
+-- Approval, written only by patch_change_record.yml (action: approve) from the
+-- platform's own approval record, never from a launch variable.
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approved_by     varchar(255);
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approved_at     timestamptz;
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_source varchar(40);
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_ref    varchar(255);
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS approval_ids    bigint[];
+-- The workflow job the record was opened in. An approval is only recorded on a
+-- record opened by the workflow job whose approval was read.
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS workflow_job_id bigint;
+-- The job that opened the record, from the controller's record of that job.
+-- NULL when the open step had no token: such a record cannot be approved.
+ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS opened_by_job_id bigint;
+
+-- One approval is recorded on at most one change record. The approve statement
+-- also refuses an approval id that any other record already carries.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tickets_approval_ref
+    ON helpdesk_tickets (approval_source, approval_ref) WHERE approval_ref IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_tickets_cve
     ON helpdesk_tickets (cve_id) WHERE cve_id IS NOT NULL;
+
+COMMENT ON COLUMN helpdesk_tickets.approved_by IS
+  'Who approved the change, as the platform recorded it (AAP: workflow approval approved_or_denied_by). '
+  'approval_source says which platform; approval_ref identifies its approval record.';
 
 COMMENT ON COLUMN helpdesk_tickets.outcome IS
   'Terminal outcome: patched | patch_failed | service_failed_after_patch | rolled_back | rejected. '

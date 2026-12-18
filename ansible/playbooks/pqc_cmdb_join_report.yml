@@ -1,0 +1,268 @@
+---
+# AAC - PQC CMDB Join Report
+#
+# Puts what the ServiceNow CMDB says about a host (owner, support group,
+# environment, status, lifecycle stage) beside what the AAC scan found on it
+# (cryptographic assets, quantum-vulnerable count).
+#
+# DESIGN RULE: the CMDB supplies ownership and lifecycle. The cryptographic
+# inventory always comes from the AAC scan (pqc_readiness_assessment.yml). A
+# CMDB does not record which SSH version or which algorithms a host runs, so
+# it is never the source of the cryptographic inventory.
+#
+# Read-only on both sides: one GET of the CMDB class, one SELECT of the stored
+# PQC results. Writes nothing to ServiceNow or the evidence tables, and
+# evaluates no policy. The join is scripts/pqc_cmdb_join.py (unit-tested).
+#
+# Hosts the scan found that the CMDB does not have, CMDB records with no scan,
+# and ambiguous matches (two CMDB records for one host) are all listed in the
+# report. None is dropped and none is guessed.
+#
+# The stored results are read with an inline SELECT, the same way every other
+# report playbook reads the evidence tables; writes still go only through the
+# store roles.
+#
+# ── Variables ────────────────────────────────────────────────────────
+#   snow_instance / snow_username / snow_password
+#                         the same variables notify_servicenow_violations.yml
+#                         uses; supply them from an AAP credential or the vault
+#                         snow_instance is a bare host name and must be listed
+#                         in snow_instance_allowlist in
+#                         ansible/vars/site_config.yml (read from that file
+#                         only, never from extra vars). There is no wildcard:
+#                         anyone can own a tenant under service-now.com. With no
+#                         list, the job stops.
+#                         It is checked before any request carries the password.
+#                         The instance certificate is always verified.
+#   pqc_cmdb_class        CMDB class to read (default: cmdb_ci_server)
+#   pqc_cmdb_query        optional ServiceNow encoded query to narrow the read
+#   pqc_cmdb_match_keys   ordered match keys, from fqdn, name, serial_number,
+#                         short_name (default: [fqdn, name])
+#
+# Output: <checkout>/reports/pqc_cmdb_join_<timestamp>.json and .csv. The
+# directory is fixed; the two paths are built and checked before anything runs.
+#
+# ── AAP Job Template ─────────────────────────────────────────────────
+#   EE: AAC Compliance EE with the servicenow.itsm collection, hosts:
+#   localhost. Credentials: Ansible Vault and the ServiceNow credential.
+
+- name: PQC scan results joined to the ServiceNow CMDB
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  become: false
+
+  vars:
+    pqc_cmdb_class: "cmdb_ci_server"
+    pqc_cmdb_query: ""
+    pqc_cmdb_match_keys: ["fqdn", "name"]
+    # cmdb_ci columns documented in the RETURN block of
+    # servicenow.itsm.configuration_item_info. Keep in step with CMDB_FIELDS in
+    # scripts/pqc_cmdb_join.py (tests/test_pqc_servicenow_static.py checks it).
+    pqc_cmdb_fields:
+      - sys_id
+      - name
+      - fqdn
+      - serial_number
+      - sys_class_name
+      - owned_by
+      - managed_by
+      - support_group
+      - assigned_to
+      - environment
+      - install_status
+      - operational_status
+      - life_cycle_stage
+      - life_cycle_stage_status
+      - install_date
+      - warranty_expiration
+      - model_id
+      - manufacturer
+      - asset_tag
+
+  tasks:
+    - name: Load site configuration when present
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found:
+        - files: ["../vars/site_config.yml"]
+          skip: true
+
+    - name: Load vault secrets when present
+      ansible.builtin.include_vars: "{{ item }}"
+      with_first_found:
+        - files: ["../vars/vault_secrets.yml"]
+          skip: true
+      no_log: true
+
+    - name: Validate inputs
+      ansible.builtin.assert:
+        that:
+          - (snow_username | default('', true)) | trim | length > 0
+          - (snow_password | default('', true)) | length > 0
+          - (compliance_db_password | default('', true)) | length > 0
+          - pqc_cmdb_class is match('^cmdb_ci[a-z0-9_]*$')
+          - pqc_cmdb_match_keys is sequence and pqc_cmdb_match_keys is not string
+          - pqc_cmdb_match_keys | length > 0
+          - pqc_cmdb_match_keys | difference(['fqdn', 'name', 'serial_number', 'short_name']) | length == 0
+        fail_msg: >-
+          Needs snow_username, snow_password and compliance_db_password (from a
+          credential or the vault), a CMDB class that starts with cmdb_ci, and
+          match keys from fqdn / name / serial_number / short_name.
+
+    # Before any request carries the password. The allowlist is read from the
+    # site configuration file inside the expression, so a launch-time extra
+    # var cannot widen it; a variable of the same name is ignored.
+    - name: Refuse a ServiceNow instance that is not a plain, expected host name
+      ansible.builtin.assert:
+        that:
+          - snow_instance is defined
+          - snow_instance is string
+          - snow_instance is match('^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$')
+          - snow_instance | regex_replace('[a-z0-9.-]', '') == ''
+          - >-
+            snow_instance in
+            ((lookup('ansible.builtin.file', playbook_dir ~ '/../vars/site_config.yml', errors='ignore')
+              | default('', true) | from_yaml | default({}, true)).snow_instance_allowlist | default([], true) | list)
+        fail_msg: >-
+          snow_instance must be a bare lower-case host name (no scheme, path,
+          port, user, query or fragment) that is listed in
+          snow_instance_allowlist in ansible/vars/site_config.yml. The list is
+          read from that file only; when it is missing or empty the job stops.
+          No request was sent.
+
+    - name: Build the two report paths under the fixed report directory
+      ansible.builtin.set_fact:
+        pqc_cmdb_report_dir: "{{ (playbook_dir ~ '/../../reports') | realpath }}"
+        pqc_cmdb_tag: "{{ ansible_date_time.iso8601_basic_short }}"
+        pqc_cmdb_json: "{{ (playbook_dir ~ '/../../reports') | realpath }}/pqc_cmdb_join_{{ ansible_date_time.iso8601_basic_short }}.json"
+        pqc_cmdb_csv: "{{ (playbook_dir ~ '/../../reports') | realpath }}/pqc_cmdb_join_{{ ansible_date_time.iso8601_basic_short }}.csv"
+
+    # Checks the values that will be used, so a same-named extra var that
+    # replaced one of the facts above stops the job here.
+    - name: Refuse report paths outside the fixed report directory
+      ansible.builtin.assert:
+        that:
+          - pqc_cmdb_tag is string
+          - pqc_cmdb_tag is match('^[0-9T]+$')
+          - pqc_cmdb_tag | regex_replace('[0-9T]', '') == ''
+          - pqc_cmdb_report_dir == (playbook_dir ~ '/../../reports') | realpath
+          - pqc_cmdb_json == (playbook_dir ~ '/../../reports') | realpath ~ '/pqc_cmdb_join_' ~ pqc_cmdb_tag ~ '.json'
+          - pqc_cmdb_csv == (playbook_dir ~ '/../../reports') | realpath ~ '/pqc_cmdb_join_' ~ pqc_cmdb_tag ~ '.csv'
+          - "'..' not in (pqc_cmdb_json ~ pqc_cmdb_csv).split('/')"
+        fail_msg: >-
+          The report is written only to pqc_cmdb_join_<timestamp>.json and .csv
+          in the product's reports directory. The directory, the file names and
+          the timestamp tag cannot be set at launch.
+
+    - name: Read ownership and lifecycle from the CMDB (read-only)
+      servicenow.itsm.configuration_item_info:
+        instance:
+          host: "https://{{ snow_instance }}"
+          username: "{{ snow_username }}"
+          password: "{{ snow_password }}"
+          validate_certs: true
+        sys_class_name: "{{ pqc_cmdb_class }}"
+        sysparm_query: "{{ (pqc_cmdb_query | default('', true)) or omit }}"
+        sysparm_display_value: "true"
+        return_fields: "{{ pqc_cmdb_fields }}"
+      register: cmdb_read
+      no_log: true
+
+    - name: Refuse to join against an empty CMDB read
+      ansible.builtin.assert:
+        that: cmdb_read.records | default([]) | length > 0
+        fail_msg: >-
+          The CMDB returned no {{ pqc_cmdb_class }} records. Every scanned host
+          would be reported as missing from the CMDB, which is more likely a
+          wrong class, a query that matches nothing, or an account that cannot
+          read the table. Nothing was written.
+
+    - name: Read the latest stored PQC scan result per host
+      community.postgresql.postgresql_query:
+        login_host: "{{ pg_host | mandatory }}"
+        login_port: "{{ pg_port | default(5432) }}"
+        login_user: "{{ pg_user | default('postgres') }}"
+        login_password: "{{ compliance_db_password }}"
+        login_db: "{{ pg_database | default('compliance') }}"
+        ssl_mode: "{{ pg_ssl_mode | default('prefer') }}"
+        query: |
+          SELECT DISTINCT ON (lower(hostname))
+                 hostname, compliant, compliance_percentage::float AS compliance_percentage,
+                 violations, metadata, evaluation_timestamp::text AS evaluation_timestamp
+          FROM compliance_results
+          WHERE framework = %(fw)s
+            AND hostname IS NOT NULL
+          ORDER BY lower(hostname), evaluation_timestamp DESC
+        named_args:
+          fw: "pqc"
+      register: pqc_read
+
+    - name: Refuse to report when no PQC scan result is stored
+      ansible.builtin.assert:
+        that: pqc_read.query_result | length > 0
+        fail_msg: >-
+          compliance_results holds no rows with framework 'pqc'. Run
+          "AAC - PQC Readiness Assessment" first: the cryptographic inventory
+          comes from the scan, never from the CMDB.
+
+    - name: Join the two (JSON)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../../scripts/pqc_cmdb_join.py"
+          - --format
+          - json
+        stdin: "{{ pqc_cmdb_join_input | to_json }}"
+      vars: &join_input
+        pqc_cmdb_join_input:
+          cmdb_records: "{{ cmdb_read.records }}"
+          pqc_rows: "{{ pqc_read.query_result }}"
+          match_keys: "{{ pqc_cmdb_match_keys }}"
+      register: join_json
+      changed_when: false
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+
+    - name: Join the two (CSV)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../../scripts/pqc_cmdb_join.py"
+          - --format
+          - csv
+        stdin: "{{ pqc_cmdb_join_input | to_json }}"
+      vars: *join_input
+      register: join_csv
+      changed_when: false
+      no_log: "{{ aac_no_log | default(true) | bool }}"
+
+    - name: Ensure the report directory exists
+      ansible.builtin.file:
+        path: "{{ pqc_cmdb_report_dir }}"
+        state: directory
+        mode: "0750"
+
+    - name: Write the joined report (JSON)
+      ansible.builtin.copy:
+        dest: "{{ pqc_cmdb_json }}"
+        content: "{{ join_json.stdout }}\n"
+        mode: "0640"
+
+    - name: Write the joined report (CSV)
+      ansible.builtin.copy:
+        dest: "{{ pqc_cmdb_csv }}"
+        content: "{{ join_csv.stdout }}"
+        mode: "0640"
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "PQC scan results joined to {{ pqc_cmdb_class }} on {{ pqc_cmdb_match_keys | join(', ') }}"
+          - "  Scanned hosts            : {{ pqc_join_summary.scanned_hosts }}"
+          - "  CMDB records read        : {{ pqc_join_summary.cmdb_records }}"
+          - "  Matched                  : {{ pqc_join_summary.matched }}"
+          - "  Ambiguous (not guessed)  : {{ pqc_join_summary.ambiguous }}"
+          - "  Scanned, not in the CMDB : {{ pqc_join_summary.scan_only }}"
+          - "  In the CMDB, not scanned : {{ pqc_join_summary.cmdb_only }}"
+          - "  Report: {{ pqc_cmdb_json }} and {{ pqc_cmdb_csv }}"
+      vars:
+        pqc_join_summary: "{{ (join_json.stdout | from_json).summary }}"

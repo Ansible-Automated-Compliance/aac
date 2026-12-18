@@ -172,6 +172,7 @@ doesn't have Automation Hub entitlement.
 
 ### Existing in the repo (reuse)
 
+- `ansible/playbooks/pqc_cmdb_join_report.yml` — reads ownership and lifecycle from the CMDB (read-only) and joins it to the stored PQC scan results; see `docs/integration/SERVICENOW_PQC_CMDB.md`, which also covers the change gate for PQC remediation.
 - `ansible/playbooks/notify_servicenow_violations.yml` — the working ServiceNow incident creator. 200+ lines. Reads non-compliant rows from compliance DB, checks SNOW for open incidents per (hostname, framework) tuple, creates new incident with severity mapped from compliance score.
 - `extensions/eda/rulebooks/lab10_itsm_ticket_handler.yml` — generic ITSM webhook receiver on port 5005. Already covers ServiceNow's change-request closure payload shape.
 - `demos/windows_golden_image/playbooks/windows_golden_notify_helpdesk.yml` — companion pattern that writes to a Postgres `helpdesk_tickets` table when SNOW isn't available (used in the Windows Golden Image demo).
