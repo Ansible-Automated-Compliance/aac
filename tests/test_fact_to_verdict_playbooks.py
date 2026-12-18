@@ -262,7 +262,8 @@ def test_assessment_files_are_private(path):
 
 # ── the assessment playbooks pass on what the policy stated, or stop ────────
 
-OPA_ASSESSMENTS = ["cis_rhel9_assessment.yml", "stig_linux_assessment.yml", "stig_oracle_database_19c_assessment.yml",
+OPA_ASSESSMENTS = ["cis_rhel9_assessment.yml", "cis_ubuntu_22_04_assessment.yml", "cis_amazon_linux_2023_assessment.yml",
+                   "stig_linux_assessment.yml", "stig_oracle_database_19c_assessment.yml",
                    "pqc_readiness_assessment.yml"]
 GOOD = {"total_controls": 10, "passed_controls": 9, "failed_controls": 1, "compliant": False, "violations": [],
         "assessment_coverage_percentage": 100, "sections_not_assessed": [], "facts_supplied": True,
@@ -288,7 +289,7 @@ def test_a_report_without_a_boolean_verdict_is_refused(playbook, field, bad):
     assert not _gate_holds(playbook, result)
 
 
-@pytest.mark.parametrize("playbook", OPA_ASSESSMENTS[:3])
+@pytest.mark.parametrize("playbook", OPA_ASSESSMENTS[:-1])  # all but PQC
 @pytest.mark.parametrize("field", ["total_controls", "passed_controls", "failed_controls"])
 @pytest.mark.parametrize("bad", ["ABSENT", None, "7"])
 def test_a_report_without_its_counts_as_numbers_is_refused(playbook, field, bad):
