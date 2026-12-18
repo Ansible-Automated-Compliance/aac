@@ -32,18 +32,45 @@
 # store, say) passes its own list, and pqc_section_of_command maps its
 # commands to sections. A missing_cmd for a command that is in no map is
 # treated as required: an unknown gap is not a pass.
-# The other collectors (pqc_platform_resolved, set by the playbook, is not
-# "linux"; without it, the info|platform|<name> line their parser writes) keep
-# the completeness contract each one states in its own file for a command it
-# could not run: its end marker. Windows ends in end:partial when a Schannel or
-# certificate store read threw, IOS, BIG-IP and PAN-OS in end:skipped when
-# nothing answered, the endpoint and control-plane readers in end:unreachable
-# when no port accepted a connection. For them a missing_cmd is a note (a
-# device that refuses one show command, a Windows release without one cmdlet)
-# unless the site names pqc_required_sections itself. Every other line above
-# means the same on every platform: truncated, tls_unprobed (the endpoint
-# reader shares the Linux TLS probe) and an unparsable host key file make the
-# collection incomplete whoever printed them.
+#
+# A MISSING COMMAND DECIDES ON EVERY PLATFORM. On Windows, Cisco IOS, F5 BIG-IP,
+# PAN-OS, the endpoint reader and the imports alike, missing_cmd|<command> means
+# a class of evidence was not read: the cmdlet is absent, the device refused the
+# show command (parser, AAA or privilege), the REST endpoint or XML API command
+# answered 401, 403, 404 or nothing. The collection is incomplete, as on Linux.
+# A refusal is not an absence: a collector that needs to say a feature is absent
+# says so with its own line from a positive check (info|openssh_server|not
+# installed on Windows, a listed port nothing listens on, which the Linux
+# collector does not probe), never with a missing command. The only exceptions
+# are named, per platform, in pqc_optional_commands ({platform: [command, ...]});
+# a missing_cmd for a command listed under this run's platform is a note. The
+# default list, entry by entry:
+#   panos: show system info   it gives the software version and model
+#                             (collector_info) and no inventory row; the
+#                             configuration, which every row comes from, is
+#                             `show config running`, and without it there is no end:ok
+#   aap:   openssl, timeout   the control-plane reader runs the endpoint reader
+#                             with SSH off; without these it stops before any
+#                             connection (end:skipped) and pqc_collector_lines('aap')
+#                             files every planned port of that host as an
+#                             `unreadable` row beside a not_read note, which the
+#                             policy fails. The gap is in the inventory, not hidden
+# A site replaces a platform's list with its own (the dicts are combined per
+# platform: `pqc_optional_commands: {ios: ['show crypto ikev2 proposal']}` for a
+# switch image that has no IPsec, `{panos: []}` to make the version read
+# decisive). Name only a command whose class the device genuinely does not have;
+# an entry silences that command on every host of that platform in scope.
+# The two settings meet like this: a missing_cmd is a note only when its command
+# is in the platform's pqc_optional_commands list, or when pqc_section_of_command
+# maps it only to sections that pqc_required_sections leaves out. Otherwise it
+# makes the collection incomplete.
+# Every other line above means the same on every platform: truncated,
+# tls_unprobed (the endpoint reader shares the Linux TLS probe) and an
+# unparsable host key file make the collection incomplete whoever printed them.
+# Each collector keeps its own end marker for a read that did not happen at all:
+# Windows ends in end:partial when a Schannel or certificate store read threw,
+# IOS, BIG-IP and PAN-OS in end:skipped when nothing answered, the endpoint and
+# control-plane readers in end:unreachable when no port accepted a connection.
 # The policy's contract (input.pqc.crypto_inventory: one flat list of rows) has
 # no way to say "this class was not collected": rows that are missing are simply
 # not judged, and a host could pass on the classes that were read. So an
@@ -114,7 +141,7 @@
 # optional pqc_imported_rows,
 # optional pqc_profile, pqc_attestations / pqc_migration_planned_assets /
 # pqc_migration_planned_default (ansible/vars/pqc_attestations.yml),
-# optional pqc_required_sections / pqc_section_of_command (see above).
+# optional pqc_required_sections / pqc_section_of_command / pqc_optional_commands (see above).
 #
 # pqc_attestations.cswp39 (NIST CSWP 39 crypto-agility practices,
 # cswp39_crypto_agility.rego: the two scope flags and practices {"<id>": true})
@@ -139,9 +166,11 @@
     # (info|platform|<name>, which the Linux collector never writes)
     _platform_in: "{{ pqc_platform_resolved | default(_info.platform | default('linux')) }}"
     _required: "{{ pqc_required_sections | default(['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']) }}"
-    # a missing command decides completeness on Linux and wherever the site names its sections; another
-    # collector says in its own end marker whether what it could not run leaves the collection whole
-    _missing_cmd_decides: "{{ _platform_in == 'linux' or pqc_required_sections is defined }}"
+    # a missing command decides completeness on every platform, except a command named for this platform
+    # in pqc_optional_commands (each default entry is justified in the header; a site replaces a platform's list)
+    _optional_commands: >-
+      {{ ({'panos': ['show system info'], 'aap': ['openssl', 'timeout']}
+          | combine(pqc_optional_commands | default({}))).get(_platform_in, []) }}
     _section_of_command: >-
       {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
           'openssl': ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']}
@@ -154,7 +183,7 @@
         {%- if p[0] == 'truncated' -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'missing_cmd' -%}
           {%- set secs = _section_of_command.get(p[1], none) -%}
-          {%- if (_missing_cmd_decides | bool) and (secs is none or (secs | select('in', _required) | list | length) > 0) -%}{%- set _ = n.append(l) -%}{%- endif -%}
+          {%- if p[1] not in _optional_commands and (secs is none or (secs | select('in', _required) | list | length) > 0) -%}{%- set _ = n.append(l) -%}{%- endif -%}
         {%- elif p[0] == 'sshd_t_unavailable' and 'ssh_kex' in _required -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls_unprobed' and 'tls_listeners' in _required -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}

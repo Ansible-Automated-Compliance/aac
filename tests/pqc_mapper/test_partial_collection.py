@@ -226,28 +226,193 @@ def test_an_authorized_keys_file_with_no_readable_key_is_a_note_and_a_host_key_i
     assert out["system_info"]["collector_ok"] is False
 
 
-@pytest.mark.parametrize("platform", ["windows", "ios", "endpoint"])
-def test_another_collector_keeps_its_end_marker_as_its_contract(platform):
-    """A refused show command or an absent cmdlet is a note there, as each collector states;
-    truncation is incomplete everywhere, and a site list of required sections is honoured."""
-    out = _render(lambda lines: _before_end(lines, "missing_cmd|show crypto ikev2 proposal", "missing_cmd|ssh-keygen"),
-                  pqc_platform_resolved=platform)
+# ── a missing command decides on every platform (each test runs that platform's real parser) ──
+
+def _collectors():
+    import test_pqc_collectors as base
+    return base
+
+
+def _cbom_module():
+    base = _collectors()
+    return base._load("pqc_cbom_partial", ROOT / "collections" / "ansible_collections" / "aac" / "pqc"
+                      / "plugins" / "filter" / "pqc_cbom.py")
+
+
+def _render_lines(lines, platform, **extra):
+    """The mapper on exactly these collector lines, with the fixture's site declarations."""
+    def replace(fixture_lines):
+        fixture_lines[:] = list(lines)
+    return _render(replace, pqc_platform_resolved=platform, **extra)
+
+
+def _refused(out, reason):
     si = out["system_info"]
-    assert si["collector_ok"] is True and si["collector_incomplete"] == []
-    assert "missing_cmd|show crypto ikev2 proposal" in si["collector_notes"]
-    assert si["required_sections"] == ["certificates", "ssh_host_keys", "ssh_kex", "tls_listeners"]
-    out = _render(lambda lines: _before_end(lines, "missing_cmd|openssl"), pqc_platform_resolved=platform)
-    assert out["system_info"]["collector_ok"] is True
-    out = _render(lambda lines: _before_end(lines, r"sshkey|C:\ProgramData\ssh\ssh_host_rsa_key.pub|unparsable|"),
-                  pqc_platform_resolved=platform)
-    assert out["system_info"]["collector_ok"] is False
-    out = _render(lambda lines: _before_end(lines, "truncated|cert_store"), pqc_platform_resolved=platform)
-    assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+    assert si["collector_ended"] is True, "the collector ran to end:ok: only the missing class makes it incomplete"
+    assert si["collector_ok"] is False and reason in si["collector_incomplete"], si["collector_incomplete"]
+    assert out["pqc"]["crypto_inventory"] == [], "no row is sent from a partial collection"
+    assert not _playbook_accepts(out)
+
+
+def _whole(out):
+    si = out["system_info"]
+    assert si["collector_ok"] is True and si["collector_incomplete"] == [], si["collector_incomplete"]
+    assert out["pqc"]["crypto_inventory"] and _playbook_accepts(out)
+
+
+@pytest.mark.parametrize("reply", [None, "Command authorization failed.\n", "% Authorization failed.\n",
+                                   "show crypto pki certificates verbose\n   ^\n% Invalid input detected at '^' marker.\n"])
+def test_ios_a_refused_show_command_makes_the_collection_incomplete(reply):
+    base = _collectors()
+    raw = base._ios_raw("ios_legacy")
+    _whole(_render_lines(base.lines_for(raw, "ios"), "ios"))
+    raw["show crypto pki certificates verbose"] = reply
+    _refused(_render_lines(base.lines_for(raw, "ios"), "ios"), "missing_cmd|show crypto pki certificates verbose")
+
+
+def test_ios_a_site_names_a_command_its_images_do_not_have():
+    """pqc_optional_commands, per platform: a switch image without IPsec. Only the named command
+    is silenced; any other refusal on the same device still decides."""
+    base = _collectors()
+    raw = base._ios_raw("ios_legacy")
+    raw["show crypto ikev2 proposal"] = "show crypto ikev2 proposal\n   ^\n% Invalid input detected at '^' marker.\n"
+    lines = base.lines_for(raw, "ios")
+    _refused(_render_lines(lines, "ios"), "missing_cmd|show crypto ikev2 proposal")
+    site = {"ios": ["show crypto ikev2 proposal"]}
+    out = _render_lines(lines, "ios", pqc_optional_commands=site)
+    _whole(out)
+    assert "missing_cmd|show crypto ikev2 proposal" in out["system_info"]["collector_notes"]
+    raw["show ip ssh"] = "Command authorization failed.\n"
+    _refused(_render_lines(base.lines_for(raw, "ios"), "ios", pqc_optional_commands=site), "missing_cmd|show ip ssh")
+    # a list for another platform silences nothing here
+    _refused(_render_lines(lines, "ios", pqc_optional_commands={"windows": ["show crypto ikev2 proposal"]}),
+             "missing_cmd|show crypto ikev2 proposal")
+
+
+@pytest.mark.parametrize("cmdlet", ["Get-TlsEccCurve", "ssh-keygen"])
+def test_windows_a_missing_cmdlet_makes_the_collection_incomplete(cmdlet):
+    """What collect_pqc_windows_facts.yml prints without the cmdlet: missing_cmd|<name>, none of
+    that cmdlet's lines, and still end:ok (only Get-TlsCipherSuite and a store that threw end it
+    in end:partial)."""
+    base = _collectors()
+    raw = base._windows_raw("windows_legacy")
+    _whole(_render_lines(base.lines_for(raw, "windows"), "windows"))
+    drop = "curve|" if cmdlet == "Get-TlsEccCurve" else "sshkey|"
+    raw = [l for l in raw if not l.startswith(drop)]
+    raw.insert(raw.index("end:ok"), "missing_cmd|" + cmdlet)
+    _refused(_render_lines(base.lines_for(raw, "windows"), "windows"), "missing_cmd|" + cmdlet)
+
+
+def test_windows_without_openssh_is_complete_because_the_collector_checked():
+    """Absent is said with its own line from a positive check (no sshd.exe registered or in the
+    system directory), never by a missing command."""
+    base = _collectors()
+    raw = [l for l in base._windows_raw("windows_legacy") if not l.startswith(("kex|", "sshcfg|", "sshkey|"))]
+    raw.insert(raw.index("end:ok"), "info|openssh_server|not installed")
+    _whole(_render_lines(base.lines_for(raw, "windows"), "windows"))
+
+
+def _bigip_results(raw, refused=(), status=401):
+    """What the uri loop of collect_pqc_bigip_facts.yml registers: one result per endpoint."""
+    return [{"item": {"name": ep}, "status": status if ep in refused else 200, "json": reply if ep not in refused else
+             {"code": status, "message": "Authorization failed"}} for ep, reply in raw.items()]
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 503])
+def test_bigip_an_endpoint_the_account_may_not_read_makes_the_collection_incomplete(status):
+    base = _collectors()
+    raw = base._bigip_raw("bigip_legacy")
+    whole = base.plugin.pqc_api_replies(_bigip_results(raw), "json")
+    _whole(_render_lines(base.lines_for(whole, "bigip"), "bigip"))
+    replies = base.plugin.pqc_api_replies(_bigip_results(raw, refused=("sys/file/ssl-cert",), status=status), "json")
+    lines = base.lines_for(replies, "bigip")
+    assert lines[-1] == "end:ok"
+    _refused(_render_lines(lines, "bigip"), "missing_cmd|GET /mgmt/tm/sys/file/ssl-cert")
+
+
+def test_panos_the_version_read_is_optional_by_default_and_the_site_can_make_it_decisive():
+    """`show system info` gives collector_info only; every row comes from `show config running`."""
+    base = _collectors()
+    raw = base._panos_raw("panos_legacy")
+    _whole(_render_lines(base.lines_for(raw, "panos"), "panos"))
+    raw["show system info"] = None
+    lines = base.lines_for(raw, "panos")
+    out = _render_lines(lines, "panos")
+    _whole(out)
+    assert "missing_cmd|show system info" in out["system_info"]["collector_notes"]
+    _refused(_render_lines(lines, "panos", pqc_optional_commands={"panos": []}), "missing_cmd|show system info")
+    # the configuration refused (403 from the XML API): no end:ok, nothing evaluated
+    raw = base._panos_raw("panos_legacy")
+    raw["show config running"] = None
+    out = _render_lines(base.lines_for(raw, "panos"), "panos")
+    assert out["system_info"]["collector_ok"] is False and not _playbook_accepts(out)
+
+
+def test_endpoint_a_missing_ssh_tool_for_a_listed_ssh_port_makes_the_collection_incomplete():
+    """need ssh ssh-keyscan ssh-keygen failed for the port in pqc_endpoint_ssh_port: the TLS ports
+    were read, the SSH port was not."""
+    base = _collectors()
+    captured = [l for l in (HERE / "captured" / "endpoint_rhel9.txt").read_text().splitlines() if not l.startswith("#")]
+    tls_only = [l for l in captured if not l.startswith(("kex|", "sshcfg|", "sshkey|", "not_read|"))]
+    _whole(_render_lines(base.lines_for(tls_only, "endpoint"), "endpoint"))
+    raw = list(tls_only)
+    raw.insert(raw.index("end:ok"), "missing_cmd|ssh-keyscan")
+    _refused(_render_lines(base.lines_for(raw, "endpoint"), "endpoint"), "missing_cmd|ssh-keyscan")
+
+
+def test_imports_a_missing_command_line_makes_the_collection_incomplete():
+    """The CBOM and snapshot importers emit no missing_cmd themselves; their lines run through the
+    same mapper, so a missing_cmd line among them (injected here into the real importer output of
+    the fixture documents) must decide there too."""
+    base = _collectors()
+    cbom = _cbom_module()
+    doc = json.loads((HERE / "fixtures" / "cbom_other_tool.json").read_text())
+    imp = json.loads(json.dumps(cbom.pqc_cbom_import(doc, "fixture-host.example.net", "2026-12-07", 30)))
+    _whole(_render_lines(imp["lines"], "cbom", pqc_imported_rows=imp["rows"]))
+    lines = list(imp["lines"])
+    lines.insert(lines.index("end:ok"), "missing_cmd|cbom-reader")
+    _refused(_render_lines(lines, "cbom", pqc_imported_rows=imp["rows"]), "missing_cmd|cbom-reader")
+
+    report = json.loads((HERE / "fixtures" / "pqc_ansible_snapshot.json").read_text())
+    snap = json.loads(json.dumps(cbom.pqc_snapshot_import(report, "2026-12-07", 30)))
+    lines = list(base.lines_for(snap["lines"], "linux"))
+    _whole(_render_lines(lines, "pqc_ansible_snapshot"))
+    lines.insert(lines.index("end:ok"), "missing_cmd|find")
+    _refused(_render_lines(lines, "pqc_ansible_snapshot"), "missing_cmd|find")
+
+
+def test_the_aap_reader_keeps_its_contract_for_the_commands_it_files_as_unreadable_rows():
+    """aap: openssl and timeout are in the default pqc_optional_commands because without them
+    _parse_aap files every planned port as an `unreadable` row (the policy fails it). Another
+    command passed through on that platform still decides."""
+    base = _collectors()
+    plan = {"lines": [], "endpoints": [{"host": "aap.example.com", "roles": {"443": "gateway"}}]}
+    reader = base.lines_for(["missing_cmd|openssl", "end:skipped"], "endpoint")
+    lines = base.lines_for({"plan": plan, "reads": [{"host": "aap.example.com", "lines": reader}],
+                            "ssh_client": None}, "aap")
+    stated = list(lines)
+    stated.insert(stated.index("end:unreachable"), "tls|gateway:aap.example.com:80|plaintext|none")
+    stated[stated.index("end:unreachable")] = "end:ok"
+    out = _render_lines(stated, "aap")
+    assert out["system_info"]["collector_ok"] is True and "missing_cmd|openssl" in out["system_info"]["collector_notes"]
+    assert [r for r in out["pqc"]["crypto_inventory"] if r["algorithm"] == "unreadable"]
+    stated.insert(stated.index("end:ok"), "missing_cmd|getent")
+    _refused(_render_lines(stated, "aap"), "missing_cmd|getent")
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows", "ios", "bigip", "panos", "endpoint", "aap", "cbom",
+                                      "pqc_ansible_snapshot"])
+def test_a_command_outside_the_optional_list_decides_on_every_platform(platform):
+    """The rule itself, on every platform the playbook accepts: a missing_cmd for a command not in
+    that platform's pqc_optional_commands makes the collection incomplete."""
+    _refused(_render(lambda lines: _before_end(lines, "missing_cmd|some-command"), pqc_platform_resolved=platform),
+             "missing_cmd|some-command")
+    # truncation, an unparsable host key, a missing end:ok: incomplete everywhere, as before
+    for line in ("truncated|cert_store", r"sshkey|C:\ProgramData\ssh\ssh_host_rsa_key.pub|unparsable|"):
+        out = _render(lambda lines, line=line: _before_end(lines, line), pqc_platform_resolved=platform)
+        assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
     out = _render(lambda lines: lines.remove("end:ok"), pqc_platform_resolved=platform)
     assert out["system_info"]["collector_ok"] is False and not _playbook_accepts(out)
-    out = _render(lambda lines: _before_end(lines, "missing_cmd|show crypto ikev2 proposal"),
-                  pqc_platform_resolved=platform, pqc_required_sections=["certificates"])
-    assert out["system_info"]["collector_incomplete"] == ["missing_cmd|show crypto ikev2 proposal"]
 
 
 @pytest.mark.parametrize("platform", ["endpoint", "windows"])
