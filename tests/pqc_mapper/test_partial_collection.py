@@ -807,3 +807,20 @@ def test_windows_an_openssh_read_that_threw_makes_the_collection_incomplete():
     lines = base.lines_for(raw, "windows")
     assert lines[-1] == "end:ok"
     _refused(_render_lines(lines, "windows"), "section_error|openssh")
+
+
+@pytest.mark.parametrize("marker, sections, incomplete", [
+    ("not_read|endpoint|ssh:22:hostkey|ssh-keyscan returned no host key", ["certificates", "ssh_host_keys", "tls_listeners"], True),
+    ("not_read|endpoint|ssh:22:hostkey|ssh-keyscan returned no host key", ["certificates", "ssh_kex", "tls_listeners"], False),
+    ("not_read|endpoint|ssh:22|the port is open and sent no SSH key-exchange message", ["certificates", "ssh_kex"], True),
+    ("not_read|endpoint|ssh:22|the port is open and sent no SSH key-exchange message", ["certificates", "ssh_host_keys"], True),
+    ("not_read|endpoint|ssh:22|the port is open and sent no SSH key-exchange message", ["certificates", "tls_listeners"], False),
+    ("not_read|endpoint|tls:9999|no TCP connection from the execution environment", ["tls_listeners"], True),
+    ("not_read|endpoint|tls:9999|no TCP connection from the execution environment", ["ssh_kex", "ssh_host_keys"], False),
+])
+def test_an_endpoint_port_not_read_counts_against_the_section_it_reads(marker, sections, incomplete):
+    """The host key scan belongs to ssh_host_keys, the key-exchange message to ssh_kex (and a port
+    not read at all to both), a TLS port to tls_listeners."""
+    out = _render(lambda lines: _before_end(lines, marker), pqc_platform_resolved="endpoint", pqc_required_sections=sections)
+    assert (out["system_info"]["collector_incomplete"] == [marker]) is incomplete
+    assert marker in out["system_info"]["collector_notes"]

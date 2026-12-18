@@ -22,16 +22,17 @@
 # The sections, and the lines that say one was not read:
 #   certificates    missing_cmd|find
 #   ssh_host_keys   missing_cmd|ssh-keygen, missing_cmd|getent, sshkey|<path>|unparsable
-#                   for a host key file (ssh_host_*_key.pub), and
+#                   for a host key file (ssh_host_*_key.pub), the endpoint reader's
+#                   not_read|endpoint|ssh:<port>:hostkey (ssh-keyscan gave no key), and
 #                   not_read|authorized_keys|<file>|<why>: a user's authorized_keys
 #                   file that was not read (the read as its user failed or timed out,
 #                   it is larger than 1 MB, ssh-keygen did not run). An authorized_keys
 #                   file with no key ssh-keygen accepts (sshkey|<file>|unparsable) is
 #                   a note: the file was read, it holds no key
 #   ssh_kex         missing_cmd|sshd, sshd_t_unavailable|, and from the endpoint
-#                   reader not_read|endpoint|ssh:<port>[:hostkey]: the SSH port the
-#                   operator listed gave no TCP connection, no key-exchange message
-#                   or no host key
+#                   reader not_read|endpoint|ssh:<port>: the SSH port the operator
+#                   listed gave no TCP connection or no key-exchange message (also
+#                   counted against ssh_host_keys: nothing of that port was read)
 #   tls_listeners   missing_cmd|ss, tls_unprobed|<port> (also a tls row whose
 #                   group is empty or "unknown", the collector's older spelling),
 #                   and from the endpoint reader not_read|endpoint|tls:<port>: a port
@@ -212,7 +213,7 @@
         {%- elif p[0] == 'not_read' and (p | length) >= 3 and p[1] == 'authorized_keys' and 'ssh_host_keys' in _required -%}{%- set _ = n.append(l) -%}
         {#- a port the operator listed for the endpoint reader that was not read. The control-plane reader
             (aap) re-files the same line beside an `unreadable` row the policy fails, so there it is on record -#}
-        {%- elif p[0] == 'not_read' and (p | length) >= 3 and p[1] == 'endpoint' and _platform_in != 'aap' and ('tls_listeners' if p[2].startswith('tls:') else 'ssh_kex') in _required -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'not_read' and (p | length) >= 3 and p[1] == 'endpoint' and _platform_in != 'aap' and ((['tls_listeners'] if p[2].startswith('tls:') else (['ssh_host_keys'] if p[2].endswith(':hostkey') else ['ssh_kex', 'ssh_host_keys'])) | select('in', _required) | list | length) > 0 -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls_unprobed' and 'tls_listeners' in _required -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
         {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required and ((p[1] | default('')) is search('(^|[/\\\\])ssh_host_[^/\\\\]*_key\\.pub$')) -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}
