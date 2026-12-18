@@ -68,6 +68,14 @@ Thirteen review findings. Several change what an operator sees; those are listed
 - **Report files are private.** The CIS, STIG and PQC assessment playbooks write the OPA input and the report `0600` in a `0700` directory (they were written with default permissions in a `0755` directory). An existing report directory is changed to `0700` on the next run.
 - The CIS RHEL 9, STIG and PQC playbooks refuse a report that does not state its counts as numbers and `compliant` as a boolean, instead of defaulting them to 0 and false. The CIS Linux mapper treats a world-writable list with no count as an incomplete sweep.
 - Tests: `tests/test_store_results_verdict.py` (the role's computation, database and OPA replaced), `tests/test_fact_to_verdict_playbooks.py`, `tests/stig_mapper/test_mapper_missing_evidence.py`, `tests/pqc_mapper/test_partial_collection.py`, `tests/cis_mapper/test_no_evidence.py`; `tests/stig_mapper/check_no_pass_without_evidence.py` runs the empty-evidence check against the policies (needs `opa`).
+### Fixed — installer passwords never travel on a command line; no default database password in the demo check
+
+- `scripts/install.sh` forwarded the AAP, database and reader passwords to `configure_aap.sh` and `install_postgres.sh` as arguments, where they were visible in the process list. They now go to the child in its environment (`AAC_AAP_PASSWORD`, `AAC_PG_PASSWORD`, `AAC_READER_PASSWORD`). The three variables are also the preferred way to give the passwords to `install.sh` itself; the `--aap-password`, `--pg-password` and `--reader-password` flags still work, and the usage examples no longer show them.
+- `install_postgres.sh` reads `AAC_PG_PASSWORD` and `AAC_READER_PASSWORD`. It used to reset `READER_PASSWORD` to empty at start, so the "export READER_PASSWORD" hint in its own error message could not work.
+- `fresh_install_05_install_aac.yml` passes the vaulted database password to `install.sh` in the environment, not as `--pg-password`.
+- `scripts/check_rhpds_demo.sh` fell back to a database password assembled from string pieces at runtime when `--pg-password` was not given. There is no default now: without `--pg-password` or `AAC_PG_PASSWORD` the database checks fail as "not run".
+- `tests/test_installer_passwords_not_on_argv.py` keeps these true.
+- `.github/dependabot.yml`: the weekly Python group no longer filters on update type, so range (`>=`) requirements join the one grouped pull request (ten separate ones arrived on 2026-11-30). `.github/CODEOWNERS`: the rule for `/demos/`, a directory that no longer exists, is removed.
 
 ### Added — check mode for the playbooks that change managed hosts
 
