@@ -489,14 +489,43 @@ def test_the_attestation_example_states_every_block_the_mapper_forwards():
 
 
 def test_the_survey_profile_reaches_the_policy_input():
-    """The profile comes from pqc_profile (the survey) or the attestation, in that order."""
+    """The profile comes from pqc_profile (the survey) or the attestation, in that order: asserted on
+    the rendered input the policy reads, not on the mapper's text."""
     assert _render(pqc_profile="federal", pqc_attestations={})["pqc"]["profile"] == "federal"
     assert _render(pqc_profile="nss", pqc_attestations={"profile": "nss"})["pqc"]["profile"] == "nss"
     assert _render(pqc_attestations={"profile": "general"})["pqc"]["profile"] == "general"
+    assert _render(pqc_profile="general", pqc_attestations={"profile": "federal"})["pqc"]["profile"] == "general"
+    assert _render(pqc_profile="", pqc_attestations={"profile": "nss"})["pqc"]["profile"] == "nss"
     assert "profile" not in _render(pqc_attestations={})["pqc"]
-    mapper = (TASKS / "pqc_build_opa_input.yml").read_text()
-    assert "{%- if _profile -%}{%- set _ = b.update({'profile': _profile}) -%}{%- endif -%}" in mapper
-    assert "_profile: \"{{ pqc_profile | default(_att.profile | default('', true), true) }}\"" in mapper
+    assert "profile" not in _render(pqc_profile="", pqc_attestations={})["pqc"]
+
+
+def _profile_gate_passes(**site):
+    """The playbook's own profile assertion, rendered as Ansible would: its task vars, then each `that`."""
+    tasks = yaml.safe_load(PLAYBOOK.read_text())[0]["tasks"]
+    gate = next(t for t in tasks if t.get("name") == "Require the assessment profile (general, federal or nss)")
+    ctx = dict(site)
+    for key, expr in gate["vars"].items():
+        ctx[key] = template(expr, ctx)
+    return all(str(template("{{ (" + c + ") | bool }}", ctx)).lower() == "true" for c in gate["ansible.builtin.assert"]["that"])
+
+
+@pytest.mark.parametrize("site, accepted", [
+    ({"pqc_profile": "federal", "pqc_attestations": {"profile": "nss"}}, False),     # stated twice, differently
+    ({"pqc_profile": "general", "pqc_attestations": {"profile": "federal"}}, False),
+    ({"pqc_profile": "nss", "pqc_attestations": {"profile": "nss"}}, True),          # stated twice, the same
+    ({"pqc_profile": "federal"}, True),                                              # the survey only
+    ({"pqc_profile": "federal", "pqc_attestations": {}}, True),
+    ({"pqc_attestations": {"profile": "general"}}, True),                            # the attestation only
+    ({"pqc_profile": "", "pqc_attestations": {"profile": "nss"}}, True),             # an empty survey answer
+    ({}, False),                                                                     # neither
+    ({"pqc_profile": "", "pqc_attestations": {}}, False),
+    ({"pqc_profile": "fedramp"}, False),                                             # not a profile
+    ({"pqc_attestations": {"profile": "strict"}}, False),
+])
+def test_the_playbook_refuses_a_profile_that_is_missing_invalid_or_stated_twice_differently(site, accepted):
+    assert _profile_gate_passes(**site) is accepted
+
 
 
 # ── authorized_keys: a file that was not read is not a file that holds no key ──
