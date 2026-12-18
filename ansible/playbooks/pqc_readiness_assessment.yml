@@ -366,7 +366,8 @@
           not_read|authorized_keys|<file>: that user's authorized_keys file could not be read as
           the user, timed out or is over 1 MB; fix the file or its permissions.
           Every platform: missing_cmd|<command> is a command that did not run, and the class it
-          reads is missing. Windows: install the cmdlet or tool named; did Get-TlsCipherSuite and
+          reads is missing; section_error|<section> is a part of the collector or its parser that
+          failed (the notes say which). Windows: install the cmdlet or tool named; did Get-TlsCipherSuite and
           the certificate store read run? IOS: the credential was refused the show command named
           (parser, AAA or view): give it privilege 15 or a view with the seven show commands.
           BIG-IP: the account could not GET the endpoint named (401/403: give it the Auditor role).

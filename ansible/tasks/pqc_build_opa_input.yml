@@ -14,8 +14,11 @@
 # PARTIAL COLLECTION IS NOT A COLLECTION. The collector still ends in end:ok
 # when part of the host was not read. The inventory is complete only when
 #   (1) the block ended in end:ok, exactly once and as its last line,
-#   (2) nothing was truncated (truncated|<tag>: a cap was hit, more exists), and
-#   (3) every REQUIRED section was read.
+#   (2) nothing was truncated (truncated|<tag>: a cap was hit, more exists),
+#   (3) no section of the collector or its parser failed (section_error|<section>:
+#       the Windows OpenSSH read threw, a BIG-IP or PAN-OS reply had a shape the
+#       parser could not read), and
+#   (4) every REQUIRED section was read.
 # The sections, and the lines that say one was not read:
 #   certificates    missing_cmd|find
 #   ssh_host_keys   missing_cmd|ssh-keygen, missing_cmd|getent, sshkey|<path>|unparsable
@@ -74,7 +77,7 @@
 # maps it only to sections that pqc_required_sections leaves out. Otherwise it
 # makes the collection incomplete.
 # Every other line above means the same on every platform: truncated,
-# tls_unprobed (the endpoint reader shares the Linux TLS probe), an unparsable
+# section_error, tls_unprobed (the endpoint reader shares the Linux TLS probe), an unparsable
 # host key file and not_read|authorized_keys make the collection incomplete
 # whoever printed them; not_read|endpoint does too, except on aap, whose reader
 # re-files it beside an `unreadable` row the policy fails.
@@ -200,6 +203,8 @@
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
         {%- if p[0] == 'truncated' -%}{%- set _ = n.append(l) -%}
+        {#- a section of the platform parser threw: what it reads was not read, whichever section it is -#}
+        {%- elif p[0] == 'section_error' -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'missing_cmd' -%}
           {%- set secs = _section_of_command.get(p[1], none) -%}
           {%- if p[1] not in _optional_commands and (secs is none or (secs | select('in', _required) | list | length) > 0) -%}{%- set _ = n.append(l) -%}{%- endif -%}

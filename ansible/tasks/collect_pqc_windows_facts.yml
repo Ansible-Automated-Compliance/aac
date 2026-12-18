@@ -25,7 +25,7 @@
 #     unsafe:<hash> and reports unsafe_name|<tag>.
 #   * a missing cmdlet is reported as missing_cmd|<name> and makes the collection
 #     incomplete (the playbook refuses the host); a cap as truncated|<tag>; a
-#     section that threw as section_error|<section>. OpenSSH that is not installed
+#     section that threw as section_error|<section>, which makes it incomplete too. OpenSSH that is not installed
 #     is said by a positive check (info|openssh_server|not installed), not by a
 #     missing command.
 #   * the script ends in end:ok only when it ran to the end AND the two Schannel

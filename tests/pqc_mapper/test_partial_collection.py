@@ -766,3 +766,44 @@ def test_a_string_where_the_list_belongs_silences_nothing_in_the_mapper():
     raw["show system info"] = None
     lines = base.lines_for(raw, "panos")
     _whole(_render_lines(lines, "panos", pqc_optional_commands={"ios": ["show ip ssh"]}))
+
+
+# ── a section of a parser or collector that threw: what it reads was not read ──
+
+def test_bigip_a_reply_the_parser_cannot_read_makes_the_collection_incomplete():
+    """Client-SSL profiles whose certKeyChain is not a list: the TLS section throws, the other
+    sections are read, the block still ends in end:ok."""
+    base = _collectors()
+    raw = base._bigip_raw("bigip_legacy")
+    for profile in raw["ltm/profile/client-ssl"]["items"]:
+        if "certKeyChain" in profile:
+            profile["certKeyChain"] = 5
+    lines = base.lines_for(raw, "bigip")
+    assert "section_error|bigip_tls|TypeError" in lines and lines[-1] == "end:ok"
+    _refused(_render_lines(lines, "bigip"), "section_error|bigip_tls|TypeError")
+
+
+def test_panos_a_section_that_throws_makes_the_collection_incomplete(monkeypatch):
+    """The parser's own wrapper with one section made to throw (no XML shape in the fixtures does):
+    the others are read and the block ends in end:ok."""
+    base = _collectors()
+
+    def broken(cfg, scopes, out):
+        raise ValueError("unexpected shape")
+    broken.__name__ = "_panos_ike"
+    sections = tuple(broken if s.__name__ == "_panos_ike" else s for s in base.plugin._PANOS_SECTIONS)
+    monkeypatch.setattr(base.plugin, "_PANOS_SECTIONS", sections)
+    lines = base.lines_for(base._panos_raw("panos_legacy"), "panos")
+    assert "section_error|panos_ike|ValueError" in lines and lines[-1] == "end:ok"
+    _refused(_render_lines(lines, "panos"), "section_error|panos_ike|ValueError")
+
+
+def test_windows_an_openssh_read_that_threw_makes_the_collection_incomplete():
+    """collect_pqc_windows_facts.yml prints section_error|openssh when the OpenSSH block throws; it
+    does not end in end:partial for that, so without this rule the SSH class would be silently gone."""
+    base = _collectors()
+    raw = [l for l in base._windows_raw("windows_legacy") if not l.startswith(("kex|", "sshcfg|", "sshkey|"))]
+    raw.insert(raw.index("end:ok"), "section_error|openssh")
+    lines = base.lines_for(raw, "windows")
+    assert lines[-1] == "end:ok"
+    _refused(_render_lines(lines, "windows"), "section_error|openssh")
