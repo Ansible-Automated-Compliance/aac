@@ -14,14 +14,29 @@
 # PARTIAL COLLECTION IS NOT A COLLECTION. The collector still ends in end:ok
 # when part of the host was not read. The inventory is complete only when
 #   (1) the block ended in end:ok, exactly once and as its last line,
-#   (2) nothing was truncated (truncated|<tag>: a cap was hit, more exists), and
-#   (3) every REQUIRED section was read.
+#   (2) nothing was truncated (truncated|<tag>: a cap was hit, more exists),
+#   (3) no section of the collector or its parser failed (section_error|<section>:
+#       the Windows OpenSSH read threw, a BIG-IP or PAN-OS reply had a shape the
+#       parser could not read), and
+#   (4) every REQUIRED section was read.
 # The sections, and the lines that say one was not read:
 #   certificates    missing_cmd|find
-#   ssh_host_keys   missing_cmd|ssh-keygen, sshkey|<path>|unparsable
-#   ssh_kex         missing_cmd|sshd, sshd_t_unavailable|
+#   ssh_host_keys   missing_cmd|ssh-keygen, missing_cmd|getent, sshkey|<path>|unparsable
+#                   for a host key file (ssh_host_*_key.pub), the endpoint reader's
+#                   not_read|endpoint|ssh:<port>:hostkey (ssh-keyscan gave no key), and
+#                   not_read|authorized_keys|<file>|<why>: a user's authorized_keys
+#                   file that was not read (the read as its user failed or timed out,
+#                   it is over 1 MiB, no runuser, ssh-keygen did not run). An authorized_keys
+#                   file with no key ssh-keygen accepts (sshkey|<file>|unparsable) is
+#                   a note: the file was read, it holds no key
+#   ssh_kex         missing_cmd|sshd, sshd_t_unavailable|, and from the endpoint
+#                   reader not_read|endpoint|ssh:<port>: the SSH port the operator
+#                   listed gave no TCP connection or no key-exchange message (also
+#                   counted against ssh_host_keys: nothing of that port was read)
 #   tls_listeners   missing_cmd|ss, tls_unprobed|<port> (also a tls row whose
-#                   group is empty or "unknown", the collector's older spelling)
+#                   group is empty or "unknown", the collector's older spelling),
+#                   and from the endpoint reader not_read|endpoint|tls:<port>: a port
+#                   the operator listed that gave no TCP connection
 #   (every section) missing_cmd|openssl
 # pqc_required_sections names the sections this platform must deliver; the
 # default is all four, which is what the Linux collector
@@ -30,6 +45,118 @@
 # store, say) passes its own list, and pqc_section_of_command maps its
 # commands to sections. A missing_cmd for a command that is in no map is
 # treated as required: an unknown gap is not a pass.
+#
+# A MISSING COMMAND DECIDES ON EVERY PLATFORM. On Windows, Cisco IOS, F5 BIG-IP,
+# PAN-OS, the endpoint reader and the imports alike, missing_cmd|<command> means
+# a class of evidence was not read: the cmdlet is absent, the device refused the
+# show command (parser, AAA or privilege), the REST endpoint or XML API command
+# answered 401, 403, 404 or nothing. The collection is incomplete, as on Linux.
+# A refusal is not an absence: a collector that needs to say a feature is absent
+# says so with its own line from a positive check (info|openssh_server|not
+# installed on Windows: no sshd.exe registered or in the system directory),
+# never with a missing command. The only exceptions
+# are named, per platform, in pqc_optional_commands ({platform: [command, ...]});
+# a missing_cmd for a command listed under this run's platform is a note. The
+# default list, entry by entry:
+#   panos: show system info   it gives the software version and model
+#                             (collector_info) and no inventory row; the
+#                             configuration, which every row comes from, is
+#                             `show config running`, and without it there is no end:ok
+#   aap:   openssl, timeout   the control-plane reader runs the endpoint reader
+#                             with SSH off; without these it stops before any
+#                             connection (end:skipped) and pqc_collector_lines('aap')
+#                             files every planned port of that host as an
+#                             `unreadable` row beside a not_read note, which the
+#                             policy fails. The gap is in the inventory, not hidden
+# A site replaces a platform's list with its own (the dicts are combined per
+# platform: `pqc_optional_commands: {ios: ['show crypto ikev2 proposal']}` for a
+# switch image that has no IPsec, `{panos: []}` to make the version read
+# decisive). Name only a command whose class the device genuinely does not have;
+# an entry silences that command on every host the variable is set for.
+# The two settings meet like this: a missing_cmd is a note only when its command
+# is in the platform's pqc_optional_commands list, or when pqc_section_of_command
+# maps it only to sections that pqc_required_sections leaves out. Otherwise it
+# makes the collection incomplete.
+#
+# EVIDENCE NOT READ DECIDES ON EVERY PLATFORM. A collector line that says a class
+# of evidence was not read, not_read|<kind>|<what>|<why> or untrusted_path|<what>,
+# makes the collection incomplete: a key store or NSS database that did not open
+# (keystore, nss: the certificates section), an authorized_keys file (ssh_host_keys),
+# a listed endpoint port (see the sections above), a Windows RDP or WinRM listener
+# setting or an sshd.exe outside the system directories, a BIG-IP cipher group or
+# rule, virtual server or certificate bundle, a PAN-OS SSH service profile, an AAP
+# API read or `ssh -G` that did not happen, a snapshot section absent from the
+# report (snapshot|<section>), a CBOM section it holds no asset of (cbom|<section>,
+# below). A kind with no section counts against every section. A collector that
+# needs to say a thing is absent says so from a positive check with its own line
+# (info|rdp_listener|disabled, info|winrm_listener|service not running), never
+# with not_read. Not a gap: read_elsewhere|aap|credential:<id> (the key of an AAP
+# machine credential, which the API returns encrypted, is read by the Linux
+# collector on the node where it is authorised).
+# The site accepts a gap only by naming it in pqc_accepted_gaps ({platform:
+# [name, ...]}, default: none). A name is the kind (keystore) or the kind and what
+# (keystore|/opt/app/store.p12, snapshot|tls_listeners, cbom|ssh_kex,
+# aap|ssh_client); an accepted gap stays a note. Only a list of names counts; the
+# playbook refuses another shape.
+# IMPORTS. A pqc.ansible snapshot reads a section when the report holds its key as
+# a list (an empty list is a reading that found nothing); an absent key is
+# not_read|snapshot|<section>, as is an sshd list with no KexAlgorithms. A CycloneDX
+# CBOM has no way to say a class was read and is empty, so a required section
+# counts as read only when the document holds an asset of that section's own kind
+# (the discriminators are listed beside the check below: a host key asset, not any
+# ssh signature row); otherwise not_read|cbom|<section>. pqc_required_sections
+# (the sections the site requires of that document) or pqc_accepted_gaps narrows it.
+#
+# EVERY MARKER THE COLLECTORS AND PARSERS EMIT, and what it does here
+# (incomplete = the collection is incomplete when the section it reads is required,
+# unless pqc_optional_commands / pqc_accepted_gaps names it; note = system_info only;
+# data = a row or a system_info value):
+#   end:ok                     the block ran to the end; without it (end:skipped,
+#                              end:partial, end:unreachable) nothing is evaluated
+#   missing_cmd|<command>      incomplete: a command or read did not run
+#   truncated|<tag>            incomplete: a cap was hit, more exists
+#   section_error|<section>    incomplete: a part of the collector or parser failed
+#   sshd_t_unavailable|        incomplete: sshd -T printed no key exchange
+#   tls_unprobed|<port>        incomplete: a listener whose group could not be read
+#                              (also a tls row whose group is empty or "unknown")
+#   not_read|<kind>|<what>     incomplete: evidence not read (see above)
+#   untrusted_path|<what>      incomplete: a binary outside the trusted directories, not run
+#   unparsed|<where>|...       incomplete: an input entry the parser does not understand
+#                              and DROPPED (an unknown element, a key type, a list written as
+#                              a change to a default, an AAP record with no address)
+#   malformed|<what>           incomplete: an entry of the wrong shape, DROPPED
+#   sshkey|<host key file>|unparsable
+#                              incomplete: a host key file ssh-keygen could not read
+#   sshkey|<other file>|unparsable, cert|<path>|unparsable
+#                              note: read, holds no key / is not a certificate
+#   unrenamed|<where>|<name>   note: a name the parser has no rename for, emitted AS PRINTED
+#                              in a row; the policy reports it as unrecognised
+#   unknown_group|...          note: an IKE group number not in the IANA registry, emitted
+#                              as groupN in a row
+#   unsized|...                note: a row whose size the source did not print
+#   not_printed|...            note: the source states no value for a field (a release
+#                              default applies, or the device prints no list); nothing dropped
+#   not_assessable|cbom|...    note: a CBOM entry kept as a row with the field missing; the
+#                              policy reports the row as malformed
+#   unsafe_name|<tag>          note: a value replaced by unsafe:<hash> in its row
+#   read_elsewhere|aap|...     note: a key the API returns encrypted, read on the node
+#   cert|, sshkey|, kex|, alg|, tls|, tlssuite|, sshcfg|, tls13|
+#                              data: rows and the measured TLS 1.3 fact
+#   info|, openssl|, mlkem_available|, crypto_policy|, fips|
+#                              data: system_info (collector_info, the host block)
+#   SINGLETONS: openssl|, mlkem_available|, crypto_policy|, fips| and info|platform| are
+#   printed at most once. A second one is never "the last one wins": the collection is
+#   incomplete (duplicate|<line>|<n> lines), as end:ok must already appear exactly once.
+#
+# Every other line above means the same on every platform: truncated,
+# section_error, tls_unprobed (the endpoint reader shares the Linux TLS probe), an unparsable
+# host key file and not_read|authorized_keys make the collection incomplete
+# whoever printed them; not_read|endpoint does too, except on aap, whose reader
+# re-files it beside an `unreadable` row the policy fails.
+# Each collector keeps its own end marker for a read that did not happen at all:
+# Windows ends in end:partial when a Schannel or certificate store read threw,
+# IOS, BIG-IP and PAN-OS in end:skipped when nothing answered, the endpoint and
+# control-plane readers in end:unreachable when no port accepted a connection.
 # The policy's contract (input.pqc.crypto_inventory: one flat list of rows) has
 # no way to say "this class was not collected": rows that are missing are simply
 # not judged, and a host could pass on the classes that were read. So an
@@ -38,27 +165,32 @@
 # policy then reports evidence missing). The playbook refuses to evaluate or
 # store that host. A gap in a section that is not required stays a note.
 #
-# Algorithm tokens are normalised to the single-token spellings the policy
-# classifies (frameworks/federal/pqc/pqc_main.rego: _vulnerable_prefixes,
-# _pqc_markers, _broken_hashes). Only renames, never reclassification:
+# Algorithm names are spelt the way the policy's vocabulary reads them
+# (frameworks/federal/pqc/pqc_main.rego: the `_tokens` table; the whole name
+# must be consumed by known tokens, case and separators ignored). Only
+# renames, never reclassification:
 #   certificate RSA/EC/DSA keys   → RSA-<bits> / ECDSA-<curve> / DSA-<bits>
 #   SSH host keys                 → RSA-<bits> / ECDSA-P<bits> / ED25519 / DSA-<bits>
 #   sshd diffie-hellman-group*    → DH-group* (finite-field DH, which it is)
-#   everything else               → as the host printed it (spaces → '-')
-# A certificate the host could not parse becomes a collector note
-# (unparsable|cert|<path>), never a row with a made-up algorithm: a *.pem or
-# *.crt file that is not a certificate is not evidence of an asset. The same
-# holds for a TLS listener whose group could not be read (never a row with the
-# algorithm "unknown"). OpenSSH's
-# sntrup761x25519 hybrid is left as printed: quantum-resistant but not a FIPS
-# PQC algorithm, so the policy classifies it as neither vulnerable nor
-# protected, which is the correct reading under NIST IR 8547.
-# Host-collected strings are copied, never evaluated (see tests/pqc_mapper/).
+#   alg|<asset>|<usage>|<name>|<protocol> → copied: the platform parser already renamed it
+#   everything else               → as the target printed it (spaces → '-')
+# A certificate or key the target could not parse becomes a collector note
+# (unparsable|cert|<path>), never a row with a made-up algorithm. A name the
+# vocabulary does not know is passed through and the POLICY reports it as
+# unrecognised; the mapper does not drop it. OpenSSH's sntrup761x25519 hybrid
+# is left as printed: policy module v1.2 gives it the class hybrid_non_nist (a
+# hybrid whose post-quantum part is not a NIST scheme), does not count it as
+# post-quantum, and fails it on the approved-only control
+# (data.nist_approved_only) under the federal and nss profiles. A TLS listener
+# whose group could not be read is never a row with the algorithm "unknown":
+# it is tls_unprobed, and it makes the collection incomplete.
+# Collected strings are copied, never evaluated (see tests/pqc_mapper/).
 #
 # Row context and host evidence (policy module v1.1). Only what was collected
 # or declared is sent; nothing is defaulted:
 #   protocol            from the kind of line: cert → x509, sshkey and kex → ssh,
-#                       tls → tls
+#                       tls → tls; an alg line carries its own as a fifth field
+#                       (tls | ssh | ike | other), set by the platform parser
 #   client_offered_pqc  on a tls row, from the collector's second probe:
 #                       negotiated / refused → true, no → false, absent on
 #                       output from an older collector
@@ -73,36 +205,158 @@
 #                       (update-crypto-policies). A host without that mechanism
 #                       sends no host block and the host control stays out of scope
 #
-# Expects: pqc_raw (registered by collect_pqc_crypto_facts.yml), opa_hostname,
-# optional pqc_attestations / pqc_migration_planned_assets /
+# input.pqc.profile is REQUIRED by the policy ("general" | "federal" | "nss").
+# It comes from pqc_profile (survey / extra var) or pqc_attestations.profile.
+# The mapper has no default: when neither is stated the key is absent and the
+# policy reports it. The playbook refuses to start without it.
+#
+# input.pqc.federal.tls_1_3_supported (OMB M-26-15 section 4) is an attested
+# programme fact with one measured override: when any collector line says
+# tls13|<asset>|no, the fact is set false whatever was attested, because a
+# measured endpoint without TLS 1.3 contradicts "every endpoint supports it".
+# A measured "yes" proves this target only, so it never sets the fact true;
+# what was measured is recorded in system_info.tls_1_3_measured.
+#
+# Imported inventories (ansible/tasks/collect_pqc_import_facts.yml): a CycloneDX 1.6
+# CBOM arrives as rows already in the row shape (pqc_imported_rows) beside its
+# lines; they are appended after the line rows and given the same site context.
+# Nothing in a row is filled in: a row with no usage or no algorithm reaches the
+# policy as it is and is reported as malformed. The same end:ok rule applies.
+#
+# Expects: pqc_raw (stdout_lines in the line protocol), opa_hostname,
+# optional pqc_imported_rows,
+# optional pqc_profile, pqc_attestations / pqc_migration_planned_assets /
 # pqc_migration_planned_default (ansible/vars/pqc_attestations.yml),
-# optional pqc_required_sections / pqc_section_of_command (see above).
+# optional pqc_required_sections / pqc_section_of_command / pqc_optional_commands / pqc_accepted_gaps (see above).
+#
+# pqc_attestations.cswp39 (NIST CSWP 39 crypto-agility practices,
+# cswp39_crypto_agility.rego: the two scope flags and practices {"<id>": true})
+# is forwarded as input.pqc.cswp39 like the other attestation blocks. Absent,
+# it stays absent and the policy's crypto_agility_cswp39 section reports every
+# applicable practice unattested. Stated but not a mapping (a string, a list,
+# an empty `cswp39:`), it is forwarded as it is and the policy reports
+# "input.pqc.cswp39 must be an object"; it is never dropped.
 # Sets: opa_input
 
 - name: Build PQC OPA input from the collected cryptographic inventory (no fabricated values)
   vars:
     _lines: "{{ pqc_raw.stdout_lines | default([]) }}"
     _ended: "{{ (_lines | select('equalto', 'end:ok') | list | length) == 1 and (_lines | last | default('')) == 'end:ok' }}"
+    # info|<key>|<value> lines: what the platform parser recorded beside the rows
+    _info: >-
+      {%- set o = {} -%}
+      {%- for l in _lines if l.startswith('info|') -%}
+        {%- set p = l.split('|') -%}
+        {%- if (p | length) >= 3 and p[1] -%}{%- set _ = o.update({p[1]: p[2:] | join('|')}) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ o }}
+    # the playbook's own choice of collector when it is set; else what the platform parser wrote
+    # (info|platform|<name>, which the Linux collector never writes)
+    _platform_in: "{{ pqc_platform_resolved | default(_info.platform | default('linux')) }}"
     _required: "{{ pqc_required_sections | default(['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']) }}"
+    # a missing command decides completeness on every platform, except a command named for this platform
+    # in pqc_optional_commands (each default entry is justified in the header; a site replaces a platform's list)
+    # the playbook refuses a site value of another shape; here a value that is not a list of names
+    # silences nothing (a string would otherwise be searched as text: 'openssl' contains 'ss')
+    _optional_listed: >-
+      {{ ({'panos': ['show system info'], 'aap': ['openssl', 'timeout']}
+          | combine(pqc_optional_commands if (pqc_optional_commands is defined and pqc_optional_commands is mapping) else {}))
+         .get(_platform_in, []) }}
+    _optional_commands: >-
+      {{ (_optional_listed | select('string') | list)
+         if (_optional_listed is sequence and _optional_listed is not string and _optional_listed is not mapping) else [] }}
     _section_of_command: >-
-      {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
+      {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'getent': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
           'openssl': ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']}
          | combine(pqc_section_of_command | default({})) }}
+    _all_sections: ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']
+    # lines a collector prints at most once (see the header); more than one makes the collection incomplete
+    _singletons: ['openssl', 'mlkem_available', 'crypto_policy', 'fips', 'info|platform']
+    # the section a kind of not_read evidence belongs to; a kind in no entry counts against every section
+    _section_of_gap: {'authorized_keys': ['ssh_host_keys'], 'nss': ['certificates'], 'keystore': ['certificates']}
+    # gaps the site accepts for this platform (pqc_accepted_gaps: {platform: [name, ...]}, default none).
+    # A name is a kind (keystore, rdp_listener, aap) or a kind and what (keystore|/opt/app/store.p12,
+    # snapshot|tls_listeners). Only a list of names counts; the playbook refuses another shape
+    _accepted_listed: >-
+      {{ (pqc_accepted_gaps if (pqc_accepted_gaps is defined and pqc_accepted_gaps is mapping) else {}).get(_platform_in, []) }}
+    _accepted_gaps: >-
+      {{ (_accepted_listed | select('string') | list)
+         if (_accepted_listed is sequence and _accepted_listed is not string and _accepted_listed is not mapping) else [] }}
     # every reason the inventory is incomplete (see the header); empty = complete
     _incomplete: >-
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
         {%- if p[0] == 'truncated' -%}{%- set _ = n.append(l) -%}
+        {#- a section of the platform parser threw: what it reads was not read, whichever section it is -#}
+        {%- elif p[0] == 'section_error' -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'missing_cmd' -%}
           {%- set secs = _section_of_command.get(p[1], none) -%}
-          {%- if secs is none or (secs | select('in', _required) | list | length) > 0 -%}{%- set _ = n.append(l) -%}{%- endif -%}
+          {%- if p[1] not in _optional_commands and (secs is none or (secs | select('in', _required) | list | length) > 0) -%}{%- set _ = n.append(l) -%}{%- endif -%}
         {%- elif p[0] == 'sshd_t_unavailable' and 'ssh_kex' in _required -%}{%- set _ = n.append(l) -%}
+        {#- evidence the collector says it did not read (not_read|<kind>|<what>|<why>, untrusted_path|<what>):
+            incomplete unless its section is not required or the site accepts the gap (pqc_accepted_gaps).
+            The control-plane reader (aap) re-files the endpoint reader's not_read|endpoint line beside an
+            `unreadable` row the policy fails, so there that one line is on record in the inventory -#}
+        {%- elif p[0] in ['not_read', 'untrusted_path'] and (p | length) >= 2 -%}
+          {%- set kind = p[1] if p[0] == 'not_read' else 'untrusted_path' -%}
+          {%- set what = ((p[2] if (p | length) >= 3 else '') if p[0] == 'not_read' else p[1]) -%}
+          {%- if kind == 'endpoint' -%}
+            {%- set secs = ['tls_listeners'] if what.startswith('tls:') else (['ssh_host_keys'] if what.endswith(':hostkey') else ['ssh_kex', 'ssh_host_keys']) -%}
+          {%- elif kind in ['snapshot', 'cbom'] and what in _all_sections -%}
+            {%- set secs = [what] -%}
+          {%- else -%}
+            {%- set secs = _section_of_gap.get(kind, none) -%}
+          {%- endif -%}
+          {%- if not (kind == 'endpoint' and _platform_in == 'aap')
+                and kind not in _accepted_gaps and (kind ~ '|' ~ what) not in _accepted_gaps
+                and (secs is none or (secs | select('in', _required) | list | length) > 0) -%}{%- set _ = n.append(l) -%}{%- endif -%}
+        {#- an input entry the parser could not read and DROPPED (unparsed: an element, key or list it does not
+            understand; malformed: an entry of the wrong shape). What it held is not in the inventory. A site may
+            accept one by name: unparsed|<where> / malformed|<what> -#}
+        {%- elif p[0] in ['unparsed', 'malformed'] and (p | length) >= 2 -%}
+          {%- if p[0] not in _accepted_gaps and (p[0] ~ '|' ~ p[1]) not in _accepted_gaps -%}{%- set _ = n.append(l) -%}{%- endif -%}
         {%- elif p[0] == 'tls_unprobed' and 'tls_listeners' in _required -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
-        {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}
+        {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required and ((p[1] | default('')) is search('(^|[/\\\\])ssh_host_[^/\\\\]*_key\\.pub$')) -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}
         {%- endif -%}
       {%- endfor -%}
+      {#- lines that a collector prints once: a second one is not "the last one wins", it means the output
+          holds lines the collector did not write as it should (a process that wrote into it) -#}
+      {%- for k in _singletons -%}
+        {%- set c = _lines | select('match', '^' ~ (k | regex_escape) ~ '\\|') | list | length -%}
+        {%- if c > 1 -%}{%- set _ = n.append('duplicate|' ~ k ~ '|' ~ c ~ ' lines, the collector prints one') -%}{%- endif -%}
+      {%- endfor -%}
+      {#- a CBOM states no coverage: a required section counts as read only when the document holds an asset of
+          that section's own kind (the part of the asset after "<host>:", as the mapper and the platform parsers
+          name it), not any row that merely shares a protocol:
+            certificates   protocol x509, usage signature (a certificate's key row)
+            ssh_host_keys  protocol ssh, usage signature, on a host key asset: a ssh_host_*_key[.pub] file,
+                           ssh:<port>:hostkey:<type> (endpoint), ssh:hostkey (IOS), ssh:mgmt:hostkey (PAN-OS).
+                           Not ssh:hostkey_algorithms (what sshd accepts), ssh_client:* or an authorized_keys file
+            ssh_kex        protocol ssh, usage key_establishment, on any asset but ssh_client:* (the execution
+                           environment's own client, AAP). An SSH key exchange row is otherwise always a server's
+                           (sshd, ssh:kex, another tool's name for the SSH service)
+            tls_listeners  protocol tls, any usage. Every tls row a collector emits is a TLS service's (a
+                           listener, a profile, Schannel); nothing client-side is tls. A key_establishment
+                           row is not required: IOS does not print the group of a TLS 1.3 server, so its
+                           suites give only cipher and hash rows, and requiring one would refuse a TLS
+                           service that was read -#}
+      {%- if _platform_in == 'cbom' -%}
+        {%- set have = {'certificates': 0, 'ssh_host_keys': 0, 'ssh_kex': 0, 'tls_listeners': 0} -%}
+        {%- for r in (pqc_imported_rows | default([])) if r is mapping -%}
+          {%- set what = (r.asset | default('') | string).split(':', 1) | last -%}
+          {%- set proto = r.protocol | default('') | string -%}
+          {%- set usage = r.usage | default('') | string -%}
+          {%- if proto == 'x509' and usage == 'signature' -%}{%- set _ = have.update({'certificates': 1}) -%}{%- endif -%}
+          {%- if proto == 'ssh' and usage == 'signature' and (what is search('(^|[/\\\\])ssh_host_[^/\\\\]*_key(\\.pub)?$') or what is match('^ssh:([0-9]+:|mgmt:)?hostkey(:[A-Za-z0-9_.-]+)?$')) -%}{%- set _ = have.update({'ssh_host_keys': 1}) -%}{%- endif -%}
+          {%- if proto == 'ssh' and usage == 'key_establishment' and not what.startswith('ssh_client:') -%}{%- set _ = have.update({'ssh_kex': 1}) -%}{%- endif -%}
+          {%- if proto == 'tls' -%}{%- set _ = have.update({'tls_listeners': 1}) -%}{%- endif -%}
+        {%- endfor -%}
+        {%- for sec in _all_sections if sec in _required and have[sec] == 0 and 'cbom' not in _accepted_gaps and ('cbom|' ~ sec) not in _accepted_gaps -%}
+          {%- set _ = n.append('not_read|cbom|' ~ sec ~ '|the document holds no asset of this class and states nothing about it') -%}
+        {%- endfor -%}
+      {%- endif -%}
       {{ n }}
     _ok: "{{ (_ended | bool) and (_incomplete | length) == 0 }}"
     _host: "{{ opa_hostname }}"
@@ -149,6 +403,10 @@
           {%- set a = p[1] -%}
           {%- set tok = ('DH-' ~ a[15:]) if (a | lower).startswith('diffie-hellman-') else a -%}
           {%- set _ = rows.append({'asset': _host ~ ':sshd', 'algorithm': tok | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'ssh'}) -%}
+        {%- elif p[0] == 'alg' and (p | length) >= 4 and p[1] and p[3] and p[2] in ['key_establishment', 'signature', 'symmetric', 'hashing'] -%}
+          {%- set r = {'asset': _host ~ ':' ~ p[1], 'algorithm': p[3] | replace(' ', '-'), 'usage': p[2]} -%}
+          {%- if (p | length) >= 5 and p[4] in ['tls', 'ssh', 'ike', 'x509', 'code_signing', 's_mime', 'other'] -%}{%- set _ = r.update({'protocol': p[4]}) -%}{%- endif -%}
+          {%- set _ = rows.append(r) -%}
         {%- elif p[0] == 'tls' and (p | length) >= 4 and p[2] not in ['', 'unknown'] -%}
           {#- a group that could not be read never reaches here: it makes the collection incomplete (_incomplete) -#}
           {%- set r = {'asset': _host ~ ':tls:' ~ p[1], 'algorithm': p[2] | replace(' ', '-'), 'usage': 'key_establishment', 'protocol': 'tls'} -%}
@@ -182,14 +440,6 @@
         {%- if p[0] in ['openssl', 'mlkem_available', 'crypto_policy', 'fips'] -%}{%- set _ = o.update({p[0]: p[1]}) -%}{%- endif -%}
       {%- endfor -%}
       {{ o }}
-    # info|<key>|<value> lines: what the platform parser recorded beside the rows
-    _info: >-
-      {%- set o = {} -%}
-      {%- for l in _lines if l.startswith('info|') -%}
-        {%- set p = l.split('|') -%}
-        {%- if (p | length) >= 3 and p[1] -%}{%- set _ = o.update({p[1]: p[2:] | join('|')}) -%}{%- endif -%}
-      {%- endfor -%}
-      {{ o }}
     # tls13|<asset>|yes|no|unknown: measured TLS 1.3 support per endpoint
     _tls13: >-
       {%- set o = {'supported': [], 'not_supported': [], 'unknown': []} -%}
@@ -208,8 +458,9 @@
       {%- set n = [] -%}
       {%- for l in _lines if '|' in l -%}
         {%- set p = l.split('|') -%}
-        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'tls_unprobed'] -%}{%- set _ = n.append(l) -%}
+        {%- if p[0] in ['missing_cmd', 'truncated', 'unsafe_name', 'sshd_t_unavailable', 'tls_unprobed', 'untrusted_path', 'section_error', 'unparsed', 'unsized', 'unknown_group', 'not_printed', 'malformed', 'not_read', 'not_assessable', 'read_elsewhere', 'unrenamed'] -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
+        {%- elif p[0] == 'alg' and not ((p | length) >= 4 and p[1] and p[3] and p[2] in ['key_establishment', 'signature', 'symmetric', 'hashing']) -%}{%- set _ = n.append('malformed|' ~ l) -%}
         {%- elif p[0] in ['cert', 'sshkey'] and (p | length) >= 3 and p[2] == 'unparsable' -%}{%- set _ = n.append('unparsable|' ~ p[0] ~ '|' ~ p[1]) -%}
         {%- endif -%}
       {%- endfor -%}
@@ -223,9 +474,13 @@
         {%- if (_kv.openssl | default('')) -%}{%- set _ = h.update({'openssl_version': _kv.openssl}) -%}{%- endif -%}
         {%- set _ = b.update({'host': h}) -%}
       {%- endif -%}
-      {%- if _att.profile is defined -%}{%- set _ = b.update({'profile': _att.profile}) -%}{%- endif -%}
-      {%- for k in ['inventory', 'agility', 'federal', 'nss'] -%}
-        {%- if _att[k] is defined and _att[k] is mapping -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}
+      {%- if _profile -%}{%- set _ = b.update({'profile': _profile}) -%}{%- endif -%}
+      {#- cswp39 is forwarded whatever it holds: cswp39_crypto_agility.rego checks its shape itself and reports
+          "input.pqc.cswp39 must be an object", so a malformed declaration is a finding, never silently dropped.
+          The other four stay mappings only: the policy reads their fields (a non-mapping fails every one of
+          them as unattested either way) and federal must be a mapping for the TLS 1.3 override below -#}
+      {%- for k in ['inventory', 'agility', 'federal', 'nss', 'cswp39'] -%}
+        {%- if _att[k] is defined and (_att[k] is mapping or k == 'cswp39') -%}{%- set _ = b.update({k: _att[k]}) -%}{%- endif -%}
       {%- endfor -%}
       {#- a measured endpoint without TLS 1.3 overrides the attestation; a measured "yes" never sets it -#}
       {%- if (_tls13.not_supported | length) > 0 -%}
@@ -248,7 +503,7 @@
         inventory_rows: "{{ _inventory | length }}"
         collector_notes: "{{ _notes }}"
         collector_info: "{{ _info }}"
-        platform: "{{ _info.platform | default('linux') }}"
+        platform: "{{ _platform_in }}"
         tls_1_3_measured: "{{ _tls13 }}"
         tls_1_3_attested: "{{ _att.federal.tls_1_3_supported | default('not attested') if (_att.federal is defined and _att.federal is mapping) else 'not attested' }}"
         attested_by: "{{ pqc_attested_by | default('') }}"

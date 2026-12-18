@@ -21,6 +21,8 @@ stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('linux') }}"   #
 stdout_lines: "{{ by_command | aac.pqc.pqc_collector_lines('ios') }}"       # {show command: output}
 stdout_lines: "{{ collector_lines | aac.pqc.pqc_collector_lines('windows') }}"
 stdout_lines: "{{ {'plan': plan, 'reads': reads, 'ssh_client': lines} | aac.pqc.pqc_collector_lines('aap') }}"
+stdout_lines: "{{ uri_results | aac.pqc.pqc_api_replies('json') | aac.pqc.pqc_collector_lines('bigip') }}"     # iControl REST
+stdout_lines: "{{ uri_results | aac.pqc.pqc_api_replies('content') | aac.pqc.pqc_collector_lines('panos') }}"  # PAN-OS XML API
 ```
 
 Each parser returns lines in the protocol `ansible/tasks/pqc_build_opa_input.yml`
@@ -54,6 +56,39 @@ on `tls:<role>:<host>:<port>`, adds a row marked `unreadable` for a planned port
 handshake, and files the `ssh -G` client lists by usage. See
 `ansible/tasks/collect_pqc_aap_facts.yml`.
 
+## Remediation roles
+
+Two roles change a host, and only when asked (`pqc_remediation_apply: true`; `--check` never changes anything):
+
+| Role | Does |
+|---|---|
+| `aac.pqc.remediate_crypto_policy` | Enables post-quantum algorithms in the RHEL 9.7+ / 10.1+ system-wide crypto-policy behind a rollback timer on the host |
+| `aac.pqc.remediate_nginx_tls` | Sets nginx `ssl_protocols` and key-exchange groups through a drop-in; backup, `nginx -t`, reload, listener check, restore on failure |
+
+They apply what they are asked to apply and never decide what is acceptable. Planning and parsing
+are in `plugins/filter/pqc_remediation.py`. Variables: each role's `meta/argument_specs.yml`.
+What was verified in vendor documentation, and that the roles have not yet run on a host:
+`docs/frameworks/PQC_READINESS.md`, Remediation. Tests: `tests/pqc_remediation/`.
+
+## CycloneDX 1.6 CBOM
+
+`plugins/filter/pqc_cbom.py` (see `docs/frameworks/PQC_READINESS.md`):
+
+```yaml
+content: "{{ opa_input | aac.pqc.pqc_cbom_export(compliance_result, assessment_timestamp) | to_nice_json }}"
+imported: "{{ cbom_document | aac.pqc.pqc_cbom_import(inventory_hostname, today, max_age_days) }}"   # rows, lines
+imported: "{{ pqc_crypto_report | aac.pqc.pqc_snapshot_import(today, max_age_days) }}"               # pqc.ansible crypto_posture_snapshot
+```
+
+`plugins/lookup/raw_var.py` returns a variable as JSON text without templating it. The import task
+uses it for a document handed over as a variable (`pqc_import_document`, a workflow artifact), so
+text inside an untrusted document is never evaluated.
+
+The export writes the inventory AAC's collectors read, with the policy's
+classification copied beside each row. The import returns the rows another
+tool's CBOM describes, for the same mapper and policy; an asset it cannot read
+in full stays an incomplete row, which the policy reports. Neither classifies.
+
 ## Adding a platform
 
 NX-OS, ASA and Junos are read the same way: run the platform's command module
@@ -67,6 +102,6 @@ it in `PARSERS`. The mapper and the policy do not change.
 
 `tests/pqc_mapper/test_pqc_collectors.py` runs the parsers over fixtures
 written from vendor documentation, renders the mapper and evaluates the result
-with OPA. The parsers have not been run against a real Windows host or Cisco
-device. The `aap` plan and parser are tested against a fixture written from the
+with OPA. The parsers have not been run against a real Windows host, Cisco
+device, F5 BIG-IP or Palo Alto firewall. The `aap` plan and parser are tested against a fixture written from the
 documented API fields; they have not been run against a deployment.

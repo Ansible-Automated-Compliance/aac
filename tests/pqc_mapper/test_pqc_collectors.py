@@ -269,6 +269,41 @@ def test_ios_refused_command_is_a_note_and_a_silent_device_has_no_end_ok():
     assert "end:ok" not in silent and silent[-1] == "end:skipped"
 
 
+@pytest.mark.parametrize("reply", [
+    "Command authorization failed.\n",                                   # TACACS+ command authorization, no "%"
+    "show crypto pki certificates verbose\n% Authorization failed.\n",
+    "Command rejected: not permitted in this view\n",                    # parser view without the command
+    "% Permission denied\n",
+    "% Access denied\n",
+    "% Not authorized to run this command\n",
+    "show crypto pki certificates verbose\n                    ^\n% Invalid input detected at '^' marker.\n",
+    "% Incomplete command.\n",
+    "% Ambiguous command:  \"show crypto pki certificates verbose\"\n",
+    "% Unknown command or computer name, or unable to find computer address\n",
+    "%Error opening the certificate store\n",
+    "% PKI Error: the subsystem is not ready\n",
+    "ERROR: command failed\n",
+])
+def test_ios_any_refusal_reply_is_a_missing_command_never_an_empty_answer(reply):
+    """A refusal parsed as output gives no certificate row and looks like a device with no
+    certificates. Every refusal form IOS prints (parser, AAA, error) is missing_cmd."""
+    raw = _ios_raw("ios_legacy")
+    raw["show crypto pki certificates verbose"] = reply
+    lines = lines_for(raw, "ios")
+    assert "missing_cmd|show crypto pki certificates verbose" in lines
+    assert not [l for l in lines if l.startswith("cert|pki:")]
+
+
+def test_ios_data_lines_that_begin_with_percent_are_output_not_a_refusal():
+    """`show crypto key mypubkey all` prints "% Key pair was generated at: ..." as data."""
+    for fixture in ("ios_legacy", "ios_cnsa"):
+        raw = _ios_raw(fixture)
+        assert any(l.startswith("% Key pair") for l in raw["show crypto key mypubkey all"].splitlines())
+        for command, text in raw.items():
+            assert not plugin._ios_refused(text), (fixture, command)
+        assert not [l for l in lines_for(raw, "ios") if l.startswith("missing_cmd|")], fixture
+
+
 def test_hostile_device_string_is_hashed_not_copied():
     text = "KEX Algorithms:good-alg,evil|alg\n"
     lines = lines_for({"show ip ssh": text}, "ios")
@@ -393,9 +428,26 @@ def _render(stdout_lines, extra=None, host="fixture-target"):
         return json.loads(out.read_text())
 
 
+# The gaps the site in these tests accepts (pqc_accepted_gaps):
+# - linux: the site the captures were taken at supplied no key store passwords, knowingly; the two
+#   protected stores in each Linux capture are gaps it accepts. Without this the captured collections
+#   are incomplete (test_linux_capture_without_the_sites_acceptance_is_incomplete).
+# - cbom: the CBOMs imported in these tests describe an application and hosts without an SSH server, so
+#   they hold no SSH asset, and a CBOM states nothing about a class it holds no asset of. The site
+#   accepts that for SSH; without it the import is incomplete (test_pqc_cbom.py,
+#   test_a_cbom_with_no_asset_of_a_required_class_is_incomplete).
+# - aap: the API fixture holds one gateway service node record with no address, so that the reader is
+#   seen to report it (unparsed|aap|gateway service node). A record the reader drops makes the collection
+#   incomplete; the test site accepts that one (test_aap_a_record_the_reader_drops_is_incomplete).
+CAPTURE_SITE_ACCEPTED_GAPS = {"linux": ["keystore"], "cbom": ["cbom|ssh_host_keys", "cbom|ssh_kex"],
+                              "aap": ["unparsed|aap"]}
+
+
 def _attested(profile=None, **federal):
+    """The site's declarations: attestations, the profile, and the gaps it accepts (above)."""
     d = json.loads((FIX / "attestations_all_true.json").read_text())
     d.pop("_comment")
+    d["pqc_accepted_gaps"] = CAPTURE_SITE_ACCEPTED_GAPS
     if profile:
         d["pqc_profile"] = profile
     d["pqc_attestations"]["federal"].update(federal)
@@ -613,8 +665,43 @@ def _linux_raw(name):
     return text[1:]
 
 
-def _linux(name):
+# The RHEL 10 capture has one listed listener the collector could not read: 9443 offers only RSA key
+# transport, which RHEL 10's DEFAULT policy refuses, so no handshake completed and no suite came back.
+# A listed port that was not read makes the WHOLE collection incomplete (fail closed): the mapper files
+# no inventory from it and the policy reports the host as not assessed. The capture is kept exactly as
+# taken and tested as that below (_linux_as_captured). The row-level tests need a complete collection,
+# so they read a DERIVED set: the same capture with that listener's two lines taken out. Derived here,
+# in code, from the captured file, so the two cannot drift; it is not a second capture. A fresh RHEL 10
+# capture in which every listed port is readable replaces this when one is taken.
+UNREAD_LISTENER = {"linux_rhel10": ("tls|9443|", "tls13|tls:9443|")}
+
+
+def _linux_as_captured(name):
     return lines_for(_linux_raw(name), "linux")
+
+
+def _linux(name):
+    unread = UNREAD_LISTENER.get(name)
+    raw = _linux_raw(name)
+    return lines_for([l for l in raw if not (unread and l.startswith(unread))], "linux")
+
+
+def test_linux_capture_without_the_sites_acceptance_is_incomplete():
+    """A key store that needs a password and was not opened is evidence not read: incomplete unless the
+    site accepts that gap (pqc_accepted_gaps), by kind or by store."""
+    site = _attested("federal")
+    site.pop("pqc_accepted_gaps")
+    out = _render(_linux("linux_rhel9"), site, host="web-01")
+    assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+    assert out["system_info"]["collector_incomplete"] == [
+        "not_read|keystore|/etc/app-trust.truststore|no certificate can be read without the store password",
+        "not_read|keystore|/opt/app/conf/protected.p12|no certificate can be read without the store password"]
+    site["pqc_accepted_gaps"] = {"linux": ["keystore|/etc/app-trust.truststore"]}
+    out = _render(_linux("linux_rhel9"), site, host="web-01")
+    assert out["system_info"]["collector_incomplete"] == [
+        "not_read|keystore|/opt/app/conf/protected.p12|no certificate can be read without the store password"]
+    site["pqc_accepted_gaps"] = {"windows": ["keystore"]}          # another platform's list accepts nothing here
+    assert _render(_linux("linux_rhel9"), site, host="web-01")["system_info"]["collector_ok"] is False
 
 
 def test_linux_parser_copies_every_other_line_unchanged_and_in_order():
@@ -658,12 +745,28 @@ def test_linux_rsa_key_transport_names_the_tls_row():
     assert "tls|443|unknown|TLSv1.3|no" in out and "tls|444|unknown|unknown|no" in out
 
 
-def test_linux_listener_that_refused_the_handshake_keeps_its_unknown_row():
-    # RHEL 10's DEFAULT policy does not offer RSA key transport, so the 9443 listener gave no suite
-    lines = _linux("linux_rhel10")
+def test_linux_listener_that_refused_the_handshake_makes_the_collection_incomplete(tmp_path):
+    # RHEL 10's DEFAULT policy does not offer RSA key transport, so the 9443 listener gave no suite.
+    # The capture says so in the collector's older spelling; the mapper reads it as "not read", never as a row.
+    assert "tls|9443|unknown|unknown|no" in _linux_raw("linux_rhel10")
+    lines = _linux_as_captured("linux_rhel10")
     assert "tls|9443|unknown|unknown|no" in lines and "tls13|tls:9443|unknown" in lines
     assert not any(l.startswith("alg|tls:9443|") for l in lines)
-    assert "tls|8443|X25519MLKEM768|TLSv1.3|negotiated" in lines
+    assert "tls|8443|X25519MLKEM768|TLSv1.3|negotiated" in lines     # what was read is still there
+    out = _render(lines, _attested("federal"), host="web-01")
+    assert out["system_info"]["collector_ok"] is False
+    assert out["system_info"]["collector_incomplete"] == ["tls_unprobed|9443"]
+    assert out["pqc"]["crypto_inventory"] == []                       # no inventory from partial evidence
+    report = _evaluate(out, tmp_path)
+    assert report["compliant"] is False
+
+
+def test_the_derived_rhel10_set_is_the_capture_minus_the_unread_listener_only():
+    raw = _linux_raw("linux_rhel10")
+    dropped = [l for l in raw if l.startswith(UNREAD_LISTENER["linux_rhel10"])]
+    assert dropped == ["tls|9443|unknown|unknown|no", "tls13|tls:9443|unknown"]
+    assert _linux("linux_rhel10") == lines_for([l for l in raw if l not in dropped], "linux")
+    assert "end:ok" in _linux("linux_rhel10") and UNREAD_LISTENER.keys() == {"linux_rhel10"}
 
 
 @pytest.mark.parametrize("name,rows", [
@@ -710,7 +813,7 @@ def test_linux_rows_reach_the_mapper_with_protocol_and_asset(fixture):
     assert out["pqc"]["federal"]["tls_1_3_supported"] is False        # 443 is TLS 1.2 only: measured
 
 
-@pytest.mark.parametrize("fixture,unrecognised", [("linux_rhel9", []), ("linux_rhel10", ["unknown"])])
+@pytest.mark.parametrize("fixture,unrecognised", [("linux_rhel9", []), ("linux_rhel10", [])])
 def test_policy_classifies_the_captured_linux_names(fixture, unrecognised, tmp_path):
     opa_input = _render(_linux(fixture), _attested("federal"), host="web-01")
     report = _evaluate(opa_input, tmp_path)
@@ -895,25 +998,63 @@ def test_policy_classifies_the_keys_and_store_certificates(fixture, tmp_path):
     assert classes[("web-01:/opt/app/conf/app.jks#1", "SHA-384")] == "symmetric_or_hash"
 
 
-def test_linux_key_file_or_store_that_could_not_be_read_is_a_note_not_a_row():
-    # what the collector emits for a link to a file its user cannot read, an oversized file and a
-    # database certutil cannot list (each produced for real in a ubi9 container, 2026-12-05)
-    raw = ["sshkey|/home/bob/.ssh/authorized_keys|unparsable|",
-           "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB",
-           "not_read|nss|/etc/brokennss|certutil could not list the database",
-           "sshkey|/home/frank/.ssh/authorized_keys|ED25519|256", "end:ok"]
-    out = _render(lines_for(raw, "linux"), _attested("general"), host="web-01")
+def test_linux_key_file_or_store_that_could_not_be_read_is_never_a_row():
+    # what the collector emits for an authorized_keys file that holds no key, an oversized one and a
+    # database certutil cannot list (the oversized file and the database produced for real in a ubi9
+    # container, 2026-12-05)
+    held_no_key = "sshkey|/home/bob/.ssh/authorized_keys|unparsable|"
+    oversized = "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|too_large"
+    nss = "not_read|nss|/etc/brokennss|certutil could not list the database"
+    read = "sshkey|/home/frank/.ssh/authorized_keys|ED25519|256"
+    site = dict(_attested("general"), pqc_accepted_gaps={"linux": ["nss"]})     # the site accepts the database
+    out = _render(lines_for([held_no_key, nss, read, "end:ok"], "linux"), site, host="web-01")
     assert [r["asset"] for r in out["pqc"]["crypto_inventory"]] == ["web-01:/home/frank/.ssh/authorized_keys"]
-    assert out["system_info"]["collector_notes"] == [
-        "unparsable|sshkey|/home/bob/.ssh/authorized_keys",
-        "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB",
-        "not_read|nss|/etc/brokennss|certutil could not list the database"]
+    assert out["system_info"]["collector_notes"] == ["unparsable|sshkey|/home/bob/.ssh/authorized_keys", nss]
+    # an authorized_keys file that was not read leaves the SSH key class incomplete: no row at all
+    out = _render(lines_for([held_no_key, oversized, nss, read, "end:ok"], "linux"), site, host="web-01")
+    assert out["pqc"]["crypto_inventory"] == [] and out["system_info"]["collector_incomplete"] == [oversized]
+    assert oversized in out["system_info"]["collector_notes"]
+    # not accepted, the database that could not be listed is incomplete too
+    out = _render(lines_for([held_no_key, nss, read, "end:ok"], "linux"), _attested("general"), host="web-01")
+    assert out["system_info"]["collector_incomplete"] == [nss]
 
 
 # ── Endpoint: TLS, STARTTLS and SSH handshakes from the execution environment, no login ──
 
-def _endpoint():
+# The endpoint capture lists a port nothing answered on (9999: no TCP connection from the execution
+# environment). A listed port that was not read makes the WHOLE collection incomplete (fail closed), as a
+# Linux listener that could not be read does: the capture is kept exactly as taken and tested as that
+# (test_endpoint_capture_with_a_listed_port_not_read_is_incomplete). The row-level tests need a complete
+# read, so they use a DERIVED set: the same capture with that one not_read line taken out, derived here in
+# code from the captured file so the two cannot drift, and held to that difference by a test.
+ENDPOINT_UNREAD_PORT = "not_read|endpoint|tls:9999|"
+
+
+def _endpoint_as_captured():
     return lines_for(_linux_raw("endpoint_rhel9"), "endpoint")
+
+
+def _endpoint():
+    return lines_for([l for l in _linux_raw("endpoint_rhel9") if not l.startswith(ENDPOINT_UNREAD_PORT)], "endpoint")
+
+
+def test_endpoint_capture_with_a_listed_port_not_read_is_incomplete(tmp_path):
+    lines = _endpoint_as_captured()
+    assert "not_read|endpoint|tls:9999|no TCP connection from the execution environment" in lines
+    assert lines[-1] == "end:ok"                                     # the other three listed ports answered
+    out = _render(lines, _attested("federal"), host="appliance-01")
+    assert out["system_info"]["collector_ok"] is False
+    assert out["system_info"]["collector_incomplete"] == [
+        "not_read|endpoint|tls:9999|no TCP connection from the execution environment"]
+    assert out["pqc"]["crypto_inventory"] == []
+    assert _evaluate(out, tmp_path)["compliant"] is False
+
+
+def test_the_derived_endpoint_set_is_the_capture_minus_the_unread_port_only():
+    raw = _linux_raw("endpoint_rhel9")
+    dropped = [l for l in raw if l.startswith(ENDPOINT_UNREAD_PORT)]
+    assert dropped == ["not_read|endpoint|tls:9999|no TCP connection from the execution environment"]
+    assert _endpoint() == lines_for([l for l in raw if l not in dropped], "endpoint")
 
 
 def test_endpoint_probe_function_is_the_linux_one_byte_for_byte():
@@ -950,8 +1091,7 @@ def test_endpoint_rows_cover_tls_starttls_and_ssh_with_no_host_block(tmp_path):
     assert {"appliance-01:tls:443", "appliance-01:tls:8443", "appliance-01:tls:25", "appliance-01:ssh:encryption",
             "appliance-01:ssh:mac", "appliance-01:ssh:hostkey_algorithms", "appliance-01:ssh:22:hostkey:RSA"} <= assets
     assert out["system_info"]["platform"] == "endpoint" and "host" not in out["pqc"]
-    assert out["system_info"]["collector_notes"] == [
-        "not_read|endpoint|tls:9999|no TCP connection from the execution environment"]
+    assert out["system_info"]["collector_ok"] is True and out["system_info"]["collector_notes"] == []
     # the STARTTLS listener serves the ECDSA certificate; the others the RSA one
     by = {(r["asset"], r["algorithm"]) for r in rows}
     assert ("appliance-01:tls:25", "ECDSA-secp384r1") in by and ("appliance-01:tls:443", "RSA-2048") in by
@@ -1073,9 +1213,9 @@ def test_aap_endpoints_come_from_the_api_records_and_the_variables():
         "not_read|endpoint|tls:mesh-execution:exec3.example.com:27199|recorded by the controller with protocol ws. "
         "The connection itself was not observed",
         "tls|mesh-execution:exec3.example.com:27199|plaintext|none",
-        "not_read|aap|credential:3|holds a private key. The API returns it encrypted, so its algorithm is read "
+        "read_elsewhere|aap|credential:3|holds a private key. The API returns it encrypted, so its algorithm is read "
         "on the managed node from authorized_keys by the Linux collector, not here",
-        "not_read|aap|credential:4|holds a private key and a signed certificate. The API returns it encrypted, so "
+        "read_elsewhere|aap|credential:4|holds a private key and a signed certificate. The API returns it encrypted, so "
         "its algorithm is read on the managed node from authorized_keys by the Linux collector, not here",
     ]
     info = dict(l.split("|")[1:3] for l in plan["lines"] if l.startswith("info|"))
@@ -1212,7 +1352,9 @@ def test_aap_rows_reach_the_mapper_and_the_policy_decides(tmp_path):
     assert by[("aap-control-plane:ssh_client:kex", "key_establishment", "curve25519-sha256")]["protocol"] == "ssh"
     assert out["system_info"]["platform"] == "aap" and "host" not in out["pqc"]
     assert out["system_info"]["collector_info"]["aap_controller"] == "version 4.7.2, ha True"
-    assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("not_read|")]) == 6
+    # the four endpoints not read are rows here; the two credentials are read on the managed nodes
+    assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("not_read|endpoint|")]) == 4
+    assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("read_elsewhere|aap|credential:")]) == 2
     # a path with no TLS is a row the policy evaluates: it reports each one, by name
     for asset in ("gateway:gw1.example.com:8446", "mesh-execution:exec3.example.com:27199"):
         row = by[("aap-control-plane:tls:" + asset, "key_establishment", "plaintext")]
@@ -1462,15 +1604,18 @@ def test_aap_paths_with_no_tls_alone_are_evidence_and_refusals_alone_are_not(tmp
             r["json"]["results"] = [{"id": 6, "hostname": "exec3.example.com", "node_type": "execution",
                                      "listener_port": 27199, "protocol": "ws"}]
     plan = _aap_plan(api, url="http://aap.example.com", database_host="")
-    lines = lines_for({"plan": plan, "reads": [], "ssh_client": None}, "aap")
+    client = (CAPTURED / "ssh_client_openssh_10.txt").read_text().splitlines()
+    lines = lines_for({"plan": plan, "reads": [], "ssh_client": client}, "aap")
     assert plan["endpoints"] == [] and lines[-1] == "end:ok"
     out = _render(lines, _attested("general"), host="aap-control-plane")
-    assert [(r["asset"], r["algorithm"]) for r in out["pqc"]["crypto_inventory"]] == [
+    assert [(r["asset"], r["algorithm"]) for r in out["pqc"]["crypto_inventory"] if ":tls:" in r["asset"]] == [
         ("aap-control-plane:tls:gateway:aap.example.com:80", "plaintext"),
         ("aap-control-plane:tls:mesh-execution:exec3.example.com:27199", "plaintext")]
+    assert out["system_info"]["collector_ok"] is True
     report = _evaluate(out, tmp_path)
-    assert report["compliant"] is False and report["inventory_assets_unrecognised"] == 2
-    assert report["inventory_assets_pqc"] == 0
+    unrecognised = {c["asset"] for c in report["inventory_classification"] if c["class"] == "unrecognised"}
+    assert report["compliant"] is False and {"aap-control-plane:tls:gateway:aap.example.com:80",
+                                             "aap-control-plane:tls:mesh-execution:exec3.example.com:27199"} <= unrecognised
     # only refusals: nothing was read and nothing is stated, so there is no result to store
     plan = _aap_plan(_aap_with_nodes(["127.0.0.1"]), url="https://localhost", database_host="")
     lines = lines_for({"plan": plan, "reads": [], "ssh_client": None}, "aap")
@@ -1554,7 +1699,8 @@ def test_aap_reader_with_no_openssl_is_reported_as_that_and_not_as_a_network_fau
     # what collect_pqc_endpoint_facts.yml printed in an execution environment with no openssl command
     reader = lines_for(["missing_cmd|openssl", "end:skipped"], "endpoint")
     reads = [{"host": e["host"], "lines": reader} for e in plan["endpoints"]]
-    lines = lines_for({"plan": plan, "reads": reads, "ssh_client": None}, "aap")
+    client = (CAPTURED / "ssh_client_openssh_10.txt").read_text().splitlines()
+    lines = lines_for({"plan": plan, "reads": reads, "ssh_client": client}, "aap")
     why = ("the endpoint reader did not run: the execution environment has no openssl command. "
            "Nothing was sent to this port")
     assert "not_read|endpoint|tls:gateway:aap.example.com:443|" + why in lines
@@ -1624,3 +1770,383 @@ def test_execution_environments_that_run_the_pqc_readers_install_openssl():
     assert yaml.safe_load((ext / "execution-environment.yml").read_text())["dependencies"]["system"] == "bindep.txt"
     listed = [l.split()[0] for l in (ext / "bindep.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
     assert "openssl" in listed and "openssh-clients" in listed
+
+
+# ── F5 BIG-IP and Palo Alto PAN-OS: device-side collectors ───────────────────
+# Fixtures built from vendor documentation (see the first line / _comment of each).
+# Neither collector has run against a device.
+
+DEVICE = ("bigip_legacy", "bigip_pqc", "panos_legacy", "panos_pqc")
+TASKS = REPO / "ansible" / "tasks"
+
+
+def _info(lines):
+    return {l.split("|")[1]: "|".join(l.split("|")[2:]) for l in lines if l.startswith("info|")}
+
+
+def test_device_fixtures_say_they_were_written_from_documentation():
+    files = [p for d in DEVICE for p in sorted((FIX / d).iterdir())]
+    assert len(files) == 2 * len(plugin.BIGIP_ENDPOINTS) + 2 * len(plugin.PANOS_COMMANDS)
+    for p in files:
+        label = json.loads(p.read_text())["_comment"] if p.suffix == ".json" else p.read_text().splitlines()[0]
+        assert "WRITTEN FROM" in label and "NOT CAPTURED FROM A DEVICE" in label, p
+        # documentation addresses only (RFC 5737), never a site value
+        import re
+        for ip in re.findall(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", p.read_text()):
+            assert ip.startswith("192.0.2.") or ip in ("16.1.4", "17.5.1"), (p, ip)
+
+
+def test_bigip_profile_rows_come_from_the_cipher_string_and_the_cipher_rule():
+    a = _algs(_lines("bigip_legacy"))
+    prof = "clientssl:/Common/clientssl-legacy"
+    assert (prof, "key_establishment", "ECDHE") in a
+    assert (prof, "symmetric", "AES-128-GCM") in a and (prof, "hashing", "SHA256") in a
+    # a suite with no key-exchange part below TLS 1.3 is RSA key transport
+    assert (prof, "key_establishment", "RSA") in a and (prof, "symmetric", "AES-256") in a
+    assert (prof, "symmetric", "3DES-CBC") in a and (prof, "hashing", "SHA1") in a
+    b = _algs(_lines("bigip_pqc"))
+    prof = "clientssl:/Common/clientssl-pqc"
+    # the hybrid group is copied as the device prints it; ECDHE is carried by the dhGroups rows
+    assert (prof, "key_establishment", "X25519MLKEM768") in b and (prof, "key_establishment", "P384") in b
+    assert (prof, "key_establishment", "ECDHE") not in b
+    assert (prof, "symmetric", "AES-256-GCM") in b and (prof, "hashing", "SHA384") in b
+
+
+def test_bigip_keyword_in_a_cipher_string_is_a_row_as_printed_and_a_note():
+    lines = _lines("bigip_legacy")
+    assert "alg|clientssl:/Common/clientssl-legacy|symmetric|DEFAULT|tls" in lines
+    assert any(l.startswith("unrenamed|ltm profile client-ssl ciphers|DEFAULT|") for l in lines)   # a row, as printed: not a drop
+    assert _info(lines)["clientssl:/Common/clientssl-legacy:excluded"] == "!SSLv3"
+    raw = _bigip_raw("bigip_pqc")
+    raw["ltm/cipher/rule"]["items"][0].update(cipher="ECDHE+AES-GCM:HIGH", dhGroups="DEFAULT", signatureAlgorithms="DEFAULT")
+    a = _algs(lines_for(raw, "bigip"))
+    prof = "clientssl:/Common/clientssl-pqc"
+    assert {(prof, "symmetric", "ECDHE+AES-GCM"), (prof, "symmetric", "HIGH"), (prof, "key_establishment", "DEFAULT"),
+            (prof, "signature", "DEFAULT")} <= a
+
+
+def test_bigip_profiles_are_reported_for_the_virtual_servers_that_use_them():
+    lines = _lines("bigip_legacy")
+    info = _info(lines)
+    assert info["clientssl:/Common/clientssl-legacy:virtual_servers"] == "/Common/vs_web"
+    assert info["serverssl:/Common/serverssl:virtual_servers"] == "/Common/vs_web"
+    assert info["clientssl_profiles_not_on_a_virtual_server"] == "1"
+    assert not any("clientssl:/Common/clientssl|" in l or "clientssl:/Common/clientssl:" in l for l in lines)
+    # with the virtual server list unread, which profile serves traffic is unknown: every profile is reported
+    raw = _bigip_raw("bigip_legacy")
+    raw["ltm/virtual"] = None
+    lines = lines_for(raw, "bigip")
+    assert "missing_cmd|GET /mgmt/tm/ltm/virtual" in lines
+    assert "alg|clientssl:/Common/clientssl|symmetric|DEFAULT|tls" in lines and lines[-1] == "end:ok"
+
+
+def test_bigip_tls13_is_read_from_the_profile_options():
+    assert "tls13|clientssl:/Common/clientssl-legacy|no" in _lines("bigip_legacy")      # no-tlsv1.3 is set
+    assert "tls13|clientssl:/Common/clientssl-pqc|yes" in _lines("bigip_pqc")           # not disabled, a TLS 1.3 suite named
+    raw = _bigip_raw("bigip_pqc")
+    raw["ltm/cipher/rule"]["items"][0]["cipher"] = "ECDHE-ECDSA-AES256-GCM-SHA384"
+    assert "tls13|clientssl:/Common/clientssl-pqc|unknown" in lines_for(raw, "bigip")   # not disabled is not proof
+    assert "tls13|mgmt:httpd|unknown" in _lines("bigip_legacy")                         # "all" names no version
+    raw["sys/httpd"]["sslProtocol"] = "all -TLSv1.3"
+    assert "tls13|mgmt:httpd|no" in lines_for(raw, "bigip")
+
+
+def test_bigip_certificates_keys_management_and_ipsec():
+    lines = _lines("bigip_pqc")
+    a = _algs(lines)
+    assert "cert|cert:/Common/app.crt|id-ecPublicKey||secp384r1|" in lines
+    assert "not_printed|sys file ssl-cert|signature algorithm" in lines
+    assert _info(lines)["expiry:cert:/Common/app.crt"] == "Jun 01 12:00:00 2027 GMT"
+    assert ("key:/Common/app.key", "signature", "ECDSA-secp384r1") in a
+    assert "kex|ecdh-sha2-nistp384" in lines and ("ssh:encryption", "symmetric", "aes256-ctr") in a
+    assert ("ike:peer:/Common/peer-dc", "key_establishment", "ECP-384") in a
+    assert ("ike:peer:/Common/peer-dc", "hashing", "PRF-HMAC-SHA-384") in a
+    assert ("ike:peer:/Common/peer-dc", "signature", "ECDSA-P384") in a
+    assert ("ipsec:policy:/Common/pol-dc", "symmetric", "AES-256-GCM") in a
+    legacy = _lines("bigip_legacy")
+    b = _algs(legacy)
+    assert "cert|cert:/Common/www.crt|rsaEncryption|2048||" in legacy
+    assert ("ike:peer:/Common/peer-branch", "key_establishment", "MODP-1024") in b
+    assert ("ike:peer:/Common/peer-branch", "symmetric", "3DES") in b
+    assert ("ipsec:policy:/Common/pol-branch", "hashing", "HMAC-SHA1") in b
+    # sshd `include` states no list: the daemon defaults apply and the configuration does not print them
+    assert {"not_printed|sys sshd include|KexAlgorithms", "not_printed|sys sshd include|Ciphers"} <= set(legacy)
+    assert ("mgmt:httpd", "symmetric", "AES-128") in b and ("mgmt:httpd", "key_establishment", "RSA") in b
+
+
+def test_bigip_unread_endpoint_is_a_note_and_a_silent_device_has_no_end_ok():
+    raw = _bigip_raw("bigip_legacy")
+    raw["net/ipsec/ike-peer"] = None
+    raw["sys/httpd"] = "<html>401</html>"
+    lines = lines_for(raw, "bigip")
+    assert {"missing_cmd|GET /mgmt/tm/net/ipsec/ike-peer", "missing_cmd|GET /mgmt/tm/sys/httpd"} <= set(lines)
+    assert lines[-1] == "end:ok"
+    silent = lines_for({e: None for e in plugin.BIGIP_ENDPOINTS}, "bigip")
+    assert "end:ok" not in silent and silent[-1] == "end:skipped"
+    assert lines_for("not a mapping", "bigip")[-1] == "end:skipped"
+    # a referenced cipher group that is not in the reply is on record, not skipped
+    raw = _bigip_raw("bigip_pqc")
+    raw["ltm/cipher/group"]["items"] = []
+    assert any(l.startswith("not_read|cipher group|/Common/cg-pqc|") for l in lines_for(raw, "bigip"))
+    # a reply in an unexpected shape is a note, never a crash and never a clean result
+    raw = _bigip_raw("bigip_pqc")
+    raw["sys/file/ssl-key"]["items"] = [{"fullPath": "/Common/x.key", "keyType": ["list"]}]
+    assert any(l.startswith(("section_error|bigip_keys", "unparsed|sys file ssl-key")) for l in lines_for(raw, "bigip"))
+
+
+def test_bigip_secrets_in_a_reply_never_reach_the_lines():
+    raw = _bigip_raw("bigip_legacy")
+    raw["ltm/profile/client-ssl"]["items"][1]["certKeyChain"][0]["passphrase"] = "$M$SECRET-PASSPHRASE"
+    raw["net/ipsec/ike-peer"]["items"][0].update(presharedKey="SECRET-PSK", presharedKeyEncrypted="$M$SECRET-PSK-ENC",
+                                                 phase1AuthMethod="pre-shared-key")
+    lines = lines_for(raw, "bigip")
+    assert not any("SECRET" in l for l in lines)
+    assert _info(lines)["ike:peer:/Common/peer-branch:authentication"] == "pre-shared key"
+
+
+def test_panos_tls_profiles_give_one_row_per_algorithm_set_to_yes():
+    lines = _lines("panos_legacy")
+    a = _algs(lines)
+    svc = "ssl-tls-service-profile:shared:mgmt-tls"
+    assert {(svc, "key_establishment", "RSA"), (svc, "key_establishment", "DHE"), (svc, "key_establishment", "ECDHE"),
+            (svc, "symmetric", "3DES"), (svc, "symmetric", "AES-256-GCM"), (svc, "hashing", "SHA1")} <= a
+    assert (svc, "symmetric", "RC4") not in a                                   # set to no
+    dec = "decryption-profile:vsys1:decrypt-default"
+    assert {(dec, "symmetric", "RC4"), (dec, "hashing", "MD5")} <= a
+    assert "tls13|%s|no" % svc in lines and "tls13|%s|no" % dec in lines
+    # a profile that states no protocol settings is at the release defaults: noted, nothing assumed
+    assert any(l.startswith("not_printed|ssl-tls-service-profile|ssl-tls-service-profile:shared:portal-tls|") for l in lines)
+    assert "tls13|ssl-tls-service-profile:shared:portal-tls|unknown" in lines
+    assert not any(l.startswith("alg|ssl-tls-service-profile:shared:portal-tls|") for l in lines)
+    strict = _lines("panos_pqc")
+    assert "tls13|%s|yes" % svc in strict
+    assert {x for x in _algs(strict) if x[0] == svc} == {(svc, "key_establishment", "ECDHE"), (svc, "symmetric", "AES-256-GCM"),
+                                                         (svc, "hashing", "SHA384")}
+    # "max" is the highest version the release supports; the configuration does not name it
+    raw = _panos_raw("panos_pqc")
+    raw["show config running"] = raw["show config running"].replace("<max-version>tls1-3</max-version>", "<max-version>max</max-version>")
+    assert "tls13|%s|unknown" % svc in lines_for(raw, "panos")
+
+
+def test_panos_certificate_key_and_signature_are_read_from_the_public_part():
+    assert "cert|certificate:shared:mgmt-cert|rsaEncryption|2048||sha256WithRSAEncryption" in _lines("panos_legacy")
+    assert "cert|certificate:shared:mgmt-cert|id-ecPublicKey||P-384|ecdsa-with-SHA384" in _lines("panos_pqc")
+    lines = _lines("panos_legacy")
+    # a certificate whose public part is not in the configuration: the stated key type, no size, and a note
+    assert "alg|certificate:shared:old-cert|signature|RSA|x509" in lines
+    assert any(l.startswith("unsized|certificate|certificate:shared:old-cert|") for l in lines)
+    assert plugin.certificate_fields("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----") is None
+    assert plugin.certificate_fields("") is None
+
+
+def test_panos_ike_and_ipsec_profiles_rename_as_the_ios_parser_does():
+    a = _algs(_lines("panos_legacy"))
+    assert {("ike-crypto-profile:default", "symmetric", "AES-128-CBC"), ("ike-crypto-profile:default", "symmetric", "3DES"),
+            ("ike-crypto-profile:default", "hashing", "HMAC-SHA1"),
+            ("ike-crypto-profile:default", "key_establishment", "MODP-1024"),
+            ("ipsec-crypto-profile:default", "key_establishment", "MODP-1024")} <= a
+    b = _algs(_lines("panos_pqc"))
+    assert {("ike-crypto-profile:ike-pq", "key_establishment", "ECP-384"),
+            ("ike-crypto-profile:ike-pq", "hashing", "HMAC-SHA-384"),
+            ("ipsec-crypto-profile:ipsec-pq", "symmetric", "AES-256-GCM")} <= b
+    raw = _panos_raw("panos_pqc")
+    raw["show config running"] = raw["show config running"].replace("<member>group20</member>", "<member>group99</member>")
+    lines = lines_for(raw, "panos")
+    assert "alg|ike-crypto-profile:ike-pq|key_establishment|group99|ike" in lines
+    assert "unknown_group|ike-crypto-profile:ike-pq|99" in lines
+
+
+def test_panos_ikev2_post_quantum_settings():
+    lines = _lines("panos_pqc")
+    info = _info(lines)
+    # RFC 9370 additional key exchange: the KEM of each round, as the device prints it
+    assert "alg|ike-crypto-profile:ike-pq:ake-1|key_establishment|ml-kem-1024|ike" in lines
+    assert "alg|ipsec-crypto-profile:ipsec-pq:ake-1|key_establishment|ml-kem-1024|ike" in lines
+    # RFC 8784: that it is on, the mode and the number of keys; never a key
+    assert info["ike-gateway:gw-dc:pq_ppk"] == "enabled=yes negotiation-mode=mandatory keys=1"
+    assert info["ike-gateway:gw-dc:pq_kem"] == "enable=yes block-vulnerable-cipher=yes"
+    legacy = _info(_lines("panos_legacy"))
+    assert legacy["ike-gateway:gw-branch:pq_ppk"] == "not configured"
+    assert legacy["ike-gateway:gw-branch:authentication"] == "pre-shared key"
+
+
+def test_panos_element_the_parser_has_no_reader_for_is_reported_by_name():
+    """The IKEv2 post-quantum element names are not confirmed by vendor documentation. A setting spelt
+    differently on a real firewall must be on record, not silently missed."""
+    raw = _panos_raw("panos_pqc")
+    cfg = raw["show config running"]
+    cfg = cfg.replace("<pq-kem>", "<post-quantum-kem>").replace("</pq-kem>", "</post-quantum-kem>")
+    cfg = cfg.replace("<ake><ake-1><member>ml-kem-1024</member></ake-1></ake>", "<additional-ke><round-1>x</round-1></additional-ke>")
+    raw["show config running"] = cfg
+    lines = lines_for(raw, "panos")
+    assert "unparsed|ike gateway|ike-gateway:gw-dc|ikev2/post-quantum-kem" in lines
+    assert "unparsed|ike crypto profile|ike-crypto-profile:ike-pq|additional-ke" in lines
+
+
+def test_panos_management_ssh_profile():
+    lines = _lines("panos_pqc")
+    a = _algs(lines)
+    assert "kex|ecdh-sha2-nistp384" in lines and "sshkey|ssh:mgmt:hostkey|ECDSA|384" in lines
+    assert {("ssh:encryption", "symmetric", "aes256-ctr"), ("ssh:mac", "hashing", "hmac-sha2-512")} <= a
+    # no profile selected: the service runs on the release defaults, which the configuration does not print
+    assert "not_printed|deviceconfig system ssh|mgmt server-profile" in _lines("panos_legacy")
+
+
+def test_panos_secrets_in_the_configuration_never_reach_the_lines():
+    for fixture in ("panos_legacy", "panos_pqc"):
+        assert "PLACEHOLDER-NOT-A-KEY" in _panos_raw(fixture)["show config running"]
+        lines = _lines(fixture)
+        assert not any("PLACEHOLDER" in l or "BEGIN CERTIFICATE" in l or "ppk-1" in l for l in lines)
+
+
+def test_panos_configuration_that_was_not_returned_gives_no_end_ok():
+    ok = _panos_raw("panos_legacy")
+    for bad in (None, "", "<response status=\"error\"><msg>Invalid credentials</msg></response>", "<not-xml",
+                "<!DOCTYPE x [<!ENTITY e \"x\">]>" + ok["show config running"]):
+        lines = lines_for({"show config running": bad, "show system info": ok["show system info"]}, "panos")
+        assert "missing_cmd|show config running" in lines and lines[-1] == "end:skipped", bad
+    # the version read is separate: without it the configuration is still read, and the gap is noted
+    lines = lines_for({"show config running": ok["show config running"], "show system info": None}, "panos")
+    assert "missing_cmd|show system info" in lines and lines[-1] == "end:ok"
+    assert lines_for(["not", "a", "mapping"], "panos")[-1] == "end:skipped"
+
+
+def test_template_text_from_a_load_balancer_or_firewall_never_leaves_the_parser():
+    raw = _bigip_raw("bigip_pqc")
+    raw["ltm/cipher/rule"]["items"][0].update(cipher=HOSTILE, dhGroups=HOSTILE)
+    raw["ltm/virtual"]["items"][0]["fullPath"] = HOSTILE
+    raw["sys/sshd"]["include"] = "KexAlgorithms %s" % HOSTILE
+    raw["sys/file/ssl-cert"]["items"][0]["expirationString"] = HOSTILE
+    pan = _panos_raw("panos_pqc")
+    pan["show config running"] = pan["show config running"].replace("ml-kem-1024", HOSTILE).replace(
+        'name="ike-pq"', 'name="%s"' % HOSTILE.replace("'", "&apos;")).replace("aes256-ctr", HOSTILE)
+    for lines in (lines_for(raw, "bigip"), lines_for(pan, "panos")):
+        assert lines[-1] == "end:ok"
+        assert not any("{" in l or "}" in l or "lookup" in l for l in lines), [l for l in lines if "{" in l]
+        assert any(l.startswith("unsafe_name|") for l in lines)
+
+
+def test_api_replies_keeps_only_a_successful_reply_of_the_expected_type():
+    results = [
+        {"item": {"name": "sys/httpd", "path": "sys/httpd"}, "status": 200, "json": {"sslProtocol": "all"}, "content": "{}"},
+        {"item": {"name": "sys/sshd", "path": "sys/sshd"}, "status": 401, "json": {"code": 401}},
+        {"item": {"name": "ltm/virtual", "path": "x"}, "status": -1, "msg": "connection refused"},
+        {"item": {"name": "ltm/cipher/rule"}, "status": 200, "content": "<html>"},
+        "not a result",
+    ]
+    assert plugin.pqc_api_replies(results, "json") == {"sys/httpd": {"sslProtocol": "all"}, "sys/sshd": None,
+                                                       "ltm/virtual": None, "ltm/cipher/rule": None}
+    assert plugin.pqc_api_replies(results, "content")["ltm/cipher/rule"] == "<html>"
+    assert plugin.pqc_api_replies(None, "json") == {}
+    assert lines_for(plugin.pqc_api_replies(results[1:], "json"), "bigip")[-1] == "end:skipped"
+
+
+def test_device_collectors_are_read_only_hide_their_requests_and_carry_no_site_value():
+    import re
+    import yaml
+    bigip = yaml.safe_load((TASKS / "collect_pqc_bigip_facts.yml").read_text())
+    panos = yaml.safe_load((TASKS / "collect_pqc_panos_facts.yml").read_text())
+    calls = [t for t in bigip if "ansible.builtin.uri" in t]
+    assert len(calls) == 1 and calls[0]["ansible.builtin.uri"]["method"] == "GET"
+    assert [i["name"] for i in calls[0]["loop"]] == list(plugin.BIGIP_ENDPOINTS)
+    assert all("{{" not in i["path"] for i in calls[0]["loop"])                       # the endpoint list is fixed
+    peer = next(i for i in calls[0]["loop"] if i["name"] == "net/ipsec/ike-peer")
+    assert "$select=" in peer["path"] and "preshared" not in peer["path"].lower()     # the key is not requested
+    pcalls = [t for t in panos if "ansible.builtin.uri" in t]
+    assert len(pcalls) == 1 and pcalls[0]["ansible.builtin.uri"]["body"]["type"] == "op"
+    assert [i["name"] for i in pcalls[0]["loop"]] == list(plugin.PANOS_COMMANDS)
+    assert all(i["cmd"].startswith("<show>") and i["cmd"].endswith("</show>") for i in pcalls[0]["loop"])
+    for tasks in (bigip, panos):
+        text = json.dumps(tasks)
+        assert not re.search(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", text)
+        assert "tmsh" not in text and "commit" not in text.lower() and "type: config" not in text
+        for t in tasks:
+            if "ansible.builtin.uri" in t or "Discard" in t["name"] or "Stop when" in t["name"]:
+                assert t.get("no_log") is True, t["name"]
+            if t.get("delegate_to") == "localhost":
+                assert t.get("become") is False, t["name"]
+        assert tasks[-1]["name"] == "Discard the raw API replies"
+    assert "password" not in json.dumps([i for i in calls[0]["loop"]]).lower()
+
+
+def test_playbook_selects_the_device_collectors_from_the_inventory():
+    import yaml
+    play = yaml.safe_load((REPO / "ansible" / "playbooks" / "pqc_readiness_assessment.yml").read_text())[0]
+    assert play["vars"]["pqc_bigip_network_os"][0] == "f5networks.f5_bigip.bigip"
+    assert play["vars"]["pqc_panos_network_os"][0] == "paloaltonetworks.panos.panos"
+    inc = {t["when"]: t["ansible.builtin.include_tasks"] for t in play["tasks"]
+           if isinstance(t.get("when"), str) and isinstance(t.get("ansible.builtin.include_tasks"), str)}
+    assert inc["pqc_platform_resolved == 'bigip'"] == "../tasks/collect_pqc_bigip_facts.yml"
+    assert inc["pqc_platform_resolved == 'panos'"] == "../tasks/collect_pqc_panos_facts.yml"
+
+
+@pytest.mark.parametrize("fixture", DEVICE)
+def test_device_rows_state_their_protocol_and_reach_the_mapper(fixture):
+    lines = _lines(fixture)
+    for line in lines:
+        if line.startswith("alg|"):
+            assert line.split("|")[4] in _PROTOCOLS, line
+    out = _render(lines, _attested("federal"), host="dev-01")
+    rows = out["pqc"]["crypto_inventory"]
+    assert rows and all(r["protocol"] in _PROTOCOLS and r["asset"].startswith("dev-01:") for r in rows)
+    assert out["system_info"]["platform"] == fixture.split("_")[0]
+    assert out["system_info"]["collector_ok"] is True
+    notes = out["system_info"]["collector_notes"]
+    assert any(n.startswith("not_printed|") for n in notes)          # what the configuration does not state is on record
+    assert {r["protocol"] for r in rows if ":ike" in r["asset"] or r["asset"].split(":")[1].startswith(("ike", "ipsec"))} == {"ike"}
+
+
+@pytest.mark.parametrize("fixture,unrecognised", [
+    ("bigip_legacy", {"DEFAULT"}), ("bigip_pqc", set()), ("panos_legacy", set()), ("panos_pqc", set())])
+@pytest.mark.parametrize("profile", ("general", "federal", "nss"))
+def test_policy_classifies_the_device_fixture_names(fixture, unrecognised, profile, tmp_path):
+    opa_input = _render(_lines(fixture), _attested(profile))
+    report = _evaluate(opa_input, tmp_path)
+    assert report["profile"] == profile
+    assert report["inventory_assets_total"] == len(opa_input["pqc"]["crypto_inventory"]) > 0
+    # the only name the policy cannot classify is a cipher-string keyword the configuration does not expand
+    assert {c["algorithm"] for c in report["inventory_classification"] if c["class"] == "unrecognised"} == unrecognised
+    assert ("data.unrecognised_algorithm" in report["failed_control_ids"]) == bool(unrecognised)
+    assert "data.input_contract_and_inventory_evidence" not in report["failed_control_ids"]
+
+
+def test_policy_decides_on_the_device_rows(tmp_path):
+    """The collectors only name what is configured. Hybrid or not, allowed or not is the policy's answer."""
+    r = _evaluate(_render(_lines("bigip_pqc"), _attested("general"), host="lb-01"), tmp_path)
+    cls = {(c["asset"], c["algorithm"]): c["class"] for c in r["inventory_classification"]}
+    assert cls[("lb-01:clientssl:/Common/clientssl-pqc", "X25519MLKEM768")] == "hybrid"
+    assert cls[("lb-01:clientssl:/Common/clientssl-pqc", "P384")] == "quantum_vulnerable"
+    assert r["compliant"] is True and r["violations"] == []
+    r = _evaluate(_render(_lines("panos_pqc"), _attested("general"), host="fw-01"), tmp_path)
+    cls = {(c["asset"], c["algorithm"]): c["class"] for c in r["inventory_classification"]}
+    assert cls[("fw-01:ike-crypto-profile:ike-pq:ake-1", "ml-kem-1024")] == "post_quantum"
+    assert cls[("fw-01:ike-crypto-profile:ike-pq", "ECP-384")] == "quantum_vulnerable"
+    assert r["compliant"] is True
+    for fixture, expected in (("bigip_legacy", ("MODP-1024", "3DES-CBC")), ("panos_legacy", ("MODP-1024", "RC4", "MD5"))):
+        r = _evaluate(_render(_lines(fixture), _attested("nss")), tmp_path)
+        assert r["compliant"] is False
+        assert {"data.undersized_public_key", "data.disallowed_symmetric_or_hash", "data.cnsa_suite_algorithms"} <= set(r["failed_control_ids"])
+        for name in expected:
+            assert any("'%s'" % name in v for v in r["violations"]), name
+        # library module v1.2 does not apply the EO 14412 / OMB M-26-15 controls to a national security system
+        assert not [c for c in r["failed_control_ids"] if c.startswith("federal.")]
+        # under the federal profile, a profile on a virtual server, or a service profile, without TLS 1.3
+        # overrides the attestation
+        federal = _evaluate(_render(_lines(fixture), _attested("federal")), tmp_path)
+        assert "federal.tls_1_3_supported" in federal["failed_control_ids"]
+
+
+# ── what the mapper's header and PQC_READINESS.md say about OpenSSH's sntrup761x25519 hybrid ──
+
+@pytest.mark.parametrize("profile,fails", [("general", False), ("federal", True), ("nss", True)])
+def test_policy_class_of_the_sntrup761_hybrid_is_what_the_mapper_header_says(profile, fails, tmp_path):
+    base = json.loads((HERE / "fixture_pqc_raw.json").read_text())["pqc_raw"]["stdout_lines"]
+    lines = [l for l in base if l != "end:ok"] + ["kex|sntrup761x25519-sha512@openssh.com", "end:ok"]
+    report = _evaluate(_render(lines, _attested(profile), host="web-01"), tmp_path)
+    classes = {(c["asset"], c["algorithm"]): c["class"] for c in report["inventory_classification"]}
+    assert classes[("web-01:sshd", "sntrup761x25519-sha512@openssh.com")] == "hybrid_non_nist"
+    named = [v for v in report["violations"] if "sntrup761x25519-sha512@openssh.com" in str(v) and "not NIST-approved" in str(v)]
+    assert bool(named) is fails
+    header = MAPPER.read_text()
+    assert "class hybrid_non_nist" in header and "neither vulnerable nor" not in header
+
