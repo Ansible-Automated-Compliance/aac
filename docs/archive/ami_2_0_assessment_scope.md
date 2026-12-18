@@ -5,11 +5,9 @@ date: "March 2026"
 author: "Ansible Automated Compliance Platform"
 ---
 
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx5, SPLIT-PORTSx4.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** The audit scope and results of the March 2026 AMI 2.0 assessment run against the smart meter simulator (electric, gas and water utilities): the controls checked under NIST IR 7628, device compliance and head-end security, and the scores of that run. It stopped being current when the demo content moved to the separate aac-demos repository (CHANGELOG, "the demos split"): the simulator, the three AMI assessment playbooks and their job templates are no longer in this repository, and the results are a snapshot of one run. The policies it describes are still in the library (`policies/frameworks/critical_infrastructure/ami/`, framework keys `ami_nist_ir7628`, `ami_device`, `ami_headend` in `ansible/vars/framework_catalog.yml`, OT OPA service) and have since gained controls (SG.IR-8, SG.SC-17, SG.SC-28).
+> Current replacement: none.
 
 
 # AMI 2.0 Compliance Assessment — Audit Scope
@@ -32,7 +30,7 @@ Each utility (electric, gas, water) is assessed independently across all three f
 ## Framework 1 — NIST IR 7628 Rev 1: Smart Grid Cybersecurity
 
 **OPA Endpoint:** `POST http://AAP_HOST:8183/v1/data/ami/nist_ir7628/complete`
-**AAP Job Template:** AMI - NIST IR 7628 Assessment (ID 41)
+**AAP Job Template:** AMI - NIST IR 7628 Assessment
 
 NIST IR 7628 is the primary smart grid cybersecurity framework, covering the entire AMI ecosystem: head-end systems, communication networks, and end devices. Six control families are assessed.
 
@@ -102,7 +100,7 @@ NIST IR 7628 is the primary smart grid cybersecurity framework, covering the ent
 ## Framework 2 — AMI Device Compliance
 
 **OPA Endpoint:** `POST http://AAP_HOST:8183/v1/data/ami/device/compliance`
-**AAP Job Template:** AMI - Device Compliance Check (ID 42)
+**AAP Job Template:** AMI - Device Compliance Check
 **Data Source:** Smart Meter Simulator API (`http://AAP_HOST:8085/api/meters`)
 
 Each physical meter is assessed individually. Results are aggregated per utility with critical violations flagged for immediate action.
@@ -152,7 +150,7 @@ Each physical meter is assessed individually. Results are aggregated per utility
 ## Framework 3 — AMI Head-End Security
 
 **OPA Endpoint:** `POST http://AAP_HOST:8183/v1/data/ami/headend/security`
-**AAP Job Template:** AMI - Head-End Security Assessment (ID 43)
+**AAP Job Template:** AMI - Head-End Security Assessment
 **Standards:** NIST IR 7628, NIST SP 800-82, IEC 62443
 
 The head-end assessment evaluates the MDMS server hardening posture across 19 controls in 5 categories.
@@ -226,7 +224,7 @@ Smart Meter Simulator ──► AAP (fact collection) ──► OPA opa-ot :8183
 ```
 
 **Grafana Dashboard:** `http://AAP_HOST:3000/d/ami-compliance-001`
-**Run Full Audit:** AAP Job Template ID 29 — *AMI - Full Compliance Audit and Store*
+**Run Full Audit:** AAP Job Template *AMI - Full Compliance Audit and Store*
 
 ---
 

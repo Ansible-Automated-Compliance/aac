@@ -1,15 +1,12 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_filesystem_config
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
-Gathers comprehensive filesystem configuration for CIS RHEL 9 compliance validation.
+> **Not re-verified (2026-12-15):** the run time under "Performance Considerations" and the values in "Example Output" come from a live host and were not repeated (the layout of the output and the module count were matched to the role); "Remediation Examples" describes LVM, fstab and modprobe on a RHEL 9 host, not this role. Everything else was checked against the role on that date.
+
+Gathers comprehensive filesystem configuration for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection.
 
 ## Description
 
@@ -26,7 +23,8 @@ This role performs extensive filesystem security analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges
 
 ## Role Variables
@@ -63,8 +61,14 @@ disabled_filesystems:
   - udf
   - vfat  # Optional, may be needed for EFI
 
-# USB storage control
+# USB storage control: set true if USB storage should be disabled. With false,
+# usb_storage.compliant is always true.
 usb_storage_disabled: false
+
+# World-writable directories that require the sticky bit
+sticky_bit_required:
+  - /tmp
+  - /var/tmp
 ```
 
 ## Dependencies
@@ -79,7 +83,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_filesystem_config
+    - aac.host_facts.gather_filesystem_config
 
 - name: Display filesystem issues
   hosts: rhel9_servers
@@ -114,8 +118,8 @@ host_filesystem_facts:
     modules:
       - module: cramfs
         loaded: false
-        disabled: true
-        compliant: true
+        disabled: true                # modprobe -n -v shows an "install /bin/..." override
+        compliant: true               # true only when disabled
       - module: freevxfs
         loaded: false
         disabled: true
@@ -136,6 +140,9 @@ host_filesystem_facts:
         compliant: true
       - mount_point: /var
         is_separate_partition: false
+        device: N/A
+        fstype: N/A
+        options: []
         compliant: false  # Not a separate partition
     all_present: false
     all_compliant: false
@@ -174,7 +181,7 @@ host_filesystem_facts:
     all_compliant: true
 
   usb_storage:
-    status: disabled
+    status: disabled                  # loaded | disabled | not_disabled
     loaded: false
     disabled: true
     compliant: true
@@ -218,7 +225,7 @@ host_filesystem_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the edition of the benchmark the role was written against. The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where the filesystem is also section 1.1 (`policies/benchmarks/cis/rhel_9/filesystem_validation.rego`).
 
 **Section 1.1.1.x - Disable Uncommon Filesystems (9 controls):**
 - **1.1.1.1**: whether the cramfs kernel module is loaded, disabled through a modprobe install override, or neither (lsmod and modprobe -n -v)
@@ -274,23 +281,25 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 **Section 1.1.x - Additional Controls:**
 - **1.1.22**: world-writable directories on local filesystems that lack the sticky bit (find -xdev -type d), and the mode of each directory in sticky_bit_required
 
-**Total: ~50 controls**
+**Total: 36 controls** (9 + 4 + 4 + 3 + 3 + 4 + 4 + 4 + 1)
 
 ## Usage with OPA
 
-The facts collected by this role can be fed directly into OPA for policy evaluation:
+The facts collected by this role can be posted to OPA for policy evaluation. Set `opa_url` to your OPA service and `filesystem_policy_path` to a policy written for this dictionary; do not hard-code the address:
 
 ```yaml
-- name: Evaluate filesystem compliance with OPA
-  uri:
-    url: "http://localhost:8181/v1/data/cis/rhel9/section_1/filesystem"
+- name: Evaluate filesystem facts with OPA
+  ansible.builtin.uri:
+    url: "{{ opa_url }}/v1/data/{{ filesystem_policy_path }}"
     method: POST
     body_format: json
     body:
       input: "{{ host_filesystem_facts }}"
-    return_content: yes
+    return_content: true
   register: opa_filesystem_result
 ```
+
+The matching CIS RHEL 9 module in the pinned Rego library (package `cis_rhel9.filesystem`, `policies/benchmarks/cis/rhel_9/filesystem_validation.rego`) reads a different input document (`input.mount_options`, `input.disabled_filesystem_modules`, `input.usb_storage`, `input.services`, `input.packages`), so it does not evaluate this dictionary as posted above; map the facts into that document first, or evaluate them with a policy of your own.
 
 ## Security Checks Performed
 
@@ -415,7 +424,7 @@ ls -ld /path/to/directory
 ## Performance Considerations
 
 This role makes several system calls:
-- lsmod checks (9 filesystem modules)
+- lsmod checks (with the defaults: 7 filesystem modules and usb_storage)
 - findmnt for all mounted filesystems
 - df for disk usage
 - lsblk for removable media
@@ -432,7 +441,7 @@ ok: [server1] => {
         "==========================================",
         "Filesystem Configuration Facts",
         "==========================================",
-        "Disabled FS Modules: 9/9",
+        "Disabled FS Modules: 7/7",
         "Required Separate Partitions: 4/6",
         "Partitions with Correct Options: 4/6",
         "",

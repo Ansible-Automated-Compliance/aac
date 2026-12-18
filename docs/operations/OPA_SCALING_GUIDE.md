@@ -1,14 +1,12 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx25, RETIRED-HOSTx14, HOST:8181x4, STALE-COUNTx4, AAP-2.5/2.6x3, BROKEN-LINKSx3, OLD-CLUSTER-IDx2, OLD-AAC-VERx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the sizing figures (CPU, memory, storage, IOPS, connection counts), evaluation rates and response times, the "Performance Benchmarks" tables, fact collection throughput, monthly cost estimates and instance prices, and the example configurations for Kubernetes (Deployment, autoscaler, Istio, Karpenter), NGINX, pgBouncer, `postgresql.conf`, OPA bundles and decision logs — these describe a running system at scale or third-party products, and none of them is shipped or measured in this repository. Everything else was checked against the tree on that date.
 
 # OPA Scaling Guide for Enterprise Compliance
 
 **Authors:** Tim Coulter & Claude
 **Date:** April 6, 2026
-**Version:** 3.2
+**Version:** 3.3
+**Last reviewed:** 2026-12-15
 **Repository:** https://github.com/ansible-automated-compliance/aac
 
 ## Horizontal Scaling and Performance Optimization for Large Environments
@@ -18,20 +16,20 @@
 
 This guide provides comprehensive sizing requirements and scaling strategies for deploying Open Policy Agent (OPA) in large enterprise environments with thousands of nodes and multiple compliance frameworks.
 
-AAC uses a **three-container OPA architecture** — one container per compliance domain — to isolate policy sets, reduce blast radius, and optimize evaluation performance for different workload types.
+AAC uses a **three-container OPA architecture** — one container per compliance domain — to isolate policy sets, reduce blast radius, and optimize evaluation performance for different workload types. The three services (security, compliance, OT) are told apart by name. On a single-host container deployment they bind host ports 8181, 8182 and 8183; in the OpenShift profiles (`ansible/vars/profiles/lab.yml`, `rhpds.yml`) each is its own Service on 8181. The port numbers in this guide are the single-host layout.
 
 **Part of the Ansible Automated Compliance (AAC) System** — See the main repository for:
 - Ansible playbooks and AAP job templates
-- 505 Rego policies across 50+ frameworks (CIS, NIST, STIGs, ISO 27001, SOC 2, PCI-DSS, SOX, FISMA, NERC-CIP, Digital Sovereignty, Sentinel, and more)
+- The Rego policy library in the `policies/` submodule (CIS, NIST, STIGs, ISO 27001, SOC 2, PCI-DSS, SOX, FISMA, NERC-CIP, Digital Sovereignty, Sentinel, and more); counts at the pinned commit are in "Policy Inventory" below
 - PostgreSQL schema and compliance history
-- AAP 2.6 integration guides
+- AAP integration guides (AAP 2.6 or later; 2.7 is the reference)
 - Complete documentation
 
 ### Related Documentation
 
-- **[COMPLETE_INSTALLATION_GUIDE.md](../install/COMPLETE_INSTALLATION_GUIDE.md)** — Full system installation
+- **[COMPLETE_INSTALLATION_GUIDE.md](../archive/COMPLETE_INSTALLATION_GUIDE.md)** — Full system installation
 - **[AAP_OPA_INTEGRATION_ARCHITECTURE.md](../architecture/AAP_OPA_INTEGRATION_ARCHITECTURE.md)** — Integration architecture
-- **[ENTERPRISE_ARCHITECTURE.md](../architecture/ENTERPRISE_ARCHITECTURE.md)** — Enterprise deployment patterns
+- **[ENTERPRISE_ARCHITECTURE.md](../archive/ENTERPRISE_ARCHITECTURE.md)** — Enterprise deployment patterns
 
 ---
 
@@ -43,7 +41,7 @@ AAC deploys three purpose-specific OPA containers, each serving a distinct compl
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│                    Ansible Automation Platform 2.6                    │
+│                      Ansible Automation Platform                      │
 │              (Fact collection, orchestration, scheduling)             │
 └─────────────────┬───────────────────┬──────────────────┬─────────────┘
                   │                   │                  │
@@ -58,10 +56,10 @@ AAC deploys three purpose-specific OPA containers, each serving a distinct compl
     │  Cloud Security     │ │  SOX / FISMA     │ │  OT Security     │
     │  Container/K8s      │ │  Corporate       │ │  AMI (Smart      │
     │  Network Devices    │ │  Sentinel        │ │    Metering)     │
-    │  OS Hardening       │ │  Digital         │ │  Crypto Mining   │
-    │                     │ │  Sovereignty     │ │  Detection       │
+    │  OS Hardening       │ │  Digital         │ │  IEC 62443       │
+    │  Crypto Mining      │ │  Sovereignty     │ │  NIST SP 800-82  │
+    │  Detection          │ │                  │ │                  │
     │                     │ │                  │ │                  │
-    │  223 policies       │ │  89 policies     │ │  42 policies     │
     └──────────┬──────────┘ └────────┬─────────┘ └────────┬─────────┘
                │                    │                     │
                └────────────────────┼─────────────────────┘
@@ -77,63 +75,86 @@ AAC deploys three purpose-specific OPA containers, each serving a distinct compl
 
 ### Container Assignment by Framework
 
-| Container | Port | Frameworks | Policies |
+The assignment of each framework to a container is the `opa_container` field of its entry in `ansible/vars/framework_catalog.yml`, and the `opa_framework_map` in the site configuration.
+
+| Container | Host port (single-host) | Frameworks | Catalogue bundles |
 |-----------|------|-----------|---------|
-| `opa-security` | 8181 | CIS Benchmarks, NIST, STIGs, Cloud, Containers, Network Devices, OS, Mobile | 223 |
-| `opa-compliance` | 8182 | ISO 27001, SOC 2, PCI-DSS, SOX, FISMA, Corporate, Sentinel Policy Enforcement, Digital Sovereignty | 89 |
-| `opa-ot` | 8183 | NERC-CIP (CIP-002 to CIP-015), AI Governance, AMI/Smart Metering, Crypto Mining Detection | 42 |
+| `opa-security` | 8181 | CIS Benchmarks, NIST SP 800-53 / CSF / RMF, STIGs, Cloud, Containers, Network Devices, OS, Mobile, Crypto Mining Detection | 53 |
+| `opa-compliance` | 8182 | ISO 27001, SOC 2, PCI-DSS, SOX, FISMA, FedRAMP, CMMC, GDPR, HIPAA, Corporate, Sentinel Policy Enforcement, MCP Governance, Digital Sovereignty | 41 |
+| `opa-ot` | 8183 | NERC-CIP (CIP-002 to CIP-015), IEC 62443, NIST SP 800-82, AMI/Smart Metering, AI Governance, NIST AI RMF | 8 |
+
+Bundle counts are the entries per `opa_container` in `ansible/vars/framework_catalog.yml` (102 entries, counted 2026-12-15). A bundle is a policy directory, not a single file. The number of policy modules actually loaded in a container depends on which frameworks are enabled; read it from `GET /v1/policies` (see Troubleshooting).
 
 ### Choosing the Right Container
 
+Playbooks never use a literal OPA URL. They set `framework` and include `ansible/tasks/resolve_opa_url.yml`, which looks the framework key up in `opa_framework_map`, maps the result (`security`, `compliance` or `ot`) through `opa_endpoints`, and sets `opa_server_url`:
+
 ```yaml
-# Security scans (CIS Benchmarks, NIST, STIGs):
-opa_server_url: "http://AAP_HOST:8181"
-
-# Regulatory compliance (ISO 27001, SOC 2, PCI-DSS, SOX, FISMA, Digital Sovereignty):
-opa_server_url: "http://AAP_HOST:8182"
-
-# OT / Critical Infrastructure (NERC-CIP, AMI, smart metering):
-opa_server_url: "http://AAP_HOST:8183"
+- hosts: localhost
+  vars:
+    framework: "iso27001"        # any key in opa_framework_map
+  tasks:
+    - include_tasks: ../tasks/resolve_opa_url.yml
+    # opa_server_url now holds the endpoint of the compliance container
 ```
+
+The endpoints come from the site configuration (`ansible/vars/site_config.yml`, built from `site_config.yml.example` and an environment profile in `ansible/vars/profiles/`):
+
+```yaml
+opa_endpoints:
+  security:    "http://<opa-host>:8181"   # CIS Benchmarks, NIST, STIGs
+  compliance:  "http://<opa-host>:8182"   # ISO 27001, SOC 2, PCI-DSS, SOX, FISMA, Digital Sovereignty
+  ot:          "http://<opa-host>:8183"   # NERC-CIP, AMI, smart metering
+```
+
+A framework key that is not in `opa_framework_map` falls back to the compliance container.
 
 ### Key OPA Endpoints by Framework
 
+Paths are relative to the container's URL (`opa_server_url`).
+
 | Framework | Container | Endpoint |
 |-----------|-----------|---------|
-| CIS RHEL 9 | opa-security | `POST :8181/v1/data/cis_rhel9/compliance_assessment` |
-| CIS RHEL 9 Extended Hardening | opa-security | `GET :8181/v1/data/cis_rhel9/extended_hardening_summary` |
-| CIS RHEL 9 Storage Encryption | opa-security | `POST :8181/v1/data/cis_rhel9/storage_encryption/compliance_report` |
-| CIS RHEL 9 Certificates | opa-security | `POST :8181/v1/data/cis_rhel9/certificate_validation/compliance_report` |
-| CIS RHEL 9 Authorized Keys (EDA) | opa-security | `POST :8181/v1/data/cis_rhel9/authorized_keys/compliance_report` |
-| NIST SP 800-53 | opa-security | `POST :8181/v1/data/nist_sp_800_53` |
-| ISO 27001 | opa-compliance | `POST :8182/v1/data/iso27001` |
-| Digital Sovereignty | opa-compliance | `POST :8182/v1/data/digital_sovereignty/<domain>` |
-| Sentinel Ansible | opa-compliance | `POST :8182/v1/data/sentinel/ansible/result` |
-| Sentinel Terraform | opa-compliance | `POST :8182/v1/data/sentinel/terraform/result` |
-| NERC-CIP | opa-ot | `POST :8183/v1/data/nerc_cip_main` |
-| CIP-015 INSM | opa-ot | `POST :8183/v1/data/nerc_cip_cip015/cip_015_compliance_report` |
+| CIS RHEL 9 (used by `cis_rhel9_assessment.yml`) | opa-security | `POST /v1/data/cis_rhel9/main/compliance_report` |
+| CIS RHEL 9 (consumer endpoint) | opa-security | `POST /v1/data/cis_rhel9/compliance_assessment` |
+| CIS RHEL 9 Extended Hardening | opa-security | `GET /v1/data/cis_rhel9/extended_hardening_summary` |
+| CIS RHEL 9 Storage Encryption | opa-security | `POST /v1/data/cis_rhel9/storage_encryption/compliance_report` |
+| CIS RHEL 9 Certificates | opa-security | `POST /v1/data/cis_rhel9/certificate_validation/compliance_report` |
+| CIS RHEL 9 Authorized Keys (EDA) | opa-security | `POST /v1/data/cis_rhel9/authorized_keys/compliance_report` |
+| NIST SP 800-53 | opa-security | `POST /v1/data/nist_800_53/main/compliance_report` |
+| ISO 27001 | opa-compliance | `POST /v1/data/iso27001/main/compliance_report` |
+| Digital Sovereignty | opa-compliance | `POST /v1/data/digital_sovereignty/<domain>` |
+| Sentinel Ansible | opa-compliance | `POST /v1/data/sentinel/ansible/result` |
+| Sentinel Terraform | opa-compliance | `POST /v1/data/sentinel/terraform/result` |
+| NERC-CIP | opa-ot | `POST /v1/data/nerc_cip_main` |
+| CIP-015 INSM | opa-ot | `POST /v1/data/nerc_cip_cip015/cip_015_compliance_report` |
+
+The general form for a framework key is `POST /v1/data/<key>/main/compliance_report`.
 
 ### Data Flow
 
-**Batch evaluation (primary path — PostgreSQL-stored facts):**
+**Assessment (primary path):**
 ```
-1. Ansible playbook runs     → Collects facts from target systems via SSH
-2. Facts stored              → Written to PostgreSQL compliance_facts (JSONB)
-3. OPA evaluates policy      → Stored facts POSTed to appropriate OPA container
-4. Results stored            → Written to PostgreSQL compliance_results (JSONB)
-5. Reporting                 → Grafana dashboards query PostgreSQL
+1. Ansible playbook runs     → Scans the target systems with Ansible fact gathering
+2. OPA evaluates policy      → The playbook POSTs the facts to the framework's OPA container
+3. Results stored            → Roles aac_store_results / aac_store_certification write to PostgreSQL
+4. Reporting                 → Grafana dashboards query PostgreSQL
 ```
 
-> **Important:** OPA is NOT on the live SSH collection hot path. Facts are stored first in PostgreSQL, then evaluated against OPA. This means OPA horizontal scaling is driven by evaluation query volume, not by the number of managed hosts.
+Fact snapshots are also kept in PostgreSQL: `host_facts` (nightly facts, `aac_gather_facts.yml`) and `compliance_facts` (facts for one framework). See [CIS RHEL 9 data flow](../architecture/cis_rhel9_data_flow.md) for one assessment traced end to end.
 
-**EDA real-time drift detection (secondary path — execution node sidecar):**
+> **Important:** The OPA call is made from the controller or execution node (`delegate_to: localhost`), once per host per assessment, not from the managed host. OPA evaluation load is therefore the number of hosts × frameworks × run frequency; horizontal scaling of OPA is driven by that query volume.
+
+**EDA real-time drift detection (secondary path):**
 ```
-1. File change detected      → inotifywait/auditd fires on /root/.ssh, /etc/crypttab, etc.
-2. EDA rulebook triggers     → Ansible collects current state of changed artifact
-3. Local OPA sidecar         → Facts POSTed to execution-node-local OPA (sub-second latency)
+1. File change detected      → the rulebook source fires on /root/.ssh, /home/*/.ssh, etc.
+2. EDA rulebook triggers     → launches the assessment job template for the affected host
+3. OPA evaluates policy      → the job POSTs the current facts to the same OPA container
 4. Drift evaluated           → Authorized keys injection? Encryption removed? Cert revoked?
-5. Remediate/alert           → OPA decision drives immediate response before central sync
+5. Remediate/alert           → the OPA decision is stored and drives the response
 ```
+
+The rulebooks are in `extensions/eda/rulebooks/` (for example `authorized_keys_drift.yml`).
 
 **Drift detection trigger categories:**
 | Trigger | File/Resource | Policy Module |
@@ -145,64 +166,75 @@ opa_server_url: "http://AAP_HOST:8183"
 
 ---
 
-## 📦 Policy Inventory (505 Rego Files)
+## 📦 Policy Inventory
 
-### By Framework
+Counts are policy `.rego` files, tests excluded, at the pinned library commit `847596d7` (counted 2026-12-15). They change with every pin bump; recount with:
 
-| Category | Files | Container |
+```bash
+find policies/<dir> -name '*.rego' -not -name '*_test.rego' -not -name 'test_*.rego' -not -path '*/tests/*' | wc -l
+```
+
+The whole submodule holds 3,073 `.rego` files, of which 1,236 are policy files and the rest are tests.
+
+### By Library Directory
+
+| Directory | Files | Container |
 |----------|-------|-----------|
-| CIS Benchmarks | 200+ | opa-security |
-| SOC 2 | 11 | opa-compliance |
-| DISA STIGs | 8 | opa-security |
-| OS Policies | 6 | opa-security |
-| ISO 27001 | 6 | opa-compliance |
-| NIST | 5 | opa-security |
-| CIS Oracle | 5 | opa-security |
-| SOX | 4 | opa-compliance |
-| FISMA | 4 | opa-compliance |
-| Corporate | 4 | opa-compliance |
-| Digital Sovereignty | 10+ | opa-compliance |
-| Server Software | 3 | opa-security |
-| PCI-DSS | 3 | opa-compliance |
-| NERC-CIP + AMI + IEC 62443 | 18+ | opa-ot |
-| Sentinel | 2 | opa-compliance |
-| GDPR / HIPAA / Privacy | 14+ | opa-compliance |
-| AI Governance + MCP | 6 | opa-ot / opa-compliance |
-| Threat Detection | 1 | opa-ot |
-| Other | Various | Various |
+| `benchmarks/cis` | 449 | opa-security |
+| `benchmarks/stig` | 285 | opa-security |
+| `benchmarks/scuba`, `nsa_cisa`, `pss` | 11 | opa-security |
+| `benchmarks/sap`, `supply_chain` | 16 | no catalogue entry |
+| `frameworks/federal` (NIST, FISMA, FedRAMP, CMMC, ...) | 132 | opa-security / opa-compliance / opa-ot |
+| `frameworks/management` (ISO 27001, SOC 2, Corporate, ...) | 75 | opa-compliance |
+| `frameworks/critical_infrastructure` (NERC-CIP, AMI, IEC 62443, ...) | 59 | opa-ot |
+| `frameworks/privacy` (GDPR, HIPAA, ...) | 41 | opa-compliance |
+| `frameworks/regional` | 38 | opa-compliance |
+| `frameworks/financial` (PCI-DSS, SOX, DORA, ...) | 33 | opa-compliance |
+| `frameworks/compliance` | 27 | opa-compliance |
+| `frameworks/sovereignty` | 12 | opa-compliance |
+| `frameworks/regulatory` | 2 | opa-compliance |
+| `governance` (AI Governance, MCP, EU AI Act, ...) | 28 | opa-ot / opa-compliance |
+| `enforcement` (Sentinel, Git, ...) | 22 | opa-compliance |
+| `threat_detection` | 2 | opa-security |
+| `crosswalk` | 4 | not loaded as a framework bundle |
+
+The container of each loadable bundle is the `opa_container` field in `ansible/vars/framework_catalog.yml`.
 
 ### CIS Benchmark Coverage
 
-| Platform | Files | Coverage |
+| Platform | Directory under `benchmarks/cis/` | Files |
 |----------|-------|---------|
-| RHEL 9 | 19 (14 core + 3 extended hardening + orchestrator + base) | 338/338 controls (100%) ✅ + STIG/NIST extended |
-| RHEL 8 | 14 | Full |
-| Ubuntu 22.04 | 15 | Full |
-| Ubuntu 20.04 | 15 | Full |
-| Debian 11 | 15 | Full |
-| Rocky Linux 8 | 14 | Full |
-| Windows Server 2022 | 10 | Modular |
-| Windows Server 2019 | 10 | Modular |
-| Network Devices | 5 | Cisco, Juniper, Fortinet, Palo Alto, Arista |
-| Cloud (AWS/Azure/GCP) | 3 | Foundations |
-| Containers (Docker/K8s) | 2 | Full |
-| PostgreSQL | 3 | v13, v14, v15 |
+| RHEL 9 | `rhel_9` | 20 |
+| RHEL 8 | `rhel_8` | 17 |
+| Ubuntu 22.04 | `ubuntu_22_04` | 24 |
+| Ubuntu 20.04 | `ubuntu_20_04` | 17 |
+| Debian 11 | `debian_11` | 16 |
+| Rocky Linux 8 | `rocky_linux_8` | 17 |
+| Windows Server 2016 (modular) | `windows_server_2016_modular` | 11 |
+| Network Devices | `network_devices` (Arista, Cisco, Fortinet, Juniper, OPNsense, Palo Alto, pfSense, VyOS) | 14 |
+| Cloud (AWS/Azure/GCP) | `aws`, `azure`, `gcp` | 3 each |
+| Containers (Docker/K8s) | `docker`, `kubernetes` | 2 each |
+| PostgreSQL | `postgresql` (v13, v14, v15, v17), `postgresql_16`, `postgresql_18` | 5, 2, 2 |
+
+The directory listing of `policies/benchmarks/cis/` is the full platform list. The number of controls a benchmark evaluates is the `total_controls` field of its report; for CIS RHEL 9, `data.cis_rhel9.main.compliance_report.total_controls` is 352 at the pinned commit.
 
 ### Digital Sovereignty Framework
 
-9 domains, 90 controls total:
+11 domain modules in `policies/frameworks/sovereignty/digital_sovereignty/`; the library declares 140 violation rules between them (`digital_sovereignty_main.rego`):
 
-| Domain | Controls | Key Frameworks |
-|--------|----------|----------------|
-| Data Residency | 10 | GDPR Ch.V, IRAP, DPDP |
-| Cryptographic Sovereignty | 11 | BSI C5, FedRAMP, ENISA |
-| Infrastructure Sovereignty | 13 | GAIA-X, CLOUD Act mitigation |
-| Software Sovereignty | 10 | ENISA, SBOM (CycloneDX/SPDX) |
-| Operational Sovereignty | 10 | IRAP, NCSC, personnel vetting |
-| Network Sovereignty | 11 | BGP/RPKI, DNSSEC, egress control |
-| AI/ML Sovereignty | 10 | ENISA AI Act, shadow AI controls |
-| Breach Notification Sovereignty | 10 | GDPR Art. 33, NIS2, APRA CPS 234 |
-| Geopolitical Event Triggers | 5 | IRAP, NCSC, country exit procedures |
+| Domain | Key Frameworks |
+|--------|----------------|
+| Data Residency | GDPR Ch.V, IRAP, DPDP |
+| Cryptographic Sovereignty | BSI C5, FedRAMP, ENISA |
+| Infrastructure Sovereignty | GAIA-X, CLOUD Act mitigation |
+| Software Sovereignty | ENISA, SBOM (CycloneDX/SPDX) |
+| Operational Sovereignty | IRAP, NCSC, personnel vetting |
+| Network Sovereignty | BGP/RPKI, DNSSEC, egress control |
+| AI/ML Sovereignty | ENISA AI Act, shadow AI controls |
+| Breach Notification Sovereignty | GDPR Art. 33, NIS2, APRA CPS 234 |
+| Geopolitical Event Triggers | IRAP, NCSC, country exit procedures |
+| DORA | EU Regulation 2022/2554 |
+| Cyber Resilience | NIST SP 800-160 Vol. 2, NIST CSF 2.0, ISO 22301 |
 
 Sovereignty levels (ascending): `NON_SOVEREIGN` → `LIMITED_ASSURANCE` → `MODERATE_ASSURANCE` → `HIGH_ASSURANCE` → `SOVEREIGN`
 
@@ -212,85 +244,89 @@ Sovereignty levels (ascending): `NON_SOVEREIGN` → `LIMITED_ASSURANCE` → `MOD
 
 ### Deployed Schema
 
-The production database is a single PostgreSQL 15 instance running as a Podman container on the AAP controller (AAP_HOST, port 5432).
+The compliance database is PostgreSQL 15. The role `aac_compliance_db` deploys it as a Podman container (port 5432) or, with `aac_db_skip_container_deploy: true`, installs the schema into an external database. The connection is set by `pg_host`, `pg_port`, `pg_db` and `pg_user` in the site configuration.
+
+The tables below are created by `ansible/roles/aac_compliance_db/tasks/schema.yml`. Later files add columns to `compliance_results` (`policy_sha`, `project_sha`, `supersedes`, `chain_seq`, `prev_hash`, `row_hash`) and to `compliance_facts` (`is_baseline`, `baseline_label`). The full, generated list of tables and columns is [`docs/reference/DATABASE_DICTIONARY.md`](../reference/DATABASE_DICTIONARY.md); the design is in [`docs/architecture/DATABASE_ARCHITECTURE.md`](../architecture/DATABASE_ARCHITECTURE.md).
 
 ```sql
 -- Compliance Results (all framework assessments stored here)
--- Policy version is varchar(100) to accommodate long version strings
-CREATE TABLE compliance_results (
-    id BIGSERIAL PRIMARY KEY,
-    policy_name VARCHAR(255) NOT NULL,
-    policy_version VARCHAR(100) NOT NULL,
-    total_controls INTEGER NOT NULL,
-    passed_controls INTEGER NOT NULL,
-    failed_controls INTEGER NOT NULL,
-    compliance_percentage NUMERIC(5,2) NOT NULL,
-    violations JSONB,
-    metadata JSONB,
-    assessment_date TIMESTAMPTZ NOT NULL DEFAULT NOW()
+CREATE TABLE IF NOT EXISTS compliance_results (
+    id                    SERIAL PRIMARY KEY,
+    hostname              VARCHAR(255),
+    ip_address            VARCHAR(45),
+    framework             VARCHAR(100) NOT NULL,
+    policy_name           VARCHAR(255),
+    policy_version        VARCHAR(100),
+    total_controls        INTEGER,
+    passed_controls       INTEGER,
+    failed_controls       INTEGER,
+    compliance_percentage DECIMAL(5,2),
+    compliant             BOOLEAN,
+    violations            JSONB,
+    metadata              JSONB,
+    evaluation_timestamp  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    facts_id              INTEGER
 );
 
--- Key metadata fields stored in JSONB per framework:
--- CIS/NIST/STIG:    hostname, platform, os_version, ip_address
--- Digital Sovereignty: organization, sovereignty_level, domains_assessed, domains_passing,
---                      critical_count, high_count, input_file
--- NERC-CIP:         bes_cyber_system_count, cip_version, environment
--- AMI:              framework (nist_ir7628|device|headend), meter_count
-
--- Compliance Facts (raw system facts from Ansible)
-CREATE TABLE compliance_facts (
-    id BIGSERIAL PRIMARY KEY,
-    hostname VARCHAR(255) NOT NULL,
-    platform VARCHAR(50) NOT NULL,
-    facts_version VARCHAR(20) NOT NULL DEFAULT '1.0.0',
-    collection_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    facts_data JSONB NOT NULL,
-    checksum VARCHAR(64),
-    CONSTRAINT unique_hostname_timestamp UNIQUE (hostname, collection_timestamp)
+-- Compliance Facts (facts collected for one framework)
+CREATE TABLE IF NOT EXISTS compliance_facts (
+    id              SERIAL PRIMARY KEY,
+    hostname        VARCHAR(255) NOT NULL,
+    ip_address      VARCHAR(45),
+    framework       VARCHAR(100) NOT NULL,
+    collected_at    TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    collection_job  INTEGER,
+    schema_version  VARCHAR(20) DEFAULT '1.0',
+    facts           JSONB NOT NULL
 );
 
 -- Indexes
-CREATE INDEX idx_results_policy ON compliance_results(policy_name);
-CREATE INDEX idx_results_timestamp ON compliance_results(assessment_date DESC);
-CREATE INDEX idx_results_compliance ON compliance_results(compliance_percentage);
-CREATE INDEX idx_results_metadata ON compliance_results USING GIN (metadata);
-CREATE INDEX idx_facts_hostname ON compliance_facts(hostname);
-CREATE INDEX idx_facts_timestamp ON compliance_facts(collection_timestamp DESC);
-CREATE INDEX idx_facts_jsonb ON compliance_facts USING GIN (facts_data);
+CREATE INDEX IF NOT EXISTS idx_results_hostname   ON compliance_results(hostname);
+CREATE INDEX IF NOT EXISTS idx_results_framework  ON compliance_results(framework);
+CREATE INDEX IF NOT EXISTS idx_results_timestamp  ON compliance_results(evaluation_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_results_compliant  ON compliance_results(compliant);
+CREATE INDEX IF NOT EXISTS idx_facts_hostname     ON compliance_facts(hostname);
+CREATE INDEX IF NOT EXISTS idx_facts_framework    ON compliance_facts(framework);
+CREATE INDEX IF NOT EXISTS idx_facts_collected    ON compliance_facts(collected_at DESC);
+CREATE INDEX IF NOT EXISTS idx_facts_gin          ON compliance_facts USING gin(facts);
 ```
+
+Rows are written only through the roles `aac_store_results` and `aac_store_certification`. `compliance_results` is append-only and hash-chained ([Evidence Immutability](../EVIDENCE_IMMUTABILITY.md)).
 
 ### Sample Queries
 
+The values stored in `framework`, `policy_name` and the `metadata` keys depend on the playbook that wrote the row; check them in your own data (`SELECT DISTINCT framework FROM compliance_results;`) before reusing these filters.
+
 ```sql
--- Latest Digital Sovereignty assessments by organization
+-- Latest results for one framework
 SELECT
-    metadata->>'organization' AS org,
-    metadata->>'sovereignty_level' AS level,
+    hostname,
+    framework,
     compliance_percentage,
-    assessment_date
+    evaluation_timestamp
 FROM compliance_results
-WHERE policy_name = 'Digital Sovereignty'
-ORDER BY assessment_date DESC
+WHERE framework = 'digital_sovereignty'
+ORDER BY evaluation_timestamp DESC
 LIMIT 10;
 
 -- Compliance trend for a specific framework
 SELECT
-    DATE_TRUNC('day', assessment_date) AS day,
+    DATE_TRUNC('day', evaluation_timestamp) AS day,
     AVG(compliance_percentage) AS avg_pct,
     COUNT(*) AS runs
 FROM compliance_results
-WHERE policy_name = 'NERC-CIP'
+WHERE framework = 'nerc_cip'
 GROUP BY 1 ORDER BY 1 DESC;
 
--- Systems with critical violations
-SELECT
-    metadata->>'hostname' AS host,
-    policy_name,
-    (metadata->>'critical_count')::int AS criticals,
-    assessment_date
+-- Latest non-compliant result per system and framework
+SELECT DISTINCT ON (hostname, framework)
+    hostname,
+    framework,
+    failed_controls,
+    evaluation_timestamp
 FROM compliance_results
-WHERE (metadata->>'critical_count')::int > 0
-ORDER BY criticals DESC, assessment_date DESC;
+WHERE compliant = false
+ORDER BY hostname, framework, evaluation_timestamp DESC;
 ```
 
 ### Database Sizing Requirements
@@ -419,7 +455,7 @@ server_idle_timeout = 600
 - **Memory**: 8 GB RAM
 - **Facts Collection Frequency**: Weekly
 - **Concurrent Collections**: 10 hosts
-- **Execution Environment**: `quay.io/rh-ee-tcoulter/aac-compliance-ee:v1.2.0`
+- **Execution Environment**: the `ee_image` set in the environment profile (definition: `ansible/execution-environments/aac-compliance-ee/`)
 
 **High Availability**: Optional
 **Estimated Monthly Cost**: $200–400 (AWS/Azure)
@@ -520,11 +556,11 @@ server_idle_timeout = 600
 
 ### Model 1: Single-Host (Development / Demo)
 
-All components on one RHEL 9 host (current AAC demo at AAP_HOST):
+All components on one RHEL 9 host:
 
 ```
 ┌─────────────────────────────────────────┐
-│          AAP_HOST (8 vCPU, 32 GB)  │
+│       <aac-host> (8 vCPU, 32 GB)        │
 │                                         │
 │  ┌──────────┐ ┌──────────┐ ┌─────────┐ │
 │  │   AAP    │ │ PostgreSQL│ │ Grafana │ │
@@ -536,28 +572,31 @@ All components on one RHEL 9 host (current AAC demo at AAP_HOST):
 │  │  (8181)  │ │  (8182)  │ │ (8183)  │ │
 │  └──────────┘ └──────────┘ └─────────┘ │
 │                                         │
-│  ┌──────────┐ ┌──────────┐             │
-│  │MCP Server│ │Smart Meter│             │
-│  │  (8004)  │ │  (8085)  │             │
-│  └──────────┘ └──────────┘             │
+│  ┌──────────┐                           │
+│  │MCP Server│                           │
+│  │  (8004)  │                           │
+│  └──────────┘                           │
 └─────────────────────────────────────────┘
 ```
 
-**All components run as Podman containers.** Suitable for proof-of-concept and demos up to ~100 nodes.
+**All components run as Podman containers.** The role `aac_opa_containers` (playbook `ansible/playbooks/deploy_opa_containers.yml`) creates the three OPA containers, each with a systemd unit. Suitable for proof-of-concept and demos up to ~100 nodes.
 
-### Model 2: OpenShift / Kubernetes (RHPDS / Production)
+Setting `replicas` above 1 for a container in `aac_opa_containers` starts that many instances on backend ports (security from 8191, compliance from 8201, OT from 8211) and puts HAProxy on the container's usual port, so callers do not change.
 
-Deployed on OpenShift (RHPDS cluster). Each OPA container type runs as an OpenShift Deployment:
+### Model 2: OpenShift / Kubernetes
 
-```bash
-# AAP on OCP
-aap-controller-aap.apps.cluster-9d56n-2.dynamic.redhatworkshops.io
+Each OPA container type runs as its own Deployment and Service. In the OpenShift profiles the playbooks reach them by Service name, all on 8181:
 
-# OPA on OCP (single instance for small/medium environments)
-opa-aap.apps.cluster-9d56n-2.dynamic.redhatworkshops.io
+```yaml
+# ansible/vars/profiles/rhpds.yml, lab.yml
+opa_security_url:   "http://opa-security.aac.svc.cluster.local:8181"
+opa_compliance_url: "http://opa-compliance.aac.svc.cluster.local:8181"
+opa_ot_url:         "http://opa-ot.aac.svc.cluster.local:8181"
 ```
 
-For larger environments, deploy each container type separately and use a Service per type to enable independent scaling.
+The manifest `install/existing-aap/extended/ocp/8-aac-opa.yml` deploys the three Deployments, Services and Routes; in that manifest the Services listen on 8181, 8182 and 8183. Use the ports of the manifest you deploy, and set them in the profile.
+
+A Service per type lets each one scale independently.
 
 ### Model 3: Distributed Enterprise
 
@@ -568,7 +607,7 @@ Internet / Corporate Network
          │
          ▼
 ┌─────────────────────────────────────────────────┐
-│              AAP 2.6 Controller Cluster          │
+│                AAP Controller Cluster            │
 │           (HA — 2+ controllers + mesh)           │
 └─────────────────┬───────────────────────────────┘
                   │
@@ -613,7 +652,7 @@ spec:
     spec:
       containers:
       - name: opa
-        image: openpolicyagent/opa:latest
+        image: <opa-image>   # the OPA image your install uses (role default: aac_opa_image)
         ports:
         - containerPort: 8181
         args:
@@ -701,6 +740,12 @@ opa_security_url:    "http://opa-security-lb:8181"
 opa_compliance_url:  "http://opa-compliance-lb:8182"
 opa_ot_url:          "http://opa-ot-lb:8183"
 
+# resolve_opa_url.yml reads this dict, so it must point at the same endpoints
+opa_endpoints:
+  security:    "{{ opa_security_url }}"
+  compliance:  "{{ opa_compliance_url }}"
+  ot:          "{{ opa_ot_url }}"
+
 # AAP
 aap_url:              "https://aap-controller.internal"
 aap_project_name:     "Compliance Automation"
@@ -727,7 +772,7 @@ pg_db:      "compliance"
 | 10,000 nodes | 42 | ~800 | 50–100ms | 4 GB | 60% |
 | 50,000 nodes | 42 | ~800 | 100–200ms | 8 GB | 75% |
 
-> Note: opa-security has 223 policies and will trend slightly higher for RHEL 9 assessments (19 modules including extended hardening). opa-ot (42 policies) includes NERC-CIP CIP-002–015, AMI/NIST IR 7628, and AI Governance. OPA is NOT on the live SSH collection hot path — it evaluates pre-stored PostgreSQL facts, so evaluation load scales with query frequency, not managed host count.
+> Note: these figures were recorded for a container holding 42 policies and have not been re-measured. opa-security holds the largest policy set (the CIS and STIG benchmarks) and will trend higher for RHEL 9 assessments. OPA is not called from the managed host: the playbook posts the collected facts from the controller or execution node, once per host per assessment, so evaluation load scales with hosts × frameworks × run frequency.
 
 ### AAP Fact Collection Throughput
 
@@ -740,8 +785,8 @@ pg_db:      "compliance"
 
 ### Digital Sovereignty Assessment Timing
 
-Full 7-domain assessment (70 controls) against opa-compliance:
-- **Avg job time**: 15–25 seconds (includes 7 OPA queries + PostgreSQL INSERT)
+Full assessment (all 11 domains; figures recorded when the assessment had 7 domains) against opa-compliance:
+- **Avg job time**: 15–25 seconds (includes one OPA query per domain + PostgreSQL INSERT)
 - **OPA query time**: 2–5ms per domain
 - **Bottleneck**: AAP task overhead, not OPA evaluation
 
@@ -754,10 +799,10 @@ Full 7-domain assessment (70 controls) against opa-compliance:
 Don't reload policies manually. Use the AAP job template:
 
 ```
-AAP → Templates → AAC - Load OPA Policies (ID 27)
+AAP → Templates → AAC - Load OPA Policies
 ```
 
-This loads all 505 policies across all three containers from the git checkout. Run after any `git push` to the policy repository.
+The template runs `ansible/playbooks/load_opa_policies.yml`, which loads policies from the project checkout into the three containers. By default (`source: database`) it loads the tenant's enabled set: the catalogue baseline (`enabled_by_default: true` in `ansible/vars/framework_catalog.yml`) plus the frameworks that discovery enrolled and the customer selected. `source: all` loads every framework and is an explicit choice for lab and demo builds. Each run also removes policy IDs that are in OPA but not in the set it loaded (`reconcile: true`). Run it after the AAP project has synced a change of the `policies/` pin.
 
 ### 2. Bundle Management Optimization
 
@@ -909,15 +954,27 @@ opa_info
 
 ### Grafana Compliance Dashboards
 
-AAC ships with pre-built Grafana dashboards connected to PostgreSQL:
+AAC ships with pre-built Grafana dashboards connected to PostgreSQL (`grafana/dashboards/`):
 
 | Dashboard UID | Name | Data Source |
 |---------------|------|-------------|
+| `aac-compliance-001` | AAC Infrastructure Compliance | PostgreSQL |
+| `ami-compliance-001` | AMI Compliance Dashboard | PostgreSQL |
+| `ami-001` | AMI / Smart Grid Compliance Dashboard | PostgreSQL |
+| `digital-sovereignty-001` | Digital Sovereignty Compliance | PostgreSQL |
+| `ncsc-caf-001` | NCSC CAF 4.0 Compliance Dashboard | PostgreSQL |
+| `nerc-cip-001` | NERC CIP Compliance Dashboard | PostgreSQL |
+| `nerc-cip-unified` | NERC-CIP — AAC + OpenShift Compliance Operator | PostgreSQL |
+| `aac-tech-debt-001` | AAC Technical Debt Heatmap | PostgreSQL |
+
+Access at the `grafana_url` of your site configuration (default port 3000). The admin password is `grafana_admin_password` in the vault.
+
+---------------|------|-------------|
 | `aac-compliance-001` | AAC Compliance Overview | PostgreSQL |
 | `ami-compliance-001` | AMI / Smart Metering | PostgreSQL |
 | `nerc-cip-001` | NERC-CIP Critical Infrastructure | PostgreSQL |
 
-Access at: `http://AAP_HOST:3000` (admin / $GRAFANA_PASSWORD)
+Access at: `http://<opa-host>:3000` (admin / $GRAFANA_PASSWORD)
 
 ---
 
@@ -941,26 +998,30 @@ git clone https://github.com/ansible-automated-compliance/aac.git
 # Recreate all three OPA containers
 # Templates → AAC - Deploy OPA Containers → Launch
 
-# Or manually with podman:
+# Or manually with podman, as the role aac_opa_containers does it.
+# OPA_IMAGE is the role's aac_opa_image; /etc/opa is aac_opa_policy_base_dir.
 podman run -d --name opa-security   -p 8181:8181 --restart=always \
-  openpolicyagent/opa:latest run --server --addr :8181
+  -v /etc/opa/security:/policies:ro,z   "$OPA_IMAGE" run --server --addr :8181 /policies
 podman run -d --name opa-compliance -p 8182:8181 --restart=always \
-  openpolicyagent/opa:latest run --server --addr :8181
+  -v /etc/opa/compliance:/policies:ro,z "$OPA_IMAGE" run --server --addr :8181 /policies
 podman run -d --name opa-ot         -p 8183:8181 --restart=always \
-  openpolicyagent/opa:latest run --server --addr :8181
+  -v /etc/opa/ot:/policies:ro,z         "$OPA_IMAGE" run --server --addr :8181 /policies
 ```
 
 ### PostgreSQL Backup
 
 ```bash
 # AAP backup (before any DB changes):
-cd /opt/ansible-automation-platform/ansible-automation-platform-containerized-setup-bundle-2.6-1-x86_64
+cd <aap-containerized-setup-bundle-dir>
 ansible-playbook -i inventory \
   collections/ansible_collections/ansible/containerized_installer/playbooks/backup.yml
 
-# Manual PostgreSQL backup:
+# Manual PostgreSQL backup (container name: aac_db_container_name, default "postgresql"):
 podman exec postgresql pg_dump -U postgres compliance | \
   gzip > compliance-$(date +%Y%m%d).sql.gz
+
+# Or the shipped script, which backs up the vault file and the compliance database:
+scripts/backup.sh --dest ~/aac-backups
 ```
 
 ---
@@ -1000,15 +1061,15 @@ spec:
 ### Check Container Health
 
 ```bash
-# Verify all three OPA containers healthy
-curl -s http://AAP_HOST:8181/health && echo " opa-security OK"
-curl -s http://AAP_HOST:8182/health && echo " opa-compliance OK"
-curl -s http://AAP_HOST:8183/health && echo " opa-ot OK"
+# Verify all three OPA containers healthy (single-host ports; use your profile's URLs otherwise)
+curl -s http://<opa-host>:8181/health && echo " opa-security OK"
+curl -s http://<opa-host>:8182/health && echo " opa-compliance OK"
+curl -s http://<opa-host>:8183/health && echo " opa-ot OK"
 
 # Policy counts
-curl -s http://AAP_HOST:8181/v1/policies | python3 -c "import sys,json; print('security:', len(json.load(sys.stdin)['result']))"
-curl -s http://AAP_HOST:8182/v1/policies | python3 -c "import sys,json; print('compliance:', len(json.load(sys.stdin)['result']))"
-curl -s http://AAP_HOST:8183/v1/policies | python3 -c "import sys,json; print('ot:', len(json.load(sys.stdin)['result']))"
+curl -s http://<opa-host>:8181/v1/policies | python3 -c "import sys,json; print('security:', len(json.load(sys.stdin)['result']))"
+curl -s http://<opa-host>:8182/v1/policies | python3 -c "import sys,json; print('compliance:', len(json.load(sys.stdin)['result']))"
+curl -s http://<opa-host>:8183/v1/policies | python3 -c "import sys,json; print('ot:', len(json.load(sys.stdin)['result']))"
 ```
 
 ### Reload Policies After git Push
@@ -1025,7 +1086,7 @@ git push origin main
 
 ```bash
 # Check OPA metrics
-curl http://AAP_HOST:8182/metrics | grep latency
+curl http://<opa-host>:8182/metrics | grep latency
 
 # Check container resource usage
 podman stats opa-compliance --no-stream
@@ -1035,7 +1096,7 @@ podman stats opa-compliance --no-stream
 
 Common causes:
 1. **Policy not loaded** — check `GET /v1/policies` for the policy ID
-2. **Wrong container** — Digital Sovereignty is on `:8182`, not `:8181`
+2. **Wrong container** — Digital Sovereignty is on the compliance container, not the security container; let `resolve_opa_url.yml` choose
 3. **Rego v1 `report` undefined** — query package root, not `/report` suffix (known Rego v1 behavior)
 4. **Input structure mismatch** — verify `input` key wraps the data in POST body
 
@@ -1044,10 +1105,10 @@ Common causes:
 ## 📋 Capacity Planning Checklist
 
 - [ ] Three OPA containers sized and deployed (security / compliance / OT)
-- [ ] All 505 policies loaded via AAC - Load OPA Policies (Template 27)
-- [ ] PostgreSQL schema initialized (Template 114 — AAC - Initialize PostgreSQL Database)
-- [ ] Grafana dashboards deployed (Template 31 for AMI, manual for others)
-- [ ] AAP execution environment set to `aac-compliance-ee:v1.2.0` (EE ID 6)
+- [ ] The enabled frameworks loaded via the job template AAC - Load OPA Policies
+- [ ] PostgreSQL schema initialized (job template AAC - Initialize PostgreSQL Database)
+- [ ] Grafana dashboards deployed (`grafana/dashboards/`) and checked with `ansible/playbooks/grafana_dashboard_coverage.yml`
+- [ ] AAP execution environment set to the `ee_image` of the environment profile
 - [ ] Vault credential attached to all assessment job templates
 - [ ] Auto-scaling configured (if Kubernetes/OpenShift deployment)
 - [ ] Load balancers configured per OPA container type (large+ environments)
@@ -1059,6 +1120,6 @@ Common causes:
 
 ---
 
-This guide reflects the AAC v2.3.x production architecture as of March 27, 2026.
-For installation, see `docs/install/COMPLETE_INSTALLATION_GUIDE.md`.
-For AAP job template reference, see `CLAUDE.md` (AAP Job Templates section).
+This guide was written for AAC v2.3.x (March 2026) and reviewed against AAC 2.8.0 on 2026-12-15.
+For installation, see [`install/README.md`](../../install/README.md).
+For the job templates an install creates, see the install path you used under `install/`.

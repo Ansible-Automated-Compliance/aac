@@ -1,15 +1,12 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: none specific — unreviewed for 320 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_service_config
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
-Gathers comprehensive service configuration for CIS RHEL 9 compliance validation.
+> **Not re-verified (2026-12-15):** the run time under "Performance Considerations" and the values in "Example Output" come from a live host and were not repeated (the layout of the output was matched to the summary task); "Security Rationale", "Remediation Examples" and "Advanced Service Hardening" describe RHEL services and CVEs, not this role. Everything else was checked against the role on that date.
+
+Gathers comprehensive service configuration for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection.
 
 ## Description
 
@@ -26,7 +23,8 @@ This role performs extensive service and package analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges
 
 ## Role Variables
@@ -52,10 +50,14 @@ unnecessary_services:
   - snmpd               # SNMP Server
   - ypserv              # NIS Server
   - rsh.socket          # RSH server
+  - rlogin.socket       # rlogin server
+  - rexec.socket        # rexec server
   - telnet.socket       # Telnet server
   - tftp.socket         # TFTP server
+  - rsyncd              # rsync server
+  - postfix             # May need to be enabled for local mail
 
-# Services that should be enabled
+# Services that should be enabled (defined, not read by the tasks)
 required_services:
   - chronyd             # Time synchronization
   - systemd-journald    # Logging
@@ -63,7 +65,8 @@ required_services:
   - auditd              # Auditing
   - firewalld           # Firewall
 
-# Time synchronization services
+# Time synchronization services (each name is used for both the rpm query
+# and the systemd state)
 time_sync_services:
   - chronyd
   - ntpd
@@ -76,7 +79,18 @@ unnecessary_client_packages:
   - talk
   - ypbind
   - tftp
+
+# X11 packages (for server systems)
+x11_packages:
+  - xorg-x11-server-common
+  - xorg-x11-server-Xorg
+  - xorg-x11-server-Xwayland
+
+# chrony configuration file that is read and parsed
+chrony_config_file: /etc/chrony.conf
 ```
+
+`defaults/main.yml` also defines `acceptable_mta`, `chrony_required_options` and `ntp_drift_file`; the tasks do not read them. The web server packages (`httpd`, `nginx`), the MTA packages (`postfix`, `sendmail`, `exim`) and the MTA services (`postfix`, `sendmail`) are fixed lists in `tasks/main.yml`.
 
 ## Dependencies
 
@@ -90,7 +104,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_service_config
+    - aac.host_facts.gather_service_config
 
 - name: Display service issues
   hosts: rhel9_servers
@@ -128,7 +142,7 @@ host_service_facts:
     compliant: true
 
   time_synchronization:
-    packages:
+    packages:                          # rpm -q of each name in time_sync_services
       - package: chronyd
         installed: true
         version: "chrony-4.3-1.el9.x86_64"
@@ -176,7 +190,8 @@ host_service_facts:
         enabled: false
         compliant: true
         risk_level: low
-    total_checked: 21
+      # a unit systemd does not know: found: false, compliant: true, risk_level: none
+    total_checked: 22
     found_active: 1
     found_enabled: 1
     non_compliant:
@@ -252,7 +267,7 @@ host_service_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the earlier edition of the benchmark the role was written against. The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where server services, client services and time synchronization are sections 2.1 to 2.3 (`policies/benchmarks/cis/rhel_9/service_validation.rego`).
 
 **Section 1.1.23 - Disable Automounting:**
 - **1.1.23**: the systemd state of the autofs service
@@ -261,7 +276,7 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - **2.1.1**: which of chronyd, ntpd and systemd-timesyncd are installed (rpm query) and the systemd state of each
 - **2.1.1.1**: the chrony package, the chronyd service state, and the server and pool directives parsed from /etc/chrony.conf
 
-**Section 2.2.x - Special Purpose Services (~20 controls):**
+**Section 2.2.x - Special Purpose Services (18 controls):**
 - **2.2.1**: whether the X11 server packages in x11_packages are installed (rpm query)
 - **2.2.2**: the systemd state of the avahi-daemon service, from the unnecessary_services list
 - **2.2.3**: the systemd state of the cups service, from the unnecessary_services list
@@ -276,12 +291,12 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - **2.2.12**: the systemd state of the snmpd service, from the unnecessary_services list
 - **2.2.13**: the systemd state of the ypserv service, from the unnecessary_services list
 - **2.2.14**: the systemd state of the telnet.socket service, from the unnecessary_services list
-- **2.2.15**: the installed MTA packages and the systemd state of the MTA service, compared with acceptable_mta
+- **2.2.15**: the installed MTA packages (postfix, sendmail, exim) and the systemd state of the postfix and sendmail services (`acceptable_mta` is defined in the defaults; the tasks do not compare against it)
 - **2.2.16**: the systemd state of the rsyncd service, from the unnecessary_services list
 - **2.2.17**: the systemd state of the nfs-server service, from the unnecessary_services list
 - **2.2.18**: the systemd state of the rpcbind service, from the unnecessary_services list
 
-**Section 2.3.x - Service Clients (~7 controls):**
+**Section 2.3.x - Service Clients (6 controls):**
 - **2.3.1**: whether the ypbind package is installed (rpm query), from the unnecessary_client_packages list
 - **2.3.2**: whether the rsh package is installed (rpm query), from the unnecessary_client_packages list
 - **2.3.3**: whether the talk package is installed (rpm query), from the unnecessary_client_packages list
@@ -289,7 +304,7 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - **2.3.5**: not in the default unnecessary_client_packages list; add the LDAP client package name to that list and it is queried like the others (rpm query)
 - **2.3.6**: whether the tftp package is installed (rpm query), from the unnecessary_client_packages list
 
-**Total: ~30 controls**
+**Total: 27 controls** (1 + 2 + 18 + 6)
 
 ## Security Rationale
 
@@ -456,8 +471,8 @@ ss -tlnp | grep :25
 ## Performance Considerations
 
 This role makes several system calls:
-- Multiple `systemctl` status checks (~30 services)
-- Package queries via `rpm -q` (~15 packages)
+- Multiple `systemctl` status checks (with the defaults: autofs, 3 time sync services, chronyd, 22 unnecessary services, 2 MTA services)
+- Package queries via `rpm -q` (with the defaults: 3 time sync, chrony, 2 web server, 5 client, 3 X11, 3 MTA)
 - `systemctl list-unit-files` for all enabled services
 - `systemctl list-units` for all active services
 - File reads (chrony.conf)
@@ -485,7 +500,7 @@ ok: [server1] => {
         "  Pools: 0",
         "",
         "Unnecessary Services:",
-        "  Total Checked: 21",
+        "  Total Checked: 22",
         "  Found Active: 2",
         "  Found Enabled: 2",
         "  Non-Compliant: 2",

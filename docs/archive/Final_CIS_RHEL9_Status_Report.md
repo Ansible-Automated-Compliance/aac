@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x4, RETIRED-HOSTx2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A point-in-time status report on the CIS RHEL 9 policy when a monolithic Rego v0 file would not compile and 216 controls were loading, with three options for reaching full coverage. It stopped being current when the modular Rego v1 implementation replaced that file (338/338 v2.0.0 controls by April 2026, CHANGELOG "CIS RHEL 9 v2.0.0 — 338/338 controls"), and again when the library was rebuilt on CIS RHEL 9 v3.0.0 (352 recommendations, `policies/benchmarks/cis/rhel_9/`, CHANGELOG "CIS RHEL 9 assessments follow the library's CIS v3.0.0 rebuild"). The file `cis_rhel_9.rego` and the paths it names no longer exist.
+> Current replacement: [CIS RHEL 9 Compliance Assessment - Quick Start Guide](../frameworks/CIS_ASSESSMENT_QUICKSTART.md) and [CIS RHEL 9 data flow](../architecture/cis_rhel9_data_flow.md).
 
 # CIS RHEL 9 Compliance - Final Status Report
 
@@ -10,7 +8,7 @@
 >
 > This report was written when the main policy file had Rego v0 syntax errors and only 216 controls were loading. **All issues described here have been resolved.**
 >
-> **Current state:** 338/338 CIS RHEL 9 v2.0.0 controls implemented (100% coverage) using 14 core Rego v1 modules + 3 extended hardening modules. The old monolithic `cis_rhel_9.rego` approach was superseded by the fully modular implementation in `policies/benchmarks/cis/os/linux/rhel_9/`. This document is retained as a historical record of the investigation that identified the migration path.
+> **State in April 2026:** 338/338 CIS RHEL 9 v2.0.0 controls implemented (100% coverage) using 14 core Rego v1 modules + 3 extended hardening modules. The old monolithic `cis_rhel_9.rego` approach was superseded by the fully modular implementation in `policies/benchmarks/cis/os/linux/rhel_9/`. This document is retained as a historical record of the investigation that identified the migration path.
 
 ---
 
@@ -18,7 +16,7 @@
 
 🎉 **A comprehensive CIS RHEL 9 policy library DOES exist!**
 
-**Location:** `/home/aapuser1/compliance/policies/cis_benchmarks/rhel_9/cis_rhel_9.rego`
+**Location:** `<project-dir>/policies/cis_benchmarks/rhel_9/cis_rhel_9.rego`
 **Size:** 1,692 lines
 **Controls Defined:** 237 controls
 
@@ -90,7 +88,7 @@ violations := array.concat(
 **Time:** 2-3 hours
 **Difficulty:** Medium
 
-The `/home/aapuser1/compliance/policies/cis_benchmarks/rhel_9/cis_rhel_9.rego` file needs Rego v1 syntax updates:
+The `<project-dir>/policies/cis_benchmarks/rhel_9/cis_rhel_9.rego` file needs Rego v1 syntax updates:
 
 1. **Fix array.concat calls** (main issue)
    - Change nested array.concat([a,b,c,d,e,f]) to chained array.concat(array.concat(a,b), c)
@@ -103,8 +101,8 @@ The `/home/aapuser1/compliance/policies/cis_benchmarks/rhel_9/cis_rhel_9.rego` f
 
 **Script to help fix:**
 ```bash
-ssh aapuser1@AAP_HOST
-cd /home/aapuser1/compliance/policies/cis_benchmarks/rhel_9/
+ssh <ssh-user>@<controller-host>
+cd <project-dir>/policies/cis_benchmarks/rhel_9/
 
 # Create backup
 cp cis_rhel_9.rego cis_rhel_9.rego.backup
@@ -157,10 +155,10 @@ Systematically add to each existing module:
 
 ```bash
 # 1. SSH to compliance host
-ssh aapuser1@AAP_HOST
+ssh <ssh-user>@<controller-host>
 
 # 2. Backup the policy
-cd /home/aapuser1/compliance/policies/cis_benchmarks/rhel_9/
+cd <project-dir>/policies/cis_benchmarks/rhel_9/
 cp cis_rhel_9.rego cis_rhel_9.rego.v0_backup
 
 # 3. Update to Rego v1 syntax
@@ -190,7 +188,7 @@ curl -X POST http://localhost:8181/v1/data/cis \
 python3 -c "import json; d=json.load(open('/tmp/comprehensive_results.json')); print(f'Controls: {len(d.get(\"result\", {}).get(\"violations\", []))}')"
 
 # 3. Generate new report
-python3 /home/aapuser1/compliance/scripts/compliance_reporter.py \
+python3 <project-dir>/scripts/compliance_reporter.py \
   --input-file /tmp/comprehensive_results.json \
   --output-format html \
   --output-file /tmp/comprehensive_report.html
@@ -256,7 +254,7 @@ The compliance automation platform is **much more complete than the initial 216/
 ## Support Resources
 
 - **OPA Rego v1 Migration Guide**: https://www.openpolicyagent.org/docs/latest/rego-migration/
-- **Current Working Policies**: `/home/aapuser1/compliance/policies/cis_benchmarks/rhel_9/`
+- **Current Working Policies**: `<project-dir>/policies/cis_benchmarks/rhel_9/`
 - **Comprehensive Policy**: `cis_rhel_9.rego` (needs v1 updates)
 - **Modular Policies**: `*_validation.rego` files (working now)
 

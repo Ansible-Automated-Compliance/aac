@@ -1,14 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 320 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 > [!NOTE]
-> **2026-10-17:** the legacy `ansible/roles/gather_*` roles this document describes were removed
-> from the tree (no playbook called them). The same roles live in the `aac.cis_facts` collection
-> at `collections/ansible_collections/aac/cis_facts/roles/`; the production CIS path uses
-> `ansible/roles/aac_facts_collector` and `ansible/playbooks/cis_rhel9_assessment.yml`.
+> **Archived 2026-12-15.** The October 2025 build plan for CIS RHEL 9 validation: the fact-collection modules, data mapping, policy fixes, remediation and reporting that had to be built when 9 of 278 controls were covered. It stopped being current when that work shipped: the policy is now CIS RHEL 9 v3.0.0 (352 recommendations, `policies/benchmarks/cis/rhel_9/`, CHANGELOG "CIS RHEL 9 assessments follow the library's CIS v3.0.0 rebuild"), the gatherer roles it plans live in the `aac.host_facts` collection (`collections/ansible_collections/aac/host_facts/roles/`; the legacy `ansible/roles/gather_*` copies were removed 2026-10-17), and the production path is `ansible/playbooks/cis_rhel9_assessment.yml` with `ansible/roles/aac_facts_collector`.
+> Current replacement: [CIS RHEL 9 data flow](../architecture/cis_rhel9_data_flow.md).
 
 # CIS Benchmark Validation - Technical Components Required
 

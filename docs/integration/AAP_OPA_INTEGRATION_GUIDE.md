@@ -1,13 +1,14 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x15, AAP-2.5/2.6x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the AAP user-interface steps in "Detailed Setup" (menu names, where a schedule or survey is added) and the behaviour of a running controller or OPA service — they cannot be checked from this repository. Everything else was checked against the tree on that date.
 
 # Ansible Automation Platform (AAP) + OPA Integration Guide
 ## CIS RHEL 9 Compliance Validation
 
-This guide explains how to integrate Ansible Automation Platform with Open Policy Agent (OPA) for automated CIS RHEL 9 compliance validation.
+**Last reviewed:** 2026-12-15
+
+This guide explains how Ansible Automation Platform and Open Policy Agent (OPA) work together in AAC, using the CIS RHEL 9 assessment as the worked example. The same pattern applies to every other framework.
+
+Earlier editions of this guide described an Ansible callback plugin (`opa_compliance.py`) that posted facts to an OPA installed on the controller. That plugin was never part of this repository. The integration that ships is the one below: a playbook, run as an AAP job template, calls the OPA REST API itself.
 
 ---
 
@@ -34,46 +35,59 @@ This guide explains how to integrate Ansible Automation Platform with Open Polic
 │                                   │                                        │
 │                                   ▼                                        │
 │  ┌─────────────────────────────────────────────────────────────────────┐ │
-│  │              CALLBACK PLUGINS (opa_compliance.py)                    │ │
-│  │  • Intercepts playbook execution                                     │ │
-│  │  • Collects facts from managed nodes                                 │ │
-│  │  • Sends facts to OPA for validation                                 │ │
+│  │        ASSESSMENT PLAYBOOK (ansible/playbooks/cis_rhel9_assessment.yml)│
+│  │  • Scans the managed node with Ansible fact gathering                │ │
+│  │    (tasks/collect_linux_compliance_facts.yml)                        │ │
+│  │  • Maps the facts to the policy's input shape                        │ │
+│  │    (tasks/cis_linux_build_opa_input.yml)                             │ │
+│  │  • POSTs the input to OPA and refuses to continue without an answer  │ │
 │  └─────────────────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────────┬───────────────────────────────────┘
                                        │
-                         Facts JSON (CIS Controls Data)
+              POST /v1/data/cis_rhel9/main/compliance_report  {"input": …}
                                        │
                                        ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
-│                   OPEN POLICY AGENT (OPA) SERVER                         │
+│          OPEN POLICY AGENT — the "security" service (opa-security)        │
 │  ┌─────────────────────────────────────────────────────────────────────┐ │
-│  │                   CIS RHEL 9 Rego Policies                          │ │
-│  │  • Section 1.1: Filesystem Configuration                             │ │
-│  │  • Section 2.x: Service Configuration                                │ │
-│  │  • Section 3.x: Network Configuration                                │ │
-│  │  • Section 4.2: Logging Configuration                                │ │
-│  │  • Section 6.1: File Permissions                                     │ │
+│  │   CIS RHEL 9 Rego policies (policies/benchmarks/cis/rhel_9/)        │ │
+│  │   packages cis_rhel9.initial_setup, .services, .network, .logging,  │ │
+│  │   .auditd, .ssh, .pam, .file_permissions, … and cis_rhel9.main      │ │
 │  └─────────────────────────────────────────────────────────────────────┘ │
 │                                   │                                        │
 │                                   ▼                                        │
 │  ┌─────────────────────────────────────────────────────────────────────┐ │
-│  │                    POLICY EVALUATION ENGINE                          │ │
-│  │  Input: System Facts → Output: Compliance Report + Violations       │ │
+│  │   compliance_report: compliant, total/passed/failed controls,       │ │
+│  │   compliance_percentage, violations, sections_not_assessed          │ │
 │  └─────────────────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────────┬───────────────────────────────────┘
                                        │
-                         Compliance Report JSON
+                         Compliance report JSON (the decision)
                                        │
                                        ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
-│                         REPORTING & ACTIONS                              │
-│  • Generate compliance reports                                           │
-│  • Store results in database                                             │
-│  • Trigger remediation playbooks for violations                          │
-│  • Send alerts to security team                                          │
-│  • Create ServiceNow/Jira tickets                                        │
+│                       EVIDENCE, REPORTING & ACTIONS                       │
+│  • Role aac_store_results writes one row to compliance_results           │
+│  • Role aac_store_certification writes the signed audit artifact row     │
+│    to compliance_certifications                                          │
+│  • Grafana dashboards and the report playbooks read from PostgreSQL      │
+│  • Remediation and ticketing are separate job templates                  │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
+
+The division of labour is fixed: Ansible collects facts and stores results, OPA makes every compliance decision, PostgreSQL holds the evidence. The playbook never computes a score. See [CIS RHEL 9 data flow](../architecture/cis_rhel9_data_flow.md) for the stage-by-stage description.
+
+### The three OPA services
+
+AAC runs three OPA services, told apart by name:
+
+| Service | Frameworks |
+|---|---|
+| `opa-security` | CIS benchmarks, NIST, STIGs |
+| `opa-compliance` | ISO 27001, SOC 2, PCI-DSS, SOX, FISMA, GDPR and other regulatory frameworks |
+| `opa-ot` | NERC-CIP, IEC 62443, AMI, AI governance |
+
+On OpenShift each is a Service listening on 8181 (`ansible/vars/profiles/lab.yml`, `rhpds.yml`). On a single-host container deployment they bind host ports 8181, 8182 and 8183 (`ansible/vars/profiles/customer.yml`, role `aac_opa_containers`). Playbooks therefore never carry a literal OPA address: the URLs come from the environment profile (`opa_security_url`, `opa_compliance_url`, `opa_ot_url`), and `ansible/tasks/resolve_opa_url.yml` maps a framework key to the right one.
 
 ---
 
@@ -81,358 +95,126 @@ This guide explains how to integrate Ansible Automation Platform with Open Polic
 
 ### Software Requirements
 
-- **Ansible Automation Platform 2.6**
-- **Open Policy Agent 1.10.0**
-- **Python 3.11+**
-- **PostgreSQL 15+** (for facts storage)
-- **RHEL 8/9** (for AAP controller)
+- **Ansible Automation Platform 2.6 or later** (2.7 is the reference; see [`install/SUPPORT_MATRIX.md`](../../install/SUPPORT_MATRIX.md))
+- **Open Policy Agent 1.x** — the policies use `import rego.v1`
+- **PostgreSQL** for the evidence tables (`compliance_results`, `compliance_certifications`)
+- **RHEL 9** for the AAC host and the execution environment
+- The **AAC Compliance EE** execution environment (`ansible/execution-environments/aac-compliance-ee/`)
 
 ### Access Requirements
 
-- SSH access to managed RHEL 9 nodes
-- AAP admin credentials
-- Network connectivity between AAP and OPA (port 8181)
+- SSH access with privilege escalation to the managed RHEL 9 nodes (the assessment is read-only on the node)
+- An AAP account that may create projects, credentials and job templates
+- Network connectivity from the execution environment to the three OPA services and to PostgreSQL
 
 ---
 
 ## Quick Start
 
-### 1. Install OPA on AAP Controller
+The supported install paths set all of this up for you; start at [`install/README.md`](../../install/README.md). The steps below are the OPA part of [`install/existing-aap/README.md`](../../install/existing-aap/README.md), shown here so that the moving parts are visible.
+
+### 1. Deploy the OPA services
+
+The role `aac_opa_containers` deploys `opa-security`, `opa-compliance` and `opa-ot` with podman. It is driven by `ansible/playbooks/deploy_opa_containers.yml` (job template **AAC - Deploy OPA Containers**).
+
+### 2. Load the policies
+
+`ansible/playbooks/load_opa_policies.yml` (job template **AAC - Load OPA Policies**) loads each framework from the `policies/` submodule into the service that owns it. By default it loads the tenant's enabled set; `source=all` loads every framework and is meant for lab and demo builds.
+
+An OPA that has just been deployed holds no policies. Loading is a separate step.
+
+### 3. Test the OPA services
 
 ```bash
-# Download and install OPA
-cd /usr/local/bin
-sudo curl -L -o opa https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-sudo chmod 755 opa
+# Health of the security service (use the URL from your profile)
+curl -s "<opa-security-url>/health"
 
-# Verify installation
-opa version
-```
+# Number of policy modules loaded
+curl -s "<opa-security-url>/v1/policies" | jq '.result | length'
 
-### 2. Deploy CIS RHEL 9 Policies
-
-```bash
-# Create policies directory
-sudo mkdir -p /etc/opa/policies/cis_rhel9
-
-# Copy CIS RHEL 9 policies
-sudo cp -r policies/cis_rhel9/* /etc/opa/policies/cis_rhel9/
-```
-
-### 3. Start OPA Server
-
-```bash
-# Start OPA as a server
-opa run --server \
-  --addr 0.0.0.0:8181 \
-  --log-level info \
-  /etc/opa/policies
-```
-
-Or create a systemd service:
-
-```bash
-sudo cat > /etc/systemd/system/opa.service <<EOF
-[Unit]
-Description=Open Policy Agent
-After=network.target
-
-[Service]
-Type=simple
-User=opa
-ExecStart=/usr/local/bin/opa run --server --addr 0.0.0.0:8181 /etc/opa/policies
-Restart=on-failure
-RestartSec=5s
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now opa
-```
-
-### 4. Test OPA Server
-
-```bash
-# Test OPA health
-curl http://localhost:8181/health
-
-# Test policy evaluation
-curl -X POST http://localhost:8181/v1/data/cis_rhel9/filesystem/violations \
+# Evaluate CIS RHEL 9 with no facts. The policy fails closed: every control is
+# reported as failed and the report says why. An empty {} or an undefined result
+# means the policies are not loaded.
+curl -s -X POST "<opa-security-url>/v1/data/cis_rhel9/main/compliance_report" \
   -H "Content-Type: application/json" \
-  -d @test_data/mock_facts/webserver_noncompliant.json
+  -d '{"input": {}}' | jq '.result | {compliant, total_controls, failed_controls}'
 ```
+
+`<opa-security-url>` is `opa_security_url` from your profile, for example `http://<opa-host>:8181` on a single-host deployment.
 
 ---
 
 ## Detailed Setup
 
-### Step 1: Create Ansible Callback Plugin
+### Step 1: Project, inventory and credentials
 
-Create `/usr/share/ansible/plugins/callback/opa_compliance.py`:
+The seed playbooks look these objects up by name. The defaults are in `ansible/vars/site_config.yml.example`:
 
-```python
-#!/usr/bin/env python3
-"""
-OPA Compliance Callback Plugin for Ansible
-Validates CIS RHEL 9 compliance during playbook execution
-"""
+| Object | Default name | Variable |
+|---|---|---|
+| Project (this repository, with the `policies/` submodule) | `Compliance Automation` | `aap_project_name` |
+| Inventory | `Compliance Infrastructure` | `aap_inventory_name` |
+| Execution environment | `AAC Compliance EE` | `aap_ee_name` |
+| Machine credential | `Compliance SSH Credential` | `aap_ssh_credential_name` |
+| Vault credential | `Ansible Vault` | `aap_vault_credential_name` |
 
-from __future__ import (absolute_import, division, print_function)
-__metaclass__ = type
+Secrets (for example `compliance_db_password`) come from the vault credential or from an AAP credential that injects them as extra variables (`secret_source` in the profile). They are never typed into a job template.
 
-import json
-import requests
-from ansible.plugins.callback import CallbackBase
-from datetime import datetime
+### Step 2: How the playbook reaches OPA
 
-DOCUMENTATION = '''
-    callback: opa_compliance
-    type: notification
-    short_description: Send facts to OPA for CIS RHEL 9 compliance validation
-    description:
-        - This callback plugin sends gathered facts to OPA for compliance validation
-        - Validates against CIS RHEL 9 Benchmark policies
-        - Reports compliance status and violations
-    requirements:
-        - requests library
-    options:
-      opa_server_url:
-        description: OPA server URL
-        default: 'http://localhost:8181'
-        env:
-          - name: OPA_SERVER_URL
-        ini:
-          - section: callback_opa_compliance
-            key: server_url
-      fail_on_violations:
-        description: Fail playbook if violations are found
-        default: False
-        type: bool
-        env:
-          - name: OPA_FAIL_ON_VIOLATIONS
-        ini:
-          - section: callback_opa_compliance
-            key: fail_on_violations
-'''
-
-class CallbackModule(CallbackBase):
-    CALLBACK_VERSION = 2.0
-    CALLBACK_TYPE = 'notification'
-    CALLBACK_NAME = 'opa_compliance'
-    CALLBACK_NEEDS_WHITELIST = True
-
-    def __init__(self):
-        super(CallbackModule, self).__init__()
-        self.opa_server_url = 'http://localhost:8181'
-        self.fail_on_violations = False
-        self.host_facts = {}
-
-    def set_options(self, task_keys=None, var_options=None, direct=None):
-        super(CallbackModule, self).set_options(task_keys=task_keys,
-                                                 var_options=var_options,
-                                                 direct=direct)
-
-        self.opa_server_url = self.get_option('opa_server_url')
-        self.fail_on_violations = self.get_option('fail_on_violations')
-
-    def v2_runner_on_ok(self, result):
-        """Called when a task succeeds"""
-        # Check if this task collected facts
-        if result._task.action in ['setup', 'gather_facts']:
-            hostname = result._host.get_name()
-            facts = result._result.get('ansible_facts', {})
-
-            # Store facts for this host
-            self.host_facts[hostname] = facts
-
-            # If this looks like CIS fact collection, validate with OPA
-            if self._is_cis_fact_collection(facts):
-                self._validate_with_opa(hostname, facts)
-
-    def _is_cis_fact_collection(self, facts):
-        """Check if facts contain CIS-specific data"""
-        cis_indicators = [
-            'disabled_filesystem_modules',
-            'mount_options',
-            'critical_files',
-            'sysctl_parameters',
-            'rsyslog',
-            'journald'
-        ]
-        return any(key in facts for key in cis_indicators)
-
-    def _validate_with_opa(self, hostname, facts):
-        """Send facts to OPA for validation"""
-        try:
-            # Add metadata
-            facts['hostname'] = hostname
-            facts['collection_timestamp'] = datetime.now().isoformat()
-
-            # Validate each section
-            sections = [
-                'filesystem',
-                'logging',
-                'file_permissions',
-                'services',
-                'network'
-            ]
-
-            all_violations = []
-
-            for section in sections:
-                url = f"{self.opa_server_url}/v1/data/cis_rhel9/{section}/violations"
-                response = requests.post(url, json={'input': facts}, timeout=10)
-
-                if response.status_code == 200:
-                    result = response.json()
-                    violations = result.get('result', [])
-
-                    if violations:
-                        all_violations.extend(violations)
-                        self._display.warning(
-                            f"[OPA] {hostname} - {section}: {len(violations)} violations found"
-                        )
-                        for violation in violations:
-                            self._display.warning(f"  - {violation}")
-
-            # Display summary
-            if all_violations:
-                self._display.error(
-                    f"[OPA] {hostname}: NON-COMPLIANT - {len(all_violations)} total violations"
-                )
-
-                if self.fail_on_violations:
-                    raise Exception(f"Compliance validation failed for {hostname}")
-            else:
-                self._display.display(
-                    f"[OPA] {hostname}: COMPLIANT - No violations found",
-                    color='green'
-                )
-
-        except requests.exceptions.RequestException as e:
-            self._display.warning(f"[OPA] Failed to validate {hostname}: {e}")
-        except Exception as e:
-            self._display.error(f"[OPA] Error during validation: {e}")
-            if self.fail_on_violations:
-                raise
-
-    def playbook_on_stats(self, stats):
-        """Called when playbook completes"""
-        self._display.banner("[OPA COMPLIANCE VALIDATION COMPLETE]")
-```
-
-### Step 2: Configure AAP to Use Callback Plugin
-
-In AAP Controller:
-
-1. **Go to Settings → Jobs**
-2. **Enable the callback plugin**:
-   - Add `opa_compliance` to `ANSIBLE_CALLBACK_WHITELIST`
-
-3. **Set environment variables** (in Job Template → Extra Variables):
-   ```yaml
-   OPA_SERVER_URL: "http://localhost:8181"
-   OPA_FAIL_ON_VIOLATIONS: false
-   ```
-
-### Step 3: Create CIS Fact Collection Playbook
-
-Create `playbooks/cis_rhel9_compliance_check.yml`:
+`cis_rhel9_assessment.yml` reads `opa_security_url` from the profile and posts to the gated report endpoint:
 
 ```yaml
----
-- name: CIS RHEL 9 Compliance Validation
-  hosts: rhel9_servers
-  gather_facts: false
-  become: true
-
-  vars:
-    opa_server_url: "{{ lookup('env', 'OPA_SERVER_URL') | default('http://localhost:8181', true) }}"
-
-  tasks:
-    # Include all CIS fact collection roles
-    - name: Collect Section 1.1 - Filesystem Configuration
-      include_role:
-        name: cis_rhel9_section_1_filesystem
-      tags: filesystem
-
-    - name: Collect Section 4.2 - Logging Configuration
-      include_role:
-        name: cis_rhel9_section_4_logging
-      tags: logging
-
-    - name: Collect Section 6.1 - File Permissions
-      include_role:
-        name: cis_rhel9_section_6_file_permissions
-      tags: file_permissions
-
-    - name: Collect Section 2.x - Service Configuration
-      include_role:
-        name: cis_rhel9_section_2_services
-      tags: services
-
-    - name: Collect Section 3.x - Network Configuration
-      include_role:
-        name: cis_rhel9_section_3_network
-      tags: network
-
-    # The callback plugin will automatically validate facts with OPA
-
-    - name: Generate compliance report
-      delegate_to: localhost
-      run_once: true
-      block:
-        - name: Query OPA for complete compliance report
-          uri:
-            url: "{{ opa_server_url }}/v1/data/cis_rhel9/report"
-            method: POST
-            body_format: json
-            body:
-              input: "{{ hostvars[inventory_hostname] }}"
-            return_content: yes
-          register: compliance_report
-
-        - name: Save compliance report
-          copy:
-            content: "{{ compliance_report.json | to_nice_json }}"
-            dest: "/tmp/cis_compliance_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
-
-        - name: Display compliance summary
-          debug:
-            msg:
-              - "========================================="
-              - "CIS RHEL 9 COMPLIANCE REPORT"
-              - "========================================="
-              - "Host: {{ inventory_hostname }}"
-              - "Status: {{ 'COMPLIANT' if compliance_report.json.result.compliance.overall_compliant else 'NON-COMPLIANT' }}"
-              - "Compliant Sections: {{ compliance_report.json.result.compliance.compliant_sections }}/5"
-              - "Total Violations: {{ compliance_report.json.result.violations.total_count }}"
-              - "Risk Level: {{ compliance_report.json.result.compliance.overall_risk_level | upper }}"
-              - "========================================="
+- name: Query OPA — CIS RHEL 9 compliance report
+  uri:
+    url: "{{ opa_server_url }}/v1/data/{{ policy_package }}/main/compliance_report"
+    method: POST
+    body_format: json
+    body:
+      input: "{{ opa_input }}"
+    return_content: yes
+    status_code: 200
+  register: opa_response
+  delegate_to: localhost
 ```
 
-### Step 4: Create AAP Job Template
+A playbook that serves more than one framework sets `framework` and includes the resolver instead of naming a service:
 
-In AAP Controller:
+```yaml
+- name: Resolve OPA endpoint
+  include_tasks: ../tasks/resolve_opa_url.yml   # reads `framework`, sets `opa_server_url`
+```
 
-1. **Create new Job Template**:
-   - Name: `CIS RHEL 9 Compliance Check`
-   - Job Type: `Run`
-   - Inventory: Your RHEL 9 inventory
-   - Project: Your playbook project
-   - Playbook: `cis_rhel9_compliance_check.yml`
-   - Credentials: Your SSH credentials
-   - Extra Variables:
-     ```yaml
-     OPA_SERVER_URL: http://localhost:8181
-     OPA_FAIL_ON_VIOLATIONS: false
-     ```
+`resolve_opa_url.yml` looks the key up in `opa_framework_map` and returns the matching entry of `opa_endpoints`. `ansible/playbooks/generic_framework_assessment.yml` is the reference user.
 
-2. **Enable callback plugin** in Job Template settings
+### Step 3: Fail closed
 
-3. **Save and Launch**
+After the call the playbook asserts that OPA answered with status 200 and that the report states `total_controls`, `passed_controls` and `failed_controls` as numbers and `compliant` as a boolean. If not, the job fails. No answer from the policy engine means no assessment, never a clean one.
+
+### Step 4: Create the AAP job template
+
+- Playbook: `ansible/playbooks/cis_rhel9_assessment.yml`
+- Inventory: your RHEL 9 hosts
+- Execution environment: `AAC Compliance EE`
+- Credentials: the machine credential and the vault credential
+- Privilege escalation: enabled
+- Survey or extra variables (validated by `ansible/tasks/cis_rhel9_profile_attest.yml`; an unknown value fails the job):
+
+  ```yaml
+  cis_rhel9_profile: level1_server        # level2_server, level1_workstation, level2_workstation
+  cis_rhel9_attestations:                 # manual-review controls the operator attests to
+    gpg_keys_reviewed: true
+  ```
+
+The template name matters, because other parts of the product find the template by name:
+
+| Consumer | Name it looks for |
+|---|---|
+| EDA rulebooks in `extensions/eda/rulebooks/` | `CIS RHEL 9 Assessment` |
+| `ansible/playbooks/seed_cis_compliance_workflow.yml`, `seed_inventory_groups.yml` | `CIS RHEL 9 Compliance Assessment` |
+| `install/existing-aap/extended/` (config as code) creates | `AAC_CIS_RHEL9_Assessment` |
+
+Use the name that the consumers you install expect. A rulebook that dispatches a name that does not exist does nothing and reports no error.
 
 ---
 
@@ -440,281 +222,143 @@ In AAP Controller:
 
 ### Example 1: Scheduled Compliance Checks
 
-Create a **Workflow** in AAP:
+`ansible/playbooks/seed_cis_compliance_workflow.yml` rebuilds a workflow named `Friday CIS Compliance - Full Assessment`:
 
 ```
 ┌─────────────────────────┐
-│ Collect Facts from      │
-│ All RHEL 9 Servers      │
+│ Start the lab instances │──(failure)──► stop the instances
 └───────────┬─────────────┘
-            │
+            │ success (parallel)
+            ▼
+┌──────────────────────────────────────────────────────────┐
+│ RHEL 9 │ Ubuntu 22.04 │ Windows 2022 │ Amazon Linux 2023 │
+│ VyOS │ pfSense  — one assessment job template each        │
+└───────────┬──────────────────────────────────────────────┘
+            │ always, after all six finish
             ▼
 ┌─────────────────────────┐
-│ Validate with OPA       │
-│ (automatic via callback)│
-└───────────┬─────────────┘
-            │
-        ┌───┴───┐
-        │       │
-        ▼       ▼
-   [PASS]   [FAIL]
-        │       │
-        │       ▼
-        │   ┌─────────────────────┐
-        │   │ Trigger Remediation │
-        │   │ Playbook            │
-        │   └─────────────────────┘
-        │       │
-        └───────┴───────────┐
-                            ▼
-                ┌───────────────────────┐
-                │ Generate Report       │
-                │ Send to Security Team │
-                └───────────────────────┘
+│ Stop the lab instances  │
+└─────────────────────────┘
 ```
 
-Schedule this workflow to run:
-- Daily at 2 AM
-- After any infrastructure changes
-- Before audits
+Each assessment stores its own evidence row through `aac_store_results`. There is no separate "store results" node. Attach an AAP schedule to the workflow, or to a single assessment template, for recurring checks.
 
-### Example 2: Continuous Compliance (Git Integration)
+### Example 2: Collect once, evaluate many times
 
-```bash
-# Install pre-commit hook
-cat > .git/hooks/pre-commit <<'EOF'
-#!/bin/bash
-# Validate playbook changes before commit
+Two job templates created by `ansible/playbooks/seed_phase2_templates.yml` separate collection from evaluation:
 
-# Run compliance check on test inventory
-ansible-playbook playbooks/cis_rhel9_compliance_check.yml \
-  -i inventories/test \
-  --check \
-  -e "OPA_FAIL_ON_VIOLATIONS=true"
+- **AAC - Collect Facts** (`collect_all_facts.yml`) connects to the hosts and stores a fact snapshot in `compliance_facts`. It does not call OPA.
+- **AAC - Evaluate Stored Facts** (`evaluate_stored_facts.yml`) reads the snapshots, evaluates them in OPA and stores results. It needs no connection to the hosts, so a policy update can be re-assessed at once.
 
-if [ $? -ne 0 ]; then
-  echo "❌ Compliance validation failed. Commit rejected."
-  exit 1
-fi
+### Example 3: Any other framework
 
-echo "✅ Compliance validation passed."
-exit 0
-EOF
-
-chmod +x .git/hooks/pre-commit
-```
-
-### Example 3: Manual Compliance Check via CLI
-
-```bash
-# Run compliance check on specific host
-ansible-playbook playbooks/cis_rhel9_compliance_check.yml \
-  -i inventories/production \
-  -l webserver-01.example.com \
-  -e "OPA_SERVER_URL=http://opa-server:8181"
-
-# Run with verbose output
-ansible-playbook playbooks/cis_rhel9_compliance_check.yml \
-  -i inventories/production \
-  -vv
-
-# Run and fail on violations
-ansible-playbook playbooks/cis_rhel9_compliance_check.yml \
-  -i inventories/production \
-  -e "OPA_FAIL_ON_VIOLATIONS=true"
-```
+`ansible/playbooks/generic_framework_assessment.yml` takes a `framework` key from `opa_framework_map` and an `assessment_input` JSON document, resolves the OPA service, and posts to `/v1/data/<path>/main/compliance_report`. `<path>` is the framework key unless `opa_framework_path` overrides it.
 
 ### Example 4: Query OPA Directly
 
 ```bash
-# Get violations for a specific section
-curl -X POST http://localhost:8181/v1/data/cis_rhel9/filesystem/violations \
+# The gated report: this is what the playbook stores
+curl -s -X POST "<opa-security-url>/v1/data/cis_rhel9/main/compliance_report" \
   -H "Content-Type: application/json" \
-  -d @/tmp/server_facts.json | jq '.result[]'
+  -d @opa_input.json | jq '.result'
 
-# Get complete compliance report
-curl -X POST http://localhost:8181/v1/data/cis_rhel9/report \
+# Violations of one section (packages cis_rhel9.<section>)
+curl -s -X POST "<opa-security-url>/v1/data/cis_rhel9/services/violations" \
   -H "Content-Type: application/json" \
-  -d @/tmp/server_facts.json | jq '.result'
-
-# Check if system is compliant
-curl -X POST http://localhost:8181/v1/data/cis_rhel9/compliant \
-  -H "Content-Type: application/json" \
-  -d @/tmp/server_facts.json | jq '.result'
+  -d @opa_input.json | jq '.result[]'
 ```
+
+`opa_input.json` must be wrapped as `{"input": { … }}`. The assessment job saves the input it sent as `reports/<host>_facts_<timestamp>.json` in the project directory; wrap that file to reproduce a result. Use the section endpoints for diagnosis only. Evidence is always the `main/compliance_report` result.
 
 ---
 
 ## Integration Patterns
 
-### Pattern 1: Automated Remediation
+### Pattern 1: Remediation
 
-```yaml
----
-- name: CIS Compliance with Auto-Remediation
-  hosts: rhel9_servers
-  gather_facts: false
-  become: true
-
-  tasks:
-    - name: Check compliance
-      include_tasks: cis_compliance_check.yml
-      register: compliance_result
-
-    - name: Remediate violations
-      when: not compliance_result.compliant
-      block:
-        - name: Fix filesystem violations
-          include_role:
-            name: cis_rhel9_remediate_filesystem
-          when: "'filesystem' in compliance_result.failed_sections"
-
-        - name: Fix service violations
-          include_role:
-            name: cis_rhel9_remediate_services
-          when: "'services' in compliance_result.failed_sections"
-
-        # Re-check after remediation
-        - name: Verify remediation
-          include_tasks: cis_compliance_check.yml
-```
+Assessment is read-only. Remediation is a separate, approved step with its own playbooks: `generate_remediation_playbook.yml` produces restore-to-baseline tasks and stores them, `apply_remediation.yml` applies a stored action to a host, and `remediation_report.yml` (**AAC - Remediation Report**) shows open items. Re-run the assessment afterwards to record closure.
 
 ### Pattern 2: ServiceNow Integration
 
-```yaml
-- name: Create ServiceNow ticket for violations
-  when: not compliant
-  servicenow.itsm.incident:
-    instance:
-      host: "{{ servicenow_instance }}"
-      username: "{{ servicenow_user }}"
-      password: "{{ servicenow_password }}"
-    state: new
-    short_description: "CIS RHEL 9 Compliance Violations - {{ inventory_hostname }}"
-    description: |
-      CIS RHEL 9 compliance violations detected:
+`ansible/playbooks/notify_servicenow_violations.yml` creates ServiceNow incidents or change requests from stored violations. Run it after an assessment, as a workflow node or from an EDA rule. ServiceNow credentials belong in an AAP credential.
 
-      Host: {{ inventory_hostname }}
-      Total Violations: {{ total_violations }}
-      Risk Level: {{ risk_level }}
+### Pattern 3: Evidence storage
 
-      Violations:
-      {{ violations | to_nice_yaml }}
-    urgency: "{{ 'high' if risk_level == 'critical' else 'medium' }}"
-    impact: "{{ 'high' if risk_level == 'critical' else 'medium' }}"
-```
-
-### Pattern 3: Facts Database Storage
+Results are written only through the roles. No playbook carries inline SQL:
 
 ```yaml
-- name: Store compliance results in database
-  delegate_to: localhost
-  postgresql_query:
-    db: compliance_db
-    query: |
-      INSERT INTO cis_compliance_results
-        (hostname, timestamp, compliant, violations, risk_level, report_json)
-      VALUES
-        (%s, %s, %s, %s, %s, %s)
-    positional_args:
-      - "{{ inventory_hostname }}"
-      - "{{ ansible_date_time.iso8601 }}"
-      - "{{ compliant }}"
-      - "{{ total_violations }}"
-      - "{{ risk_level }}"
-      - "{{ compliance_report | to_json }}"
+- name: Store CIS RHEL 9 results to PostgreSQL
+  include_role:
+    name: aac_store_results
+  vars:
+    aac_result_framework:       "cis_rhel9"
+    aac_result_policy_name:     "CIS RHEL 9"
+    aac_result_total_controls:  "{{ total_controls | int }}"
+    aac_result_passed_controls: "{{ passed_controls | int }}"
+    aac_result_failed_controls: "{{ failed_controls | int }}"
+    aac_result_compliance_pct:  "{{ compliance_score | float }}"
+    aac_result_compliant:       "{{ is_compliant | bool }}"
+    aac_result_violations:      "{{ violations }}"
+    aac_result_opa_server:      "{{ opa_server_url }}"
 ```
+
+Every value is taken from OPA's report. See [Database architecture](../architecture/DATABASE_ARCHITECTURE.md) for the tables and [`ansible/roles/README.md`](../../ansible/roles/README.md) for the roles.
+
+### Pattern 4: Event-driven re-assessment
+
+Event-Driven Ansible rulebooks launch the same job templates when a change is reported. See [EDA + OPA integration](EDA_OPA_INTEGRATION.md).
 
 ---
 
 ## Troubleshooting
 
-### Issue: Callback Plugin Not Loading
+### Issue: The job fails with "OPA did not return an evaluation"
 
-**Symptom**: No OPA validation output during playbook execution
-
-**Solution**:
-```bash
-# Check if plugin is in correct location
-ls -la /usr/share/ansible/plugins/callback/opa_compliance.py
-
-# Verify plugin is whitelisted
-ansible-config dump | grep CALLBACK_WHITELIST
-
-# Enable in ansible.cfg
-[defaults]
-callback_whitelist = opa_compliance
-
-# Or set environment variable
-export ANSIBLE_CALLBACK_WHITELIST=opa_compliance
-```
-
-### Issue: OPA Connection Refused
-
-**Symptom**: `Connection refused` error when validating
+**Cause**: the assertion in Step 3 fired. OPA was unreachable, or the report was incomplete.
 
 **Solution**:
 ```bash
-# Check OPA is running
-systemctl status opa
-
-# Test OPA connectivity
-curl http://localhost:8181/health
-
-# Check firewall
-sudo firewall-cmd --list-ports | grep 8181
-
-# Allow OPA port
-sudo firewall-cmd --permanent --add-port=8181/tcp
-sudo firewall-cmd --reload
+# From a host that can reach the service
+curl -s "<opa-security-url>/health"
+curl -s "<opa-security-url>/v1/policies" | jq '.result | length'
 ```
 
-### Issue: Policy Not Found
+Check that the profile's `opa_security_url` is right for this environment and that the execution environment can reach it.
 
-**Symptom**: `undefined` result from OPA
+### Issue: OPA answers `{}` or an undefined result
 
-**Solution**:
-```bash
-# List loaded policies
-curl http://localhost:8181/v1/policies
+**Cause**: the path resolves to nothing. Either the policies are not loaded, or the data path is not the framework key.
 
-# Reload policies
-sudo systemctl restart opa
+**Solution**: run **AAC - Load OPA Policies**, then query again. For a framework whose package path differs from its key, add the path to `opa_framework_path`.
 
-# Verify policy syntax
-opa test policies/cis_rhel9/
-```
+### Issue: "Framework … is not in opa_framework_map"
 
-### Issue: Facts Not Matching Policy Structure
+**Cause**: the `framework` value is not a registered key.
 
-**Symptom**: OPA returns empty/undefined violations
+**Solution**: use a key from `opa_framework_map` (`ansible/vars/site_config.yml.example` lists them). `resolve_opa_url.yml` fails when `framework` is empty.
 
-**Solution**:
-```bash
-# Check fact structure
-ansible-playbook playbooks/debug_facts.yml -vvv
+### Issue: Sections reported as not assessed
 
-# Validate JSON structure
-cat /tmp/server_facts.json | jq '.'
+**Cause**: the report lists `sections_not_assessed` when a section received none of its input facts. Its controls count as failed, not passed.
 
-# Test with mock data first
-curl -X POST http://localhost:8181/v1/data/cis_rhel9/filesystem/violations \
-  -d @test_data/mock_facts/webserver_noncompliant.json
-```
+**Solution**: check that the job ran with privilege escalation and that fact collection completed on the host. Compare the saved `reports/<host>_facts_<timestamp>.json` with the section named.
+
+### Issue: `compliance_db_password` is undefined
+
+**Cause**: the job template has no credential that supplies the database password.
+
+**Solution**: attach the vault credential (or the AAP credential that injects it) to the job template. Credentials are attached per template, not per project.
 
 ---
 
 ## Next Steps
 
-1. ✅ **Deploy OPA server** on AAP controller
-2. ✅ **Install callback plugin** for automatic validation
-3. ✅ **Create fact collection roles** for each CIS section
-4. ✅ **Create compliance check playbook**
-5. ✅ **Create AAP job template** for scheduled checks
-6. ⬜ **Set up facts database** for historical tracking
-7. ⬜ **Configure ServiceNow integration** for incident management
-8. ⬜ **Build remediation playbooks** for common violations
-9. ⬜ **Create compliance dashboard** in Grafana
+1. Install with one of the paths in [`install/README.md`](../../install/README.md)
+2. Run the CIS RHEL 9 assessment and confirm a row in `compliance_results`
+3. Schedule the assessment or the workflow
+4. Add event-driven re-assessment: [EDA + OPA integration](EDA_OPA_INTEGRATION.md)
+5. Launch jobs from other systems: [AAP API + OPA integration](AAP_API_OPA_INTEGRATION.md)
+6. Reports and dashboards: [Compliance reporting](../operations/COMPLIANCE_REPORTING.md)
 
 ---
 
@@ -722,9 +366,5 @@ curl -X POST http://localhost:8181/v1/data/cis_rhel9/filesystem/violations \
 
 - [CIS RHEL 9 Benchmark Documentation](https://www.cisecurity.org/benchmark/red_hat_linux)
 - [Open Policy Agent Documentation](https://www.openpolicyagent.org/docs/latest/)
-- [Ansible Automation Platform Documentation](https://docs.ansible.com/automation-platform/)
-- [Callback Plugin Development](https://docs.ansible.com/ansible/latest/dev_guide/developing_plugins.html#callback-plugins)
-
----
-
-**Questions?** Contact your security team or DevOps lead.
+- [Ansible Automation Platform 2.6 Documentation](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6)
+- [How AAC relates to Ansible policy as code](ANSIBLE_POLICY_AS_CODE_vs_AAC.md)

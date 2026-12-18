@@ -1,14 +1,13 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx4, AAP-2.5/2.6x2, OLD-AAC-VERx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Automated Compliance (AAC) — Installation Guide
 
-**Version:** 2.6.0 | **Updated:** April 2026
+**Version:** see the `VERSION` file at the repository root | **Updated:** April 2026
+**Last reviewed:** 2026-12-15
 
-AAC runs on top of Ansible Automation Platform (AAP). Installation has three phases:
+> **Not re-verified (2026-12-15):** the Red Hat download and documentation links and the AAP installer steps (Phase 1), the AAP user-interface menu paths (Phase 2 and "Credential Rotation"), the firewalld behaviour described under "Firewall Configuration", the Red Hat backup playbook path, and the sample output of `backup.sh` and **AAC - Verify Installation** (the line formats were matched to the code; the values come from a running system). Scripts, playbook names, template names, flags, paths and ports were checked against the tree on that date.
+
+This guide covers the script-driven install on a single RHEL 9 host that runs AAP in containers. It is one of several install paths; [`install/README.md`](../install/README.md) lists them all and [`install/SUPPORT_MATRIX.md`](../install/SUPPORT_MATRIX.md) says which are supported.
+
+AAC runs on top of Ansible Automation Platform (AAP 2.6 or later; 2.7 is the reference). Installation has three phases:
 
 1. **Check Requirements** — verify server meets all prerequisites
 2. **Install AAP** — Red Hat containerized installer
@@ -21,12 +20,12 @@ AAC runs on top of Ansible Automation Platform (AAP). Installation has three pha
 Run this first on the target server before touching anything else:
 
 ```bash
-git clone https://github.com/ansible-automated-compliance/aac.git
-cd compliance
+git clone --recurse-submodules https://github.com/ansible-automated-compliance/aac.git
+cd aac
 bash scripts/check_requirements.sh --fqdn aap.example.com
 ```
 
-The script validates every requirement below and tells you exactly what to fix.
+The script validates the requirements below (hostname, operating system, subscription, CPU, RAM, disk, tools, ports, outbound network) and prints a fix for each failure. Options: `--mcp` also checks port 8004, `--skip-ports` and `--skip-specs` skip the port and the CPU/RAM/disk checks.
 
 ---
 
@@ -70,6 +69,8 @@ ss -tlnp | grep -E ':80 |:443 |:5432 |:818[1-3] '
 | **8182** | OPA Compliance | Internal only | ISO 27001, SOC 2, PCI-DSS, SOX, FISMA |
 | **8183** | OPA OT | Internal only | NERC-CIP, AI Governance |
 
+The three host ports are how a single-host container deployment tells the three OPA services apart (`scripts/install_opa.sh`, role `aac_opa_containers`). On OpenShift each OPA is its own Service on 8181, told apart by name. Playbooks never carry either form: they resolve the endpoint from `ansible/vars/site_config.yml` or the environment profile.
+
 #### Optional: MCP Server Port (Claude Code Integration)
 
 | Port | Service | Traffic | Notes |
@@ -100,7 +101,7 @@ firewall-cmd --list-all
 ```
 
 > **Do not** add firewalld rules for ports 5432, 8181, 8182, or 8183.
-> These are internal-only — AAP playbooks reach them via localhost.
+> These are internal-only — AAP playbooks reach them from the same host, at the address set in `aac_host` (`ansible/vars/site_config.yml`).
 > Opening them to the network would expose compliance data and policy decisions.
 
 #### Optional: MCP Server Rule (Claude Code integration only)
@@ -148,23 +149,25 @@ firewall-cmd --list-rich-rules
 | Disk (`/`) | 40 GB free | 80 GB free |
 | Podman | 4.x (included with RHEL 9) | — |
 
+`scripts/check_requirements.sh` applies these thresholds: CPU fails below 4 vCPUs and warns below 8; RAM fails below 8 GB and warns below 16 GB; free disk on `/` fails below 40 GB and warns below 60 GB; Podman fails below 4.x. It accepts RHEL 9 (and Rocky Linux 9), and warns on RHEL 8.
+
 ---
 
 ## Phase 1 — Install Ansible Automation Platform (Containerized)
 
 ### Step 1 — Download the AAP Installer
 
-Log in to the Red Hat Customer Portal and download the **AAP 2.6 Containerized Setup Bundle**:
+Log in to the Red Hat Customer Portal and download the **AAP Containerized Setup Bundle** for your release (2.6 or later):
 
 ```
 https://access.redhat.com/downloads/content/480
 ```
 
-Select: **Ansible Automation Platform 2.6 Containerized Setup Bundle**
+Select: **Ansible Automation Platform Containerized Setup Bundle** (2.6 or 2.7)
 
 ### Step 2 — Follow the Red Hat Containerized Install Guide
 
-Red Hat's official documentation covers the full installation:
+Red Hat's official documentation covers the full installation (the link is the 2.6 edition; pick your release in the version selector):
 
 ```
 https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/html/containerized_installation
@@ -216,6 +219,19 @@ bash scripts/backup.sh --validate-only --skip-postgres --skip-vault
 
 Once AAP is installed and healthy, deploy AAC by loading this repository as an AAP Project.
 
+First create the local configuration. `scripts/aac-configure.sh` copies `install/aac-install-inventory`, `ansible/vars/site_config.yml` and `ansible/vars/vault_secrets.yml` from their `.example` files (all three are git-ignored); edit them and encrypt the vault file with `ansible-vault encrypt`.
+
+Steps 1 to 3 below are the manual route through the AAP UI. The scripted route does the same work:
+
+```bash
+# OPA containers + PostgreSQL container on this host, then the AAP project,
+# the bootstrap job templates and their first run.
+# Passwords are prompted for when not supplied; do not put them on the command line.
+bash scripts/install.sh --init-schema --configure-aap --aap-host aap.example.com
+```
+
+`scripts/install.sh` calls `install_opa.sh`, `install_postgres.sh` and, with `--configure-aap`, `configure_aap.sh`. `install_postgres.sh` creates a starter schema only; the full schema comes from the role `aac_compliance_db` (template **AAC - Initialize PostgreSQL Database** below). `configure_aap.sh` creates the project `Compliance Automation` and four job templates (**AAC - Load OPA Policies**, **AAC - Deploy OPA Containers**, **AAC - Seed Phase 2 Templates**, **AAC - Verify Installation**); it reads the AAP admin password from the `AAC_AAP_PASSWORD` environment variable or prompts for it. `bash scripts/install.sh --help` lists every option, including `--pg-host` for an external PostgreSQL.
+
 > **Role documentation:** For detailed variable references and advanced usage of the
 > AAC Ansible roles (`aac_opa_containers`, `aac_compliance_db`, `aac_mcp_server`,
 > `aac_store_results`, `aac_facts_collector`), see **[ROLES.md](ROLES.md)**.
@@ -224,7 +240,7 @@ Once AAP is installed and healthy, deploy AAC by loading this repository as an A
 
 In the AAP UI:
 
-1. Go to **Resources → Projects → Add**
+1. Go to **Automation Execution → Projects → Create project** (**Resources → Projects → Add** on older releases)
 2. Set:
    - **Name:** Compliance Automation
    - **Source Control Type:** Git
@@ -236,22 +252,22 @@ In the AAP UI:
 
 AAC uses Ansible Vault to encrypt all secrets (passwords, API keys, certificates).
 
-1. Go to **Resources → Credentials → Add**
+1. Go to **Automation Execution → Infrastructure → Credentials → Create credential** (**Resources → Credentials → Add** on older releases)
 2. **Credential Type:** Vault
 3. **Vault Password:** obtain from your AAC administrator
 4. Save as: `Ansible Vault`
 
 ### Step 3 — Run the AAC Setup Jobs
 
-Once the project syncs, the following job templates will be available. Run them in order:
+A project sync does not create job templates. `scripts/configure_aap.sh` creates the ones marked "script" below; create the other two by hand from the playbook shown (inventory `localhost`, the AAC execution environment, the `Ansible Vault` credential). Find templates by name: the numeric ids differ on every controller. Run them in order:
 
-| Order | Template | Role | Purpose |
-|-------|----------|------|---------|
-| 1 | **114 — AAC - Initialize PostgreSQL Database** | `aac_compliance_db` | Deploy PostgreSQL container, create 4 schema tables, create `compliance_reader` role |
-| 2 | **28 — AAC - Deploy OPA Containers** | `aac_opa_containers` | Deploy `opa-security :8181`, `opa-compliance :8182`, `opa-ot :8183` |
-| 3 | **27 — AAC - Load OPA Policies** | *(playbook)* | Load all 327+ Rego policies from git into the three OPA containers |
-| 4 | **50 — AAC - Seed Rotation Workflow** | *(playbook)* | Create the credential rotation workflow in AAP |
-| 5 | **49 — AAC - Verify Installation** | *(playbook)* | Confirm all services are healthy (GO/NO-GO) |
+| Order | Template | Playbook | Created by | Role | Purpose |
+|-------|----------|----------|-----------|------|---------|
+| 1 | **AAC - Initialize PostgreSQL Database** | `ansible/playbooks/postgres_database_init.yml` | by hand | `aac_compliance_db` | Deploy PostgreSQL container, create the compliance schema (34 tables and 8 views, listed in `ansible/roles/aac_compliance_db/README.md`), create `compliance_reader` role |
+| 2 | **AAC - Deploy OPA Containers** | `ansible/playbooks/deploy_opa_containers.yml` | script | `aac_opa_containers` | Deploy `opa-security :8181`, `opa-compliance :8182`, `opa-ot :8183` |
+| 3 | **AAC - Load OPA Policies** | `ansible/playbooks/load_opa_policies.yml` | script | *(playbook)* | Load the Rego library (the `policies/` submodule at its pinned commit) into the three OPA containers |
+| 4 | **AAC - Seed Rotation Workflow** | `ansible/playbooks/seed_rotation_workflow.yml` | by hand | *(playbook)* | Create the credential rotation workflow in AAP |
+| 5 | **AAC - Verify Installation** | `ansible/playbooks/verify_installation.yml` | script | *(playbook)* | Confirm all services are healthy (GO/NO-GO) |
 
 ### 🔒 Checkpoint — Initial AAC Backup
 
@@ -265,13 +281,18 @@ bash scripts/backup.sh
 bash scripts/backup.sh --validate-only
 ```
 
-Expected output:
+Expected output (paths, sizes and counts will differ):
 ```
-✅ Vault backup created and decryption verified
-✅ PostgreSQL backup created and integrity verified
-✅ AAP inventory backed up
+✅ Vault backup created: ~/aac-backups/<timestamp>/vault_secrets_<timestamp>.yml (<n> bytes)
+✅ Vault backup decryption: OK
+✅ PostgreSQL backup created: ~/aac-backups/<timestamp>/compliance_<timestamp>.sql.gz (<n> bytes)
+✅ PostgreSQL backup integrity: OK (gzip valid)
+✅ Backup contains data (<n> INSERT statements)
+✅ AAP inventory backed up: ~/aac-backups/<timestamp>/aap_inventory_<timestamp>.ini (<n> bytes)
 ✅ Backup complete and validated
 ```
+
+The script reads the vault password from `~/.vault_pass` (`--vault-pass-file` to change it) and writes to `~/aac-backups` (`--dest` to change it).
 
 If any step fails, resolve it before proceeding.
 
@@ -280,19 +301,22 @@ If any step fails, resolve it before proceeding.
 Run **AAC - Verify Installation** from the AAP UI. It checks all services and prints a GO / NO-GO report:
 
 ```
-✅  OPA Security   (:8181) — CIS, NIST, STIGs — 167 policies
-✅  OPA Compliance (:8182) — ISO 27001, SOC 2, PCI-DSS, FISMA, Sentinel — 78 policies
-✅  OPA OT         (:8183) — NERC-CIP, AI Governance, AMI — 32 policies
-✅  PostgreSQL     (:5432) — 4 tables, 0 rows
-✅  AAP Gateway              — https://aap.example.com
-✅  AAP Controller           — v4.x.x
-✅  AAP MCP Token            — authenticated as admin
-✅  MCP Server     (:8004)
+✅ OPA Security   (:8181) — CIS, NIST, STIGs — <n> policies
+✅ OPA Compliance (:8182) — ISO 27001, SOC 2, PCI-DSS, FISMA — <n> policies
+✅ OPA OT         (:8183) — NERC-CIP, AI Governance — <n> policies
+✅ PostgreSQL (:5432) — compliance database — <n> tables, <n> rows
+✅ AAP Gateway
+✅ AAP Controller — v4.x.x
+✅ AAP MCP Token — authenticated as admin
+✅ MCP Server (:8004)
+✅ Ansible Vault — encrypted
 
 🟢 GO — AAC is fully operational
 ```
 
-If any item shows ❌, re-run the relevant setup job then re-run **AAC - Verify Installation**.
+The policy counts are whatever each OPA has loaded; they change with the pinned library commit. If any item shows ❌, re-run the relevant setup job then re-run **AAC - Verify Installation**.
+
+A newer, profile-driven verifier also ships: `ansible/playbooks/verify_install.yml` (template **AAC - Verify Install**, seeded by the standard install path). `install/README.md` describes it and names `verify_installation.yml` as the legacy verifier.
 
 ---
 
@@ -312,9 +336,9 @@ If any item shows ❌, re-run the relevant setup job then re-run **AAC - Verify 
 
 Add a scheduled job in AAP to run backups automatically:
 
-1. Create a job template using the playbook `ansible/playbooks/backup_aac.yml`
+1. Create a job template using the playbook `ansible/playbooks/backup_compliance_db.yml` (its header names the template `AAC_Infra_BackupDatabase`). It runs `scripts/backup.sh` on the controller host; survey variables `backup_dest`, `skip_postgres` and `skip_vault` are optional
 2. Set a schedule: **Daily at 02:00**
-3. After each backup run, the job validates the backup automatically
+3. `backup.sh` checks each backup as it writes it (vault decryption, gzip integrity), and the job fails if a step fails
 
 Or run manually at any time:
 
@@ -371,6 +395,8 @@ podman exec postgresql psql -U postgres compliance \
   -c "SELECT COUNT(*) FROM compliance_results;"
 ```
 
+The same restore is available as a playbook, `ansible/playbooks/restore_compliance_db.yml` (template `AAC_Infra_RestoreDatabase` in its header).
+
 ---
 
 ## Credential Rotation
@@ -403,15 +429,15 @@ vault, commits to git, and takes a backup — all in a single auditable job.
 **Setup (run once):**
 
 ```
-AAP UI → Resources → Templates → AAC - Seed Rotation Workflow → Launch
+AAP UI → Templates → AAC - Seed Rotation Workflow → Launch
 ```
 
-This creates the `AAC - Rotate Credentials` workflow template with all 7 nodes.
+(The template runs `ansible/playbooks/seed_rotation_workflow.yml`; see Phase 2, Step 3.) This creates the seven `AAC - Rotation: …` job templates and the `AAC - Rotate Credentials` workflow template with all 7 nodes.
 
 **To rotate credentials:**
 
 ```
-AAP UI → Resources → Templates → AAC - Rotate Credentials → Launch
+AAP UI → Templates → AAC - Rotate Credentials → Launch
 ```
 
 Survey prompts:
@@ -440,7 +466,7 @@ must be updated manually (the server cannot reach your workstation):
 
 ```bash
 # Get the new token from the server
-ssh aapuser1@aap.example.com "sudo cat /opt/aap-mcp-server/mcp.env"
+ssh <ssh-user>@aap.example.com "sudo cat /opt/aap-mcp-server/mcp.env"
 
 # Update ~/.claude.json with the new token
 python3 -c "
@@ -459,7 +485,7 @@ This is done offline — do not automate vault password rotation:
 
 ```bash
 # On the AAP server
-cd /path/to/compliance
+cd /path/to/aac
 
 # Re-encrypt vault with new password
 ansible-vault rekey ansible/vars/vault_secrets.yml \
@@ -471,7 +497,9 @@ cp /tmp/new_vault_pass ~/.vault_pass
 chmod 600 ~/.vault_pass
 shred -u /tmp/new_vault_pass
 
-# Commit the re-encrypted vault
+# Commit the re-encrypted vault to your site's own private repository
+# (aac_vault_repo_url / git_repo_url in site_config.yml), never to the public
+# upstream; rotation_update_vault.yml refuses that push for the same reason.
 git add ansible/vars/vault_secrets.yml
 git commit -m "Security: rekey Ansible Vault"
 git push
@@ -496,7 +524,8 @@ git push
 
 ## Getting Help
 
-- **Red Hat AAP Documentation:** https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/
+- **Red Hat AAP Documentation:** https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/ (pick your release in the version selector)
+- **Other install paths:** [`install/README.md`](../install/README.md)
 - **AAC Repository:** https://github.com/ansible-automated-compliance/aac
 - **Requirements Check:** `bash scripts/check_requirements.sh`
-- **Post-Install Verify:** Run **AAC - Verify Installation** (Template 49) in AAP
+- **Post-Install Verify:** Run **AAC - Verify Installation** in AAP

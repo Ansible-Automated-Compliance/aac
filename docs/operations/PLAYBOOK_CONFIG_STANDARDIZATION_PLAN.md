@@ -130,8 +130,9 @@ cannot ship `site_config.yml`. Those three count toward P2.
   inventory (memory `aap_job_templates.md`) is the checklist.
 - **Merge conflicts with #777.** Juan's `yes/no → true/false` sweep touches many of the same
   playbooks. Sequence: #777 merges first, then P1.
-- **Protected paths.** `CONTRIBUTING.md`, `docs/CHANGE_GOVERNANCE.md` and
-  `docs/operations/GIT_APPROVAL_WORKFLOW.md` classify `ansible/` as protected and require the
+- **Protected paths.** `CONTRIBUTING.md` and `docs/CHANGE_GOVERNANCE.md` classify `ansible/` as
+  protected (`docs/operations/GIT_APPROVAL_WORKFLOW.md` was corrected to the enforced list on
+  2026-12-15) and require the
   `Approved-By:` trailer; `approval_policy.rego` enforces only `policies/`, `.github/workflows/`
   and `enforcement/git/`. Until that drift is resolved the documented rule stands: P1/P2 commits
   carry the trailer, which means Tim adds it (or the sweep lands through his commits). P0 and P3

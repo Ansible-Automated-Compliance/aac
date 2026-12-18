@@ -1,293 +1,201 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 320 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 > [!NOTE]
-> **2026-10-17:** the legacy `ansible/roles/gather_*` roles this document describes were removed
-> from the tree (no playbook called them). The same roles live in the `aac.cis_facts` collection
-> at `collections/ansible_collections/aac/cis_facts/roles/`; the production CIS path uses
-> `ansible/roles/aac_facts_collector` and `ansible/playbooks/cis_rhel9_assessment.yml`.
+> **Not re-verified (2026-12-15):** the answers under *Scale and Performance* and the server counts under *What infrastructure do I need?* — no scale test is recorded in this repository, so capacity depends on the size of the AAP installation, the OPA replicas and the database host. Everything else was checked against the tree on that date.
 
 # Frequently Asked Questions - CIS Compliance Validation System
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
+
+Placeholders used below: `<controller-host>` is the AAP gateway and `<opa-host>` the host that runs the OPA containers.
 
 ## Storage and Retention
 
 ### Q: Do we have the ability to store the results from gather_facts for up to 1 month?
 
-**A: Yes, and much more!**
+**A: Yes.**
 
-The enterprise architecture uses **PostgreSQL with TimescaleDB** (time-series database extension) to store all collected facts with the following capabilities:
+Facts and results are stored in PostgreSQL. The schema is created by the `aac_compliance_db` role (`ansible/roles/aac_compliance_db/tasks/schema.yml`) and described in [DATABASE_ARCHITECTURE.md](../architecture/DATABASE_ARCHITECTURE.md) and [DATABASE_DICTIONARY.md](DATABASE_DICTIONARY.md).
 
 #### Storage Features:
-- **Default Retention:** 13 months (configurable)
-- **Compression:** Automatic compression for data older than 7 days
-- **Partitioning:** Monthly partitions for performance
-- **Indexing:** Fast queries by node_id, timestamp, or framework
+- **Fact snapshots:** `host_facts` and `compliance_facts` (JSONB), one row per collection
+- **Results:** `compliance_results`, one row per host, framework and evaluation, written only by the `aac_store_results` role and protected by an append-only trigger ([EVIDENCE_IMMUTABILITY.md](../EVIDENCE_IMMUTABILITY.md))
+- **Indexing:** by host, framework and timestamp, plus GIN indexes on the fact JSONB
+- **Retention:** the decided rule is that fact snapshots stay in the database for 13 months and then move to nearline storage. It is not implemented yet: there is no retention job and the fact tables are not partitioned or compressed, so rows stay until an operator removes them (DATABASE_ARCHITECTURE.md §7)
 
 #### What You Can Do:
 
 1. **Query Historical Facts:**
    ```sql
-   -- Get all facts for a node from last 30 days
+   -- Get all fact snapshots for a host from the last 30 days
    SELECT *
    FROM compliance_facts
-   WHERE node_id = 'server-123'
-     AND collection_timestamp > NOW() - INTERVAL '30 days'
-   ORDER BY collection_timestamp DESC;
+   WHERE hostname = 'server-123'
+     AND collected_at > NOW() - INTERVAL '30 days'
+   ORDER BY collected_at DESC;
    ```
 
 2. **Compare Over Time:**
    ```sql
-   -- See how compliance changed for a node
+   -- See how one fact changed for a host
    SELECT
-       DATE(collection_timestamp) as date,
-       (facts->'compliance_checks'->>'bootloader_password_set')::boolean as had_grub_password
+       DATE(collected_at) AS date,
+       facts->'host_grub_facts' AS grub_facts
    FROM compliance_facts
-   WHERE node_id = 'server-123'
-     AND framework = 'CIS_RHEL9'
-     AND collection_timestamp > NOW() - INTERVAL '30 days'
+   WHERE hostname = 'server-123'
+     AND collected_at > NOW() - INTERVAL '30 days'
    ORDER BY date;
    ```
+   The keys inside `facts` depend on the collector that produced the snapshot.
 
 3. **Detect Drift:**
-   ```python
-   # Identify when configuration changed
-   async def detect_config_drift(node_id):
-       baseline = await get_facts(node_id, days_ago=30)
-       current = await get_facts(node_id, days_ago=0)
-
-       if baseline['host_grub_facts'] != current['host_grub_facts']:
-           print(f"GRUB configuration changed on {node_id}")
-           print(f"Changed fields: {find_differences(baseline, current)}")
-   ```
+   `ansible/playbooks/detect_fact_drift.yml` compares the two most recent snapshots of each host and stores the differences in `fact_changes`; `compare_to_baseline.yml` compares the latest snapshot with an approved baseline set by `set_baseline.yml`.
 
 4. **Trend Analysis:**
    ```sql
    -- Show compliance trend for last month
    SELECT
-       DATE(timestamp) as date,
-       AVG(passing_controls * 100.0 / total_controls) as compliance_pct
+       DATE(evaluation_timestamp) AS date,
+       AVG(compliance_percentage) AS compliance_pct
    FROM compliance_results
-   WHERE node_id = 'server-123'
-     AND timestamp > NOW() - INTERVAL '30 days'
-   GROUP BY DATE(timestamp)
+   WHERE hostname = 'server-123'
+     AND evaluation_timestamp > NOW() - INTERVAL '30 days'
+   GROUP BY DATE(evaluation_timestamp)
    ORDER BY date;
    ```
 
 #### Storage Capacity:
 
-| Duration | Storage Size (100K nodes) | Compressed |
-|----------|---------------------------|------------|
-| 1 day | 5-50 GB | 1-10 GB |
-| 1 week | 35-350 GB | 9-88 GB |
-| 1 month | 150-1500 GB | 38-375 GB |
-| 13 months | 2-20 TB | 0.5-5 TB |
-
-#### Retention Policy Configuration:
-
-```sql
--- Default: 13 months
-SELECT add_retention_policy('compliance_facts', INTERVAL '13 months');
-
--- Can be adjusted:
-SELECT add_retention_policy('compliance_facts', INTERVAL '6 months');  -- Less storage
-SELECT add_retention_policy('compliance_facts', INTERVAL '24 months'); -- More history
-```
+Size depends on the number of hosts, how often facts are collected and how large each snapshot is; this repository records no measured figures. Plan from a sample: collect one host, read the row size with `pg_column_size(facts)`, and multiply by hosts and collections per retention period.
 
 ## Scale and Performance
 
 ### Q: Can this really handle 100,000 nodes?
 
-**A: Yes**, with the distributed architecture:
+**A:** The design scales with the platform underneath it, and no 100,000-node test is recorded in this repository.
 
-| Component | Scale | Performance |
-|-----------|-------|-------------|
-| AAP Towers | 10-20 instances | 5K-10K nodes each |
-| Fact Collection | Parallel execution | 30-60 minutes total |
-| Database | TimescaleDB cluster | Handles 100K+ writes/sec |
-| OPA Validation | 5-10 instance cluster | 500-2000 validations/sec |
-| Report Generation | Async workers | Scales horizontally |
-
-**Total Time for Complete Cycle:**
-- Fact Collection: 30-60 minutes (parallel)
-- Storage: <5 minutes (high-speed writes)
-- Validation: 1-3 minutes (distributed OPA)
-- Report Generation: 2-5 minutes
-- **Total: ~40-70 minutes for 100,000 nodes**
+| Component | How it scales |
+|-----------|---------------|
+| Fact collection | AAP execution nodes and automation mesh; job slicing and forks in the job template |
+| Stored-facts evaluation | `evaluate_stored_facts.yml` evaluates snapshots from the database, so evaluation does not need a connection to the hosts |
+| OPA | Three services by domain; each can run several replicas behind HAProxy through the `replicas` setting of `ansible/roles/aac_opa_containers` |
+| Database | A single PostgreSQL instance as shipped; sizing and high availability are the operator's choice |
 
 ### Q: How do we collect facts from 100,000 nodes efficiently?
 
-**A:** Using distributed collection:
+**A:** Using the scaling features of AAP:
 
-1. **Multiple AAP Instances:**
-   - 10-20 Ansible Automation Platform instances
-   - Each handles 5,000-10,000 nodes
-   - Parallel execution across all towers
+1. **Execution nodes and mesh:**
+   - Place execution nodes close to the managed hosts
+   - Use instance groups to spread jobs across them
 
 2. **Batch Processing:**
-   ```yaml
-   serial: 100  # Process 100 nodes at a time per tower
-   strategy: free  # Don't wait for slow nodes
-   ```
+   - Job slicing on the job template splits one inventory across several jobs
+   - Forks control how many hosts one job works on at a time
 
-3. **Asynchronous Upload:**
-   - Facts streamed to central API as collected
-   - Non-blocking HTTP calls
-   - Fallback to local files if API unavailable
+3. **Store, then evaluate:**
+   - `aac_gather_facts.yml` stores the facts; `evaluate_stored_facts.yml` evaluates them later, against any framework, without returning to the host
 
 4. **Rate Limiting:**
-   - Prevent overwhelming target nodes
-   - Spread collection over time window if needed
+   - Schedule collection in windows so that target hosts and the database are not all busy at once
 
 ## Coverage and Features
 
 ### Q: What's our current CIS coverage?
 
-**A:** 90/338 controls (26.6%)
+**A:** The CIS RHEL 9 policy implements CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0 and evaluates 352 recommendations (measured; see [FRAMEWORK_COVERAGE.md](FRAMEWORK_COVERAGE.md), which is generated from the policy library and lists every framework key). The number in a given report is the recommendations applicable to the selected profile (`level1_server`, `level2_server`, `level1_workstation`, `level2_workstation`).
 
-| Section | Controls | Role | Status |
-|---------|----------|------|--------|
-| 1.4.x | 3 | gather_grub_security | ✓ |
-| 3.5.1.x | 7 | gather_firewalld_detailed | ✓ |
-| 4.1.x | 25 | gather_auditd_facts | ✓ |
-| 5.2.x | 21 | gather_ssh_config | ✓ |
-| 5.3.x/5.4.x | 8 | gather_pam_config | ✓ |
-| 5.5.x/6.2.x | 26 | gather_user_security | ✓ |
+Facts for the assessment are collected by `ansible/tasks/collect_linux_compliance_facts.yml` (used by `ansible/playbooks/cis_rhel9_assessment.yml`). The `aac.host_facts` collection also ships fact-gathering roles by area:
 
-**Roadmap:**
-- Phase 2: +126 controls → 216/338 (63.9%) - 2-3 weeks
-- Phase 3: +44 controls → 260/338 (76.9%) - 2-3 weeks
-- Phase 4: +78 controls → 338/338 (100%) - 1-2 weeks
-- **Total: 6-8 weeks to 100% validation coverage**
+| Role (`collections/ansible_collections/aac/host_facts/roles/`) | Area |
+|------|------|
+| `gather_grub_security` | Boot loader |
+| `gather_firewalld_detailed` | Firewall |
+| `gather_auditd_facts` | Audit daemon |
+| `gather_ssh_config` | SSH server |
+| `gather_pam_config` | PAM and password policy |
+| `gather_user_security` | Users and groups |
+| `gather_filesystem_config` | Partitions and mount options |
+| `gather_logging_config` | rsyslog and journald |
+| `gather_file_permissions` | Critical file permissions |
+| `gather_service_config` | Services |
+| `gather_network_config` | Network parameters |
+
+A recommendation whose fact was not collected is reported as `evidence missing` and counts as a failure; it is never passed silently.
 
 ### Q: How does this compare to Ansible Lockdown?
 
 **A:** We're complementary, not competitive:
 
-| Feature | Our Implementation | Ansible Lockdown |
+| Feature | AAC | Ansible Lockdown |
 |---------|-------------------|------------------|
-| **Purpose** | Validation + Assessment | Remediation + Hardening |
-| **Coverage** | 90/338 (growing to 338) | 338/338 |
-| **Approach** | Fact collection + OPA | Direct system modification |
-| **Risk** | Read-only, safe | Modifies systems |
-| **Multi-Framework** | Yes (CIS, NIST, PCI, SOC2) | CIS only |
-| **Historical Tracking** | Yes (13 months) | No |
+| **Purpose** | Assessment, evidence and history | Remediation + Hardening |
+| **Approach** | Fact gathering + OPA policy decision | Direct system modification |
+| **Risk** | Assessment is read-only | Modifies systems |
+| **Multi-Framework** | Yes (CIS, STIG, NIST, PCI DSS, SOC 2 and the rest of the catalogue) | CIS and STIG baselines, one role per baseline |
+| **Historical Tracking** | Yes (results stored in PostgreSQL) | No |
 | **Best For** | Assessment, verification, monitoring | Initial hardening |
 
 **Recommended Workflow:**
-1. Assess with our tool (baseline)
-2. Remediate with Ansible Lockdown OR our remediation roles (Phase 2)
-3. Verify with our tool (post-remediation check)
-4. Monitor continuously with our tool (detect drift)
+1. Assess with AAC (baseline)
+2. Remediate with Ansible Lockdown or with an approved AAC remediation job
+3. Verify with AAC (post-remediation check)
+4. Monitor continuously with AAC (detect drift)
+
+`ansible/playbooks/ansible_lockdown_audit.yml` also ingests the goss audit results that Ansible Lockdown produces and stores them in `compliance_results`.
 
 ## Remediation
 
 ### Q: Can this fix issues automatically?
 
-**A: Phase 2 (Future)** - Yes, with safety features:
+**A: Yes, as a separate, approved step.** Assessment is read-only; remediation runs only when an operator launches it.
 
-**Current (Phase 1):** Validation only
+**Assessment:**
 - Collect facts
 - Identify violations
 - Generate reports with remediation guidance
 
-**Future (Phase 2):** Targeted remediation
-- Complementary roles: `gather_X` + `remediate_X`
-- Safety features:
-  - **Dry-run mode:** Show what would change
-  - **Backup:** Automatic config backups
-  - **Rollback:** Restore previous state
-  - **Selective:** Fix only specific controls
-  - **Verification:** Re-validate after fixes
-
-**Example Workflow (Phase 2):**
-```yaml
-# Validate → Fix → Verify cycle
-- import_role: gather_grub_security  # Assess
-- uri: ...  # Validate with OPA
-- import_role: remediate_grub_security  # Fix (if violations)
-  vars:
-    dry_run: false
-    violations: "{{ opa_result.violations }}"
-    backup_configs: true
-- import_role: gather_grub_security  # Re-assess
-```
+**Remediation:**
+- `generate_remediation_playbook.yml` builds restore-to-baseline tasks for a host from the difference between its approved baseline and its latest snapshot, and stores them in `remediation_actions`
+- `apply_remediation.yml` applies them, with safety gates:
+  - **Dry-run mode:** `dry_run=true` prints what would change and changes nothing
+  - **Check mode:** the generated tasks can be run with `--check`
+  - **Verification:** facts are collected again afterwards and compared with the baseline
+- Patch remediation follows the lifecycle in [patch_remediation_lifecycle.md](../patch_remediation_lifecycle.md)
 
 ### Q: Can I use Ansible Lockdown with this?
 
-**A: Absolutely!** Recommended hybrid approach:
+**A: Absolutely!** Recommended hybrid approach, as an AAP workflow:
 
-```yaml
-# 1. Assess with our tool
-- import_playbook: collect-cis-facts-with-roles.yml
-
-# 2. Remediate with Ansible Lockdown
-- import_playbook: ansible-lockdown/RHEL9-CIS/site.yml
-  vars:
-    rhel9cis_level: 1
-    rhel9cis_apply_remediation: true
-
-# 3. Verify with our tool
-- import_playbook: collect-cis-facts-with-roles.yml
-
-# 4. Compare results
-- shell: python3 scripts/compliance_reporter.py --compare before.json after.json
-```
+1. Job template "CIS RHEL 9 Assessment" (`cis_rhel9_assessment.yml`) — assess
+2. Your Ansible Lockdown job template (for example the `RHEL9-CIS` role) — remediate
+3. "CIS RHEL 9 Assessment" again — verify
+4. Compare the two results:
+   ```sql
+   SELECT evaluation_timestamp, passed_controls, failed_controls, compliance_percentage
+   FROM compliance_results
+   WHERE hostname = 'server-123' AND framework = 'cis_rhel9'
+   ORDER BY evaluation_timestamp DESC
+   LIMIT 2;
+   ```
 
 ## Reporting
 
 ### Q: What reports are generated?
 
-**A:** Multiple report types for different audiences:
+**A:** Reports are produced by job templates from the stored results; see [COMPLIANCE_REPORTING.md](../operations/COMPLIANCE_REPORTING.md).
 
-1. **Fleet Summary Report (`fleet_summary.html`)**
-   - Executive overview of all 100,000 nodes
-   - Average compliance percentage
-   - Top 20 violations across fleet
-   - Compliance by environment (prod, dev, test)
-   - Prioritized remediation queue
-
-2. **Node Detail Report (`node_<id>_detail.html`)**
-   - Individual node compliance status
-   - All violations with severity
-   - Current vs expected values
-   - Remediation guidance for each control
-   - 30-day compliance trend graph
-
-3. **Remediation Playbook (`remediation_queue.yml`)**
-   - Auto-generated Ansible playbook
-   - Groups nodes by violation for efficiency
-   - Prioritized by severity and impact
-   - Ready to execute (Phase 2)
-
-4. **CSV Export (`violations_export.csv`)**
-   - All violations in spreadsheet format
-   - For analysis in Excel/BI tools
-   - Includes node metadata (environment, datacenter, etc.)
-
-5. **Trend Analysis**
-   - Compliance over time (30 days, 90 days, etc.)
-   - Drift detection
-   - Configuration change history
+1. **Compliance report from the database** — `generate_compliance_report_from_db.yml`, `cis_benchmark_report.yml`
+2. **Findings workbook** — `compliance_findings_workbook.yml` (one row per finding, for review and tracking)
+3. **Trend and drift** — `compliance_trending_report.yml`, `drift_report.yml`
+4. **Remediation and closure** — `remediation_report.yml`, `compliance_closure_report.yml`
+5. **Framework-specific PDF reports** — `nerc_cip_pdf_report.yml`, `ds_pdf_report.yml`
+6. **Machine-readable exports** — `export_oscal_assessment.yml` (OSCAL), `export_sarif_assessment.yml` (SARIF), `export_hdf.yml` (HDF)
+7. **Dashboards** — the Grafana dashboards in `grafana/dashboards/`, deployed by `deploy_grafana_dashboard.yml`
 
 ### Q: Can I customize reports?
 
-**A: Yes!** Reports use Jinja2 templates:
-
-```python
-# Custom report example
-template = env.get_template('custom_report.html')
-html = template.render(
-    your_data=query_results,
-    custom_filters=...,
-    branding=company_logo
-)
-```
+**A: Yes.** The HTML reports are Jinja2 templates in `ansible/templates/` (for example `compliance_report.j2`, `cis_benchmark_report.html.j2`, `consolidated_compliance_report.html.j2`). Copy a template, change it, and point the report playbook at your copy. The data behind every report is in PostgreSQL, so a custom report can also query it directly with the read-only `compliance_reader` role.
 
 ## Integration
 
@@ -295,37 +203,36 @@ html = template.render(
 
 **A: Yes**, multiple integration points:
 
-1. **REST API for Fact Ingestion:**
+1. **OPA Policy API:**
    ```bash
-   curl -X POST https://compliance-api.example.com/v1/facts \
+   curl -X POST http://<opa-host>:8181/v1/data/cis_rhel9/main/compliance_report \
         -H "Content-Type: application/json" \
-        -d @node_facts.json
-   ```
-
-2. **OPA Policy API:**
-   ```bash
-   curl -X POST http://opa-lb:8181/v1/data/cis/rhel9/evaluate \
         -d '{"input": {...facts...}}'
    ```
+   Port 8181 is the security service on a single-host container deployment. Playbooks never carry a literal OPA URL: they set `framework` and include `ansible/tasks/resolve_opa_url.yml`.
 
-3. **Database Queries:**
+2. **Database Queries:**
    ```sql
-   -- Direct SQL access for custom analysis
+   -- Read-only SQL access for custom analysis (role compliance_reader)
    SELECT * FROM compliance_results WHERE ...
    ```
 
-4. **Webhooks (Future):**
-   - Trigger on new violations
-   - Alert on compliance drops
-   - Notify on drift detection
+3. **Event-Driven Ansible:**
+   - The rulebooks in `extensions/eda/rulebooks/` receive webhooks and file or system events and launch assessment job templates
 
-5. **SIEM Integration:**
-   - Export violations to Splunk, ELK, etc.
-   - Security incident correlation
+4. **Results from other tools:**
+   - `ingest_scanner_findings.yml`, `openscap_assess.yml`, `hdf_ingest.yml`, `kubescape_assess.yml` and `trivy_assess_artifact.yml` bring results from integrated products into the same evidence store
+
+5. **SIEM and monitoring:**
+   - SARIF, OSCAL and HDF exports; `notify_nagios_compliance.yml`; `deploy_prometheus_exporter.yml`
 
 6. **Ticketing Systems:**
-   - Auto-create tickets for violations
-   - Jira, ServiceNow integration
+   - `notify_servicenow_violations.yml`, `close_helpdesk_ticket.yml`
+
+7. **AI tooling:**
+   - The OPA-governed MCP server; see [AAP_MCP_CAPABILITIES.md](AAP_MCP_CAPABILITIES.md)
+
+More integrations are listed in [`integrations/README.md`](../../integrations/README.md).
 
 ## Multi-Framework Support
 
@@ -333,38 +240,29 @@ html = template.render(
 
 **A: Yes!** That's a key advantage:
 
-**Collect Facts Once:**
-```bash
-# Single fact collection run
-ansible-playbook collect-cis-facts-with-roles.yml
-```
+**Collect Facts Once:** the job template "AAC - Gather Facts (All Systems)" (`aac_gather_facts.yml`) stores a fact snapshot per host.
 
-**Validate Against Multiple Frameworks:**
+**Validate Against Multiple Frameworks:** the job template "AAC - Evaluate Stored Facts" (`evaluate_stored_facts.yml`) evaluates the stored snapshots against one policy or all of them, without connecting to the hosts again. `generic_framework_assessment.yml` assesses any framework key in the catalogue (`ansible/vars/framework_catalog.yml`).
+
+To evaluate policy files directly during development:
 ```bash
 # CIS RHEL 9
-opa eval --data policies/cis_benchmarks/rhel_9/ --input facts.json
+opa eval -d policies/benchmarks/cis/rhel_9 --input input.json 'data.cis_rhel9.main.compliance_report'
 
-# NIST 800-53 Rev 5
-opa eval --data policies/nist/sp_800_53/ --input facts.json
+# NIST SP 800-53
+opa eval -d policies/frameworks/federal/nist --input input.json 'data.nist_800_53.main.compliance_report'
 
-# PCI-DSS 4.0
-opa eval --data policies/pci_dss/ --input facts.json
+# PCI DSS
+opa eval -d policies/frameworks/financial/pci_dss --input input.json 'data.pci_dss.main.compliance_report'
 
-# SOC2 Type II
-opa eval --data policies/soc2/ --input facts.json
+# SOC 2
+opa eval -d policies/frameworks/management/soc2 --input input.json 'data.soc2.main.compliance_report'
 
-# Custom policies
-opa eval --data policies/corporate/ --input facts.json
+# Corporate policies
+ls policies/frameworks/management/corporate
 ```
 
-**Storage:**
-```sql
--- Facts stored once, validated against many frameworks
-INSERT INTO compliance_facts (node_id, timestamp, framework, facts)
-VALUES ('server-1', NOW(), 'CIS_RHEL9', {...}),
-       ('server-1', NOW(), 'NIST_800_53', {...}),  -- Same facts, different validation
-       ('server-1', NOW(), 'PCI_DSS', {...});
-```
+**Storage:** each evaluation writes its own row in `compliance_results`, with the framework key in the `framework` column, so one snapshot produces one result row per framework it is evaluated against.
 
 ## Getting Started
 
@@ -374,137 +272,96 @@ VALUES ('server-1', NOW(), 'CIS_RHEL9', {...}),
 
 1. **Clone Repository:**
    ```bash
-   git clone https://github.com/ansible-automated-compliance/aac.git
-   cd compliance
+   git clone --recurse-submodules https://github.com/Ansible-Automated-Compliance/aac.git
+   cd aac
    ```
 
-2. **Review Current Roles:**
+2. **Choose an install path:** [`install/README.md`](../../install/README.md) lists them; `install/standard/` is the canonical, profile-driven path and `install/existing-aap/` adds AAC to an AAP you already run.
+
+3. **Review the building blocks:**
    ```bash
-   ls ansible/roles/
-   # gather_grub_security/
-   # gather_firewalld_detailed/
-   # gather_auditd_facts/
-   # gather_ssh_config/
-   # gather_pam_config/
-   # gather_user_security/
+   ls ansible/roles/                                           # shared roles, see ansible/roles/README.md
+   ls collections/ansible_collections/aac/host_facts/roles/    # fact-gathering roles
    ```
 
-3. **Create Inventory:**
-   ```ini
-   # inventory/production
-   [rhel9_servers]
-   server-1.example.com
-   server-2.example.com
-   ...
+4. **Add your hosts to an AAP inventory** and attach a machine credential.
+
+5. **Launch the assessment job template** ("CIS RHEL 9 Assessment") from the AAP UI or API. Assessments run as job templates, not as `ansible-playbook` from a shell.
+
+6. **Review the result:**
+   ```sql
+   SELECT hostname, framework, compliance_percentage, failed_controls, evaluation_timestamp
+   FROM compliance_results
+   ORDER BY evaluation_timestamp DESC
+   LIMIT 10;
    ```
 
-4. **Run Fact Collection:**
-   ```bash
-   ansible-playbook -i inventory/production \
-                    facts-repo/collect-cis-facts-with-roles.yml
-   ```
-
-5. **Review Output:**
-   ```bash
-   cat /root/facts-repo/collected/rhel9/server-1_cis_facts_2025-10-15.json
-   cat /root/facts-repo/reports/server-1_report_2025-10-15.txt
-   ```
-
-6. **Validate with OPA (when policies ready):**
-   ```bash
-   opa eval --data policies/ --input facts.json 'data.cis.rhel9.violations'
-   ```
+7. **Verify the install** with the job template that runs `ansible/playbooks/verify_install.yml`.
 
 ### Q: What infrastructure do I need?
 
 **A:** Depends on scale:
 
 **Small (1-100 nodes):**
-- 1 AAP instance (or standalone Ansible)
+- 1 AAP instance
 - PostgreSQL database (single instance)
-- OPA standalone
-- Total: ~3 servers
+- The three OPA containers on one host
+- `scripts/check_requirements.sh` checks the controller host: it fails below 4 vCPUs, 8 GB RAM or 40 GB free disk
 
 **Medium (100-10,000 nodes):**
-- 2-5 AAP instances
-- PostgreSQL cluster (primary + replica)
-- OPA cluster (3 instances)
-- API servers (2-3 load balanced)
-- Total: ~10-15 servers
+- AAP with execution nodes
+- PostgreSQL with a replica
+- OPA replicas behind HAProxy (`replicas` in `aac_opa_containers`)
 
 **Large (10,000-100,000 nodes):**
-- 10-20 AAP instances
-- PostgreSQL/TimescaleDB cluster (3-5 nodes)
-- OPA cluster (5-10 instances)
-- API servers (5-10 instances)
-- Message queue (RabbitMQ/Kafka)
-- Object storage (S3/MinIO)
-- Total: ~30-50 servers
+- AAP with automation mesh and several instance groups
+- A PostgreSQL deployment sized and made highly available by the operator
+- More OPA replicas per service
 
 ## Next Steps
 
 ### Q: What's the immediate priority?
 
-**A:** Complete Phase 1 validation roles:
-
-**Current Status:** 90/338 controls (26.6%)
-
-**Next Priorities:**
-1. **gather_filesystem_config** (50 controls) - Partitions, mount options
-2. **gather_logging_config** (17 controls) - rsyslog, journald
-3. **gather_file_permissions** (9 controls) - Critical file permissions
-4. **gather_service_config** (30 controls) - Unnecessary services
-5. **gather_network_config** (20 controls) - Network parameters
-
-**Timeline:** 2-3 weeks to reach 216/338 (63.9%)
+**A:** Planned work is tracked in the roadmap section of [`README.md`](../../README.md) and in `CHANGELOG.md` under *Unreleased*. For CIS, the measured state per framework is [FRAMEWORK_COVERAGE.md](FRAMEWORK_COVERAGE.md), and the known gaps are listed in `ansible/vars/framework_coverage_known_gaps.yml`.
 
 ### Q: Where can I learn more?
 
 **A:** Documentation:
 
-- **README.md** - Project overview
-- **CIS_TECHNICAL_COMPONENTS.md** - All 278 controls breakdown
-- **COVERAGE_COMPARISON.md** - vs Ansible Lockdown analysis
-- **VALIDATION_STRATEGY.md** - Our 3-phase approach
-- **ENTERPRISE_ARCHITECTURE.md** - 100K node design
-- **ansible/roles/README.md** - Role development guide
-- **collections/ansible_collections/aac/cis_facts/roles/*/README.md** - Individual collector role docs
+- [`README.md`](../../README.md) - Project overview
+- [`docs/README.md`](../README.md) - Index of the documentation
+- [cis_rhel9_data_flow.md](../architecture/cis_rhel9_data_flow.md) - How a CIS RHEL 9 assessment flows from facts to evidence
+- [DATABASE_ARCHITECTURE.md](../architecture/DATABASE_ARCHITECTURE.md) - The data model
+- [FRAMEWORK_COVERAGE.md](FRAMEWORK_COVERAGE.md) - Measured coverage per framework
+- [`ansible/roles/README.md`](../../ansible/roles/README.md) - Role guide
+- `collections/ansible_collections/aac/host_facts/roles/*/README.md` - Individual collector role docs
 
 **Contact:**
-- GitHub Issues: https://github.com/ansible-automated-compliance/aac/issues
-- Project Repository: https://github.com/ansible-automated-compliance/aac
+- GitHub Issues: https://github.com/Ansible-Automated-Compliance/aac/issues
+- Project Repository: https://github.com/Ansible-Automated-Compliance/aac
+
+AAC is a community open-source project. It is not a Red Hat product and is not supported by Red Hat.
 
 ## Common Issues
 
 ### Q: What if fact collection fails on some nodes?
 
-**A:** Built-in resilience:
+**A:** A host that cannot be reached fails in the job and the other hosts continue, as in any Ansible run. What matters for compliance is that a missing fact is never read as a pass:
 
-1. **Non-blocking Execution:**
-   ```yaml
-   ignore_errors: yes  # Continue even if some nodes fail
-   ```
+1. **Fail closed:** a recommendation whose fact was not collected is reported as `evidence missing` and counts as a failure. A missing or empty report fails the job instead of storing an empty result.
 
-2. **Retry Logic:**
-   ```yaml
-   retries: 3
-   delay: 5
-   ```
+2. **See what was missing:** the CIS RHEL 9 report lists `missing_inputs`, `sections_not_assessed` and `assessment_coverage_percentage`.
 
-3. **Fallback Storage:**
-   - If API unavailable, write to local files
-   - Batch upload later
+3. **Monitoring:**
+   - `aac_assert_fresh_results.yml` fails when stored results are older than expected
+   - `aac_daily_health_check.yml` checks the services when it is scheduled
 
-4. **Monitoring:**
+4. **Find hosts without a recent result:**
    ```sql
-   -- Track collection success rate
-   SELECT
-       collection_id,
-       target_nodes,
-       successful_nodes,
-       failed_nodes,
-       (successful_nodes * 100.0 / target_nodes) as success_rate
-   FROM collection_jobs;
+   SELECT hostname, MAX(evaluation_timestamp) AS last_result
+   FROM compliance_results
+   GROUP BY hostname
+   HAVING MAX(evaluation_timestamp) < NOW() - INTERVAL '2 days';
    ```
 
 ### Q: What about nodes behind firewalls?
@@ -512,36 +369,31 @@ VALUES ('server-1', NOW(), 'CIS_RHEL9', {...}),
 **A:** AAP supports various connection methods:
 
 - **SSH through jump hosts**
-- **WinRM for Windows nodes** (future)
-- **Agent-based collection** (future consideration)
-- **Pull mode** (future consideration)
+- **Execution nodes and hop nodes (automation mesh)** placed inside the segment; see [AAP_EXECUTION_NODES_AND_MESH.md](../architecture/AAP_EXECUTION_NODES_AND_MESH.md)
+- **WinRM for Windows nodes** (for example `cis_windows_server_2022_assessment.yml`)
+- **API-based fact gathering** for network devices, cloud accounts and SaaS tenants through the facts and info modules of their Ansible collections
 
 ### Q: How do I secure the compliance database?
 
 **A:** Security best practices:
 
 1. **Network Security:**
-   - VPN or private network
+   - Private network; no inbound rule for the database port from outside
    - Firewall rules restricting access
    - TLS/SSL for all connections
 
 2. **Database Security:**
-   - Strong passwords
-   - Role-based access control (RBAC)
-   - Read-only access for reports
+   - Passwords from an AAP credential or an encrypted vault, never in a playbook or on a command line
+   - Separate roles: `compliance_writer` (INSERT and SELECT only) for assessment jobs and `compliance_reader` (read-only) for dashboards and reports
+   - Append-only triggers on `compliance_results` and `compliance_certifications` ([EVIDENCE_IMMUTABILITY.md](../EVIDENCE_IMMUTABILITY.md))
    - Audit logging enabled
 
-3. **API Security:**
-   - API keys or OAuth2
-   - Rate limiting
-   - IP whitelisting
-
-4. **Data Protection:**
+3. **Data Protection:**
    - Encryption at rest
    - Encryption in transit
-   - Regular backups
+   - Regular backups (`backup_compliance_db.yml`, `restore_compliance_db.yml`)
 
-5. **Compliance:**
+4. **Compliance:**
    - Facts may contain sensitive data
    - PII/PHI considerations
    - Data retention policies

@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx3, HOST:8181x2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** The November 2025 design for a six-step AAP workflow (collect facts, store facts, evaluate, store results, HTML report, notify) writing to a `compliance_automation` database with `systems`, `system_facts` and `compliance_assessments` tables. It stopped being current when assessments began storing evidence themselves through the role `aac_store_results` into the `compliance` database (`compliance_results`, `compliance_certifications`); the schema it describes is not created by `ansible/roles/aac_compliance_db`, and two of its six playbooks (`generate_html_report.yml`, `send_compliance_notifications.yml`) were never added (checked 2026-12-15).
+> Current replacement: [AAP + OPA Integration Guide](../integration/AAP_OPA_INTEGRATION_GUIDE.md).
 
 # AAP Workflow Template Setup Guide
 ## Ansible Automated Compliance (AAC) - PostgreSQL Integration
@@ -499,7 +497,7 @@ awx workflow_job launch \
   --extra_vars '{"target_hostname": "test-server-01"}'
 
 # Via API
-curl -X POST https://aap-controller.local/api/controller/v2/workflow_job_templates/10/launch/ \
+curl -X POST https://<controller-host>/api/controller/v2/workflow_job_templates/10/launch/ \
   -H "Authorization: Bearer $AAP_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"extra_vars": {"target_hostname": "test-server-01"}}'

@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: AAP-2.5/2.6x15.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A generic 12-week project plan (October 2025) for rolling out weekly CIS benchmark evaluation on AAP 2.6 at a 20,000-system scale: milestones, staffing and budget estimates. It stopped being current when the product shipped: it is a dated plan, not a description of the repository, and names no file in it (AAP 2.6+ is supported and 2.7 is the reference, `install/README.md`).
+> Current replacement: [install/README.md](../../install/README.md) for installing, [CIS_ASSESSMENT_QUICKSTART.md](../frameworks/CIS_ASSESSMENT_QUICKSTART.md) for running a CIS assessment.
 
 # CIS Benchmark Evaluation Implementation Timeline for AAP 2.6
 

@@ -1,16 +1,9 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx6, AAP-2.5/2.6x4, HOST:8181x3.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 > [!NOTE]
-> **2026-10-17:** `ansible/compliance-automation-playbook.yml` and the framework roles it imported
-> (`compliance_base`, `iso27001_compliance`, `pci_dss_compliance`, `soc2_compliance`) were removed
-> from the tree; nothing called them. Assessments run from `ansible/playbooks/` (for example
-> `cis_rhel9_assessment.yml`) through AAP job templates.
+> **Not re-verified (2026-12-15):** the AAP user-interface navigation ("Access EDA Controller", "EDA Project Setup in AAP", "Notification Configuration", "Check Activation Status"), the behaviour of a running activation in "Testing EDA Integration", and the log command in "View EDA Logs" — these depend on a running AAP and cannot be checked from this repository. Everything else was checked against the tree on that date.
 
 # Event Driven Ansible + OPA Integration Guide
+
+**Last reviewed:** 2026-12-15
 
 ## Overview
 
@@ -25,56 +18,35 @@ Environmental Changes → EDA Controller → Rulebooks → Job Templates → OPA
 ### Key Components
 
 1. **Event Sources**: Monitor for changes in infrastructure
-2. **EDA Rulebooks**: Define conditions that trigger compliance revalidation
-3. **AAP Job Templates**: Execute compliance assessment playbooks
+2. **EDA Rulebooks**: Define conditions that trigger compliance revalidation (`extensions/eda/rulebooks/`)
+3. **AAP Job Templates**: Execute compliance assessment playbooks (`ansible/playbooks/`)
 4. **OPA Policies**: Validate compliance against frameworks (CIS, FISMA, NERC-CIP, etc.)
 5. **Notification System**: Alert on compliance drift
 
-## EDA Installation (AAP 2.6)
+EDA does not evaluate compliance. A rulebook launches a job template by name; the playbook behind that template collects facts, queries OPA and stores the result. See the [AAP + OPA Integration Guide](AAP_OPA_INTEGRATION_GUIDE.md).
+
+## EDA Installation (AAP 2.6 and later)
 
 ### Prerequisites
 
-- AAP 2.6 with Automation Controller already installed
-- Access to AAP installer bundle
-- Root/sudo access on AAP server
+- AAP 2.6 or later with Automation Controller already installed
+- The Event-Driven Ansible component of that AAP installation
+- An AAP account that may create EDA projects, credentials and rulebook activations
 
 ### Install EDA Controller
 
-```bash
-# On AAP 2.6 server at AAP_HOST
+On AAP 2.6 and later the Event-Driven Ansible controller is a component of the containerized or OpenShift operator installation. There is no separate EDA installer step, and the older approach (an `[automationedacontroller]` inventory block and `setup.sh -e eda_install=true`) does not apply. `scripts/install_eda.sh` is kept only to say so; it installs nothing.
 
-# 1. Extract AAP installer if not already
-cd /opt
-tar xvf ansible-automation-platform-setup-bundle-2.6-*.tar.gz
-cd ansible-automation-platform-setup-bundle-2.6-*
+AAC's EDA content is configured on the running AAP:
 
-# 2. Update inventory file to include EDA
-vi inventory
-
-# Add EDA configuration:
-[automationedacontroller]
-aap-eda.example.com ansible_connection=local
-
-[automationedacontroller:vars]
-automationedacontroller_admin_password="{{ vault_eda_admin_password }}"  # Required: set via Ansible Vault
-automationedacontroller_pg_host='aap-controller.example.com'
-automationedacontroller_pg_port=5432
-automationedacontroller_pg_database='awx'
-automationedacontroller_pg_username='awx'
-automationedacontroller_pg_password="{{ vault_eda_pg_password }}"  # Required: set via Ansible Vault
-
-# 3. Run containerized installer with EDA enabled
-ansible-playbook -i inventory-growth \
-  collections/ansible_collections/ansible/containerized_installer/playbooks/install.yml \
-  -e eda_install=true
-
-# 4. Verify installation
-systemctl status automation-eda-controller
-```
+- Rulebooks: `extensions/eda/rulebooks/`
+- EDA project and a first activation: `ansible/playbooks/setup_eda_drift_detection.yml`
+- Config as code for an existing AAP: `install/existing-aap/extended/playbooks/bootstrap_eda.yml`
+- After a rulebook change: sync the EDA project, then **restart** the activation. A sync alone does not refresh a running rulebook.
 
 ### Access EDA Controller
 
-- **URL**: `https://AAP_HOST` (integrated with AAP UI)
+- **URL**: `https://<controller-host>` (integrated with AAP UI)
 - **Navigation**: Automation Decisions → Event Driven Ansible
 - **Login**: Same credentials as Automation Controller
 
@@ -92,9 +64,11 @@ Detect configuration file changes that require compliance revalidation.
 - `/etc/firewalld/` - Firewall rule changes
 - Application config files
 
+A rulebook activation runs in its own container or pod and has no access to a managed node's file system. `compliance_drift_detection.yml` therefore receives file-change events over a webhook, posted by a small watcher on each host (or a journald-to-webhook bridge). `authorized_keys_drift.yml` and `compliance_oracle_events.yml` use the `ansible.eda.file_watch` source and only see paths that are visible to the activation.
+
 ### 2. System Log Monitoring (journald/syslog)
 
-Monitor system logs for security-relevant events.
+Monitor system logs for security-relevant events (`compliance_system_events.yml`).
 
 **Events to Monitor:**
 - Package installation/removal
@@ -106,7 +80,7 @@ Monitor system logs for security-relevant events.
 
 ### 3. Webhook Events
 
-Receive events from external systems.
+Receive events from external systems (`compliance_webhook_events.yml`).
 
 **Event Sources:**
 - CI/CD pipeline deployments
@@ -117,15 +91,15 @@ Receive events from external systems.
 
 ### 4. Oracle Database Events
 
-Monitor Oracle database for configuration changes.
+Monitor Oracle database for configuration changes (`compliance_oracle_events.yml`).
 
 **Events to Monitor:**
-- Database parameter changes (`ALTER SYSTEM`)
-- User account creation/modification
-- Privilege grants/revokes
-- Listener configuration changes
-- Audit settings changes
-- Password policy changes
+- Listener and network encryption configuration changes (`listener.ora`, `sqlnet.ora`)
+- Password file changes
+- Init parameter file changes
+- Audit trail activity
+
+`ansible.eda.file_watch` reports file events, not log content. To act on statements such as `ALTER SYSTEM` or `GRANT`, route the Oracle audit log through a log aggregator to the webhook rulebook.
 
 ### 5. Ansible Facts Changes
 
@@ -138,337 +112,260 @@ Periodic fact collection to detect drift.
 - User account changes
 - File permission changes
 
-## EDA Rulebook Examples
+Hourly and daily assessments are AAP schedules on the job templates, not rulebooks. `compliance_scheduled_drift.yml` covers only a 30-minute check of the `critical_infrastructure` group.
 
-### Rulebook 1: File System Change Detection
+## EDA Rulebooks
 
-**File**: `eda/rulebooks/compliance_file_monitoring.yml`
+The rulebooks ship in `extensions/eda/rulebooks/`. EDA finds them by bare file name in that directory, so do not move them. [`extensions/eda/rulebooks/README.md`](../../extensions/eda/rulebooks/README.md) classifies every rulebook.
+
+| Rulebook | Source | Launches |
+|---|---|---|
+| `compliance_drift_detection.yml` | `ansible.eda.webhook`, port 5004 | `CIS RHEL 9 Assessment` |
+| `compliance_system_events.yml` | `ansible.eda.journald` | `CIS RHEL 9 Assessment` |
+| `compliance_webhook_events.yml` | `ansible.eda.webhook`, port 5000 | `CIS RHEL 9 Assessment`, `AAC - Load OPA Policies`, `AAC - NERC CIP Compliance Report`, `AAC - CAF Assessment and Store` |
+| `compliance_scheduled_drift.yml` | `ansible.eda.tick`, every 30 minutes | `AAC - NERC CIP Compliance Report`, `CIS RHEL 9 Assessment` |
+| `compliance_oracle_events.yml` | `ansible.eda.file_watch` | `CIS Oracle 19c Assessment` |
+| `authorized_keys_drift.yml` | `ansible.eda.file_watch` | `CIS RHEL 9 Assessment` |
+| `nerc_cip_events.yml` | `ansible.eda.webhook`, port 5005 | `AAC - NERC CIP Compliance Report` |
+
+Two of these names need care (`extensions/eda/rulebooks/known_unseeded.yml`):
+
+- `CIS Oracle 19c Assessment` has no playbook or seeder in this repository. `compliance_oracle_events.yml` is not ready to activate until one exists. The Oracle Database 19c STIG assessment (`ansible/playbooks/stig_oracle_database_19c_assessment.yml`) is a different template.
+- `AAC - CAF Assessment and Store` is defined in the separate aac-demos repository and resolves only where that content is installed.
+
+### Rulebook 1: Configuration Drift Detection
+
+**File**: `extensions/eda/rulebooks/compliance_drift_detection.yml`
+
+A watcher on the managed node posts the changed path:
+
+```
+POST http://<eda-host>:5004/   Content-Type: application/json
+{"path": "/etc/ssh/sshd_config", "change_type": "modified", "meta": {"host": "<hostname>"}}
+```
 
 ```yaml
 ---
-- name: Compliance File System Monitoring
+- name: Compliance Drift Detection
   hosts: all
   sources:
-    - name: Monitor security configuration files
-      ansible.eda.file:
-        path:
-          - /etc/security/
-          - /etc/ssh/sshd_config
-          - /etc/audit/auditd.conf
-          - /etc/pam.d/
-          - /etc/firewalld/
-        recursive: true
-        ignore_regexes:
-          - ".*\\.swp$"
-          - ".*~$"
+    - name: drift_webhook
+      ansible.eda.webhook:
+        host: 0.0.0.0
+        port: 5004
 
   rules:
-    - name: SSH configuration changed
-      condition: event.path is match("/etc/ssh/sshd_config")
+    - name: SSH Configuration Drift Detected
+      condition: event.payload.path is search("/etc/ssh/")
+      throttle:
+        once_within: 5 minutes
+        group_by_attributes:
+          - event.payload.path
       action:
         run_job_template:
-          name: "CIS RHEL 9 Compliance Validation"
-          organization: "Default"
+          name: "CIS RHEL 9 Assessment"
+          organization: Default
           job_args:
+            limit: "{{ event.payload.meta.host | default('localhost') }}"
             extra_vars:
-              compliance_trigger: "ssh_config_change"
-              changed_file: "{{ event.path }}"
-              change_type: "{{ event.type }}"
-
-    - name: Security configuration changed
-      condition: event.path is match("/etc/security/.*")
-      action:
-        run_job_template:
-          name: "CIS RHEL 9 Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "security_config_change"
-              changed_file: "{{ event.path }}"
-
-    - name: Firewall configuration changed
-      condition: event.path is match("/etc/firewalld/.*")
-      action:
-        run_job_template:
-          name: "CIS RHEL 9 Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "firewall_change"
-              changed_file: "{{ event.path }}"
-
-    - name: Audit configuration changed
-      condition: event.path is match("/etc/audit/.*")
-      action:
-        run_job_template:
-          name: "CIS RHEL 9 Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "audit_config_change"
-              changed_file: "{{ event.path }}"
+              drift_trigger: ssh_config
+              changed_file: "{{ event.payload.path }}"
+              change_type: "{{ event.payload.change_type | default('modified') }}"
+              priority: critical
 ```
+
+The shipped file has further rules of the same shape for PAM and `/etc/security/`, audit, firewall, kernel parameters, SELinux, cron, account files and sudoers.
 
 ### Rulebook 2: System Event Monitoring
 
-**File**: `eda/rulebooks/compliance_system_events.yml`
+**File**: `extensions/eda/rulebooks/compliance_system_events.yml`
 
 ```yaml
 ---
 - name: Compliance System Event Monitoring
   hosts: all
   sources:
-    - name: Monitor systemd journal
+    - name: journald_monitor
       ansible.eda.journald:
         match:
           - "systemd"
           - "sshd"
           - "auditd"
           - "firewalld"
+          - "sudo"
+          - "su"
 
   rules:
-    - name: Package installed or removed
+    - name: Package Installed or Removed
       condition: >
         event.MESSAGE is match(".*installed.*|.*removed.*|.*upgraded.*") and
-        event._SYSTEMD_UNIT == "packagekit.service"
+        event._SYSTEMD_UNIT is match("packagekit\\.service|dnf\\.service|yum\\.service")
+      throttle:
+        once_within: 15 minutes
+        group_by_attributes:
+          - event.meta.host
       action:
         run_job_template:
-          name: "CIS RHEL 9 Compliance Validation"
-          organization: "Default"
+          name: "CIS RHEL 9 Assessment"
+          organization: Default
           job_args:
+            limit: "{{ event.meta.host }}"
             extra_vars:
-              compliance_trigger: "package_change"
+              compliance_trigger: package_change
               event_message: "{{ event.MESSAGE }}"
+              priority: critical
 
-    - name: Service state changed
+    - name: Critical Service State Changed
       condition: >
-        event._SYSTEMD_UNIT is defined and
-        (event.MESSAGE is match(".*Started.*|.*Stopped.*"))
+        event._SYSTEMD_UNIT is match("sshd\\.service|auditd\\.service|firewalld\\.service") and
+        event.MESSAGE is match(".*Started.*|.*Stopped.*|.*Failed.*")
+      throttle:
+        once_within: 5 minutes
+        group_by_attributes:
+          - event.meta.host
+          - event._SYSTEMD_UNIT
       action:
         run_job_template:
-          name: "CIS RHEL 9 Compliance Validation"
-          organization: "Default"
+          name: "CIS RHEL 9 Assessment"
+          organization: Default
           job_args:
+            limit: "{{ event.meta.host }}"
             extra_vars:
-              compliance_trigger: "service_state_change"
+              compliance_trigger: critical_service_change
               service_unit: "{{ event._SYSTEMD_UNIT }}"
               event_message: "{{ event.MESSAGE }}"
-
-    - name: User account modification
-      condition: >
-        event.MESSAGE is match(".*useradd.*|.*usermod.*|.*userdel.*")
-      action:
-        run_job_template:
-          name: "CIS RHEL 9 Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "user_account_change"
-              event_message: "{{ event.MESSAGE }}"
+              priority: critical
 ```
+
+The shipped file also has rules for user account changes, sudo, SSH authentication and audit daemon events.
 
 ### Rulebook 3: Oracle Database Event Monitoring
 
-**File**: `eda/rulebooks/compliance_oracle_events.yml`
+**File**: `extensions/eda/rulebooks/compliance_oracle_events.yml`
 
-```yaml
----
-- name: Oracle Database Compliance Monitoring
-  hosts: oracle_servers
-  sources:
-    - name: Monitor Oracle alert log
-      ansible.eda.file:
-        path: /u01/app/oracle/diag/rdbms/*/*/trace/alert_*.log
-
-  rules:
-    - name: Database parameter changed
-      condition: event.message is match(".*ALTER SYSTEM.*")
-      action:
-        run_job_template:
-          name: "CIS Oracle 19c Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "oracle_parameter_change"
-              alert_message: "{{ event.message }}"
-
-    - name: User account created or modified
-      condition: >
-        event.message is match(".*CREATE USER.*|.*ALTER USER.*|.*GRANT.*|.*REVOKE.*")
-      action:
-        run_job_template:
-          name: "CIS Oracle 19c Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "oracle_user_change"
-              alert_message: "{{ event.message }}"
-
-    - name: Audit settings changed
-      condition: event.message is match(".*AUDIT.*")
-      action:
-        run_job_template:
-          name: "CIS Oracle 19c Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "oracle_audit_change"
-              alert_message: "{{ event.message }}"
-```
+It watches the Oracle network configuration, password file and parameter files with `ansible.eda.file_watch` on the `oracle_servers` group and launches `CIS Oracle 19c Assessment`. That template is not provided here (see above).
 
 ### Rulebook 4: Webhook-Based Change Detection
 
-**File**: `eda/rulebooks/compliance_webhook_events.yml`
+**File**: `extensions/eda/rulebooks/compliance_webhook_events.yml`
 
 ```yaml
 ---
 - name: Webhook-Based Compliance Triggers
   hosts: localhost
   sources:
-    - name: Listen for infrastructure changes
+    - name: webhook_listener
       ansible.eda.webhook:
         host: 0.0.0.0
         port: 5000
 
   rules:
-    - name: Infrastructure code deployment
-      condition: event.payload.event_type == "deployment"
+    - name: Policy Repository Updated — Reload OPA
+      condition: >
+        event.payload.event_type == "policy_repo_push" and
+        event.payload.branch == "main"
+      throttle:
+        once_within: 2 minutes
+        group_by_attributes: []
       action:
         run_job_template:
-          name: "Multi-Framework Compliance Validation"
-          organization: "Default"
+          name: "AAC - Load OPA Policies"
+          organization: Default
           job_args:
             extra_vars:
-              compliance_trigger: "iac_deployment"
-              deployment_id: "{{ event.payload.deployment_id }}"
-              affected_hosts: "{{ event.payload.hosts }}"
-
-    - name: Cloud resource created
-      condition: event.payload.event_type == "cloud_resource_created"
-      action:
-        run_job_template:
-          name: "CIS Cloud Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "cloud_resource_change"
-              resource_type: "{{ event.payload.resource_type }}"
-              resource_id: "{{ event.payload.resource_id }}"
-
-    - name: Security scan completed
-      condition: event.payload.event_type == "security_scan_complete"
-      action:
-        run_job_template:
-          name: "Multi-Framework Compliance Validation"
-          organization: "Default"
-          job_args:
-            extra_vars:
-              compliance_trigger: "security_scan"
-              scan_results: "{{ event.payload.scan_url }}"
+              compliance_trigger: policy_repo_push
+              commit_sha: "{{ event.payload.commit_sha | default('unknown') }}"
+              pushed_by: "{{ event.payload.pusher | default('unknown') }}"
 ```
+
+Other `event_type` values the shipped file handles: `compliance_drift`, `deployment`, `config_drift`, `manual_check`, and rules for a critical vulnerability, a security scan with findings, and incident response. Each launches `CIS RHEL 9 Assessment`, except the critical-infrastructure incident rule (`AAC - NERC CIP Compliance Report`) and the NCSC CAF drift rule (`AAC - CAF Assessment and Store`).
 
 ### Rulebook 5: Scheduled Drift Detection
 
-**File**: `eda/rulebooks/compliance_scheduled_drift.yml`
+**File**: `extensions/eda/rulebooks/compliance_scheduled_drift.yml`
 
 ```yaml
 ---
-- name: Scheduled Compliance Drift Detection
-  hosts: all
+- name: Critical Infrastructure Continuous Compliance Check
+  hosts: critical_infrastructure
   sources:
-    - name: Hourly drift check
-      ansible.eda.range:
-        limit: 1000000  # Run indefinitely
-        delay: 3600     # Every hour
+    - name: tick_30min
+      ansible.eda.tick:
+        interval: 1800  # 30 minutes
 
   rules:
-    - name: Trigger compliance validation
-      condition: event.i is defined
+    - name: NERC-CIP Continuous Compliance Check
+      condition: event.tick is defined
+      throttle:
+        once_within: 25 minutes  # Prevent overlap if job runs long
       action:
         run_job_template:
-          name: "Multi-Framework Compliance Validation"
-          organization: "Default"
+          name: "AAC - NERC CIP Compliance Report"
+          organization: Default
           job_args:
             extra_vars:
-              compliance_trigger: "scheduled_drift_check"
-              check_iteration: "{{ event.i }}"
+              compliance_trigger: scheduled_critical_tick
+              priority: high
 ```
 
 ## AAP Job Template Configuration
 
-### Create Compliance Validation Job Templates
+### Job templates the rulebooks launch
 
-These job templates will be triggered by EDA rulebooks.
+A rulebook launches a template **by name**. A template that was renamed or never created makes the rule a silent no-op: the event fires, nothing runs and nothing reports an error. `scripts/check_eda_template_refs.py` (CI) checks that every name a rulebook dispatches appears elsewhere in the repository; create the templates on your controller under exactly these names.
 
-#### 1. CIS RHEL 9 Compliance Validation
-
-```yaml
-Name: CIS RHEL 9 Compliance Validation
-Job Type: Run
-Inventory: Linux Servers
-Project: Compliance Automation
-Playbook: ansible/compliance-automation-playbook.yml
-Credentials: SSH Credentials
-Extra Variables:
-  run_cis_rhel9: true
-  opa_server: "http://AAP_HOST:8181"
-  generate_report: true
-  notification_enabled: true
-Options:
-  - Enable Fact Storage
-  - Enable Webhook
-```
-
-#### 2. CIS Oracle 19c Compliance Validation
+#### 1. CIS RHEL 9 Assessment
 
 ```yaml
-Name: CIS Oracle 19c Compliance Validation
+Name: CIS RHEL 9 Assessment
 Job Type: Run
-Inventory: Oracle Databases
+Inventory: Compliance Infrastructure
 Project: Compliance Automation
-Playbook: ansible/oracle-compliance-playbook.yml
-Credentials: Oracle SSH Credentials
-Extra Variables:
-  run_cis_oracle: true
-  opa_server: "http://AAP_HOST:8181"
-  generate_report: true
+Playbook: ansible/playbooks/cis_rhel9_assessment.yml
+Execution Environment: AAC Compliance EE
+Credentials: Compliance SSH Credential, Ansible Vault
 Options:
-  - Enable Fact Storage
+  - Privilege Escalation
+  - Prompt on launch: Limit, Variables
 ```
 
-#### 3. Multi-Framework Compliance Validation
+The rulebooks pass `limit` and `extra_vars` (for example `compliance_trigger`), so the template must prompt for both on launch. The OPA address is not a template variable: the playbook reads `opa_security_url` from the environment profile.
+
+Other parts of the repository use different names for a template on the same playbook (`CIS RHEL 9 Compliance Assessment` in `ansible/playbooks/seed_cis_compliance_workflow.yml`, `AAC_CIS_RHEL9_Assessment` in `install/existing-aap/extended/`). The rulebooks find only `CIS RHEL 9 Assessment`.
+
+#### 2. AAC - NERC CIP Compliance Report
 
 ```yaml
-Name: Multi-Framework Compliance Validation
+Name: AAC - NERC CIP Compliance Report
 Job Type: Run
-Inventory: All Servers
 Project: Compliance Automation
-Playbook: ansible/compliance-automation-playbook.yml
-Credentials: Multiple Credentials
-Extra Variables:
-  run_fisma: true
-  run_nerc_cip: true
-  run_soc2: true
-  opa_server: "http://AAP_HOST:8181"
-  consolidated_report: true
-Options:
-  - Enable Fact Storage
+Playbook: ansible/playbooks/nerc_cip_compliance_report.yml
 ```
+
+#### 3. AAC - Load OPA Policies
+
+```yaml
+Name: AAC - Load OPA Policies
+Job Type: Run
+Project: Compliance Automation
+Playbook: ansible/playbooks/load_opa_policies.yml
+```
+
+`scripts/configure_aap.sh` creates this template.
 
 ## EDA Project Setup in AAP
+
+`ansible/playbooks/setup_eda_drift_detection.yml` does the two steps below through the EDA API (`/api/eda/v1/`): it creates the project `AAC Compliance Automation` and an activation `Compliance Drift Detection`, and prints the manual steps when the activation cannot be completed.
 
 ### 1. Create EDA Project
 
 ```bash
 # In AAP UI: Automation Decisions → Projects
 
-Name: Compliance EDA Rules
+Name: AAC Compliance Automation
 SCM Type: Git
-SCM URL: https://github.com/ansible-automated-compliance/aac.git
+SCM URL: https://github.com/ansible-automated-compliance/aac.git   # or your fork or mirror
 SCM Branch: main
-Options:
-  - Update Revision on Launch
-  - Clean
 ```
 
 ### 2. Create EDA Rulebook Activations
@@ -476,9 +373,9 @@ Options:
 ```bash
 # In AAP UI: Automation Decisions → Rulebook Activations
 
-Name: File System Compliance Monitoring
-Project: Compliance EDA Rules
-Rulebook: eda/rulebooks/compliance_file_monitoring.yml
+Name: Compliance Drift Detection
+Project: AAC Compliance Automation
+Rulebook: compliance_drift_detection.yml
 Decision Environment: Default Decision Environment
 Restart Policy: on-failure
 Enabled: Yes
@@ -486,17 +383,8 @@ Enabled: Yes
 ---
 
 Name: System Event Compliance Monitoring
-Project: Compliance EDA Rules
-Rulebook: eda/rulebooks/compliance_system_events.yml
-Decision Environment: Default Decision Environment
-Restart Policy: on-failure
-Enabled: Yes
-
----
-
-Name: Oracle Database Compliance Monitoring
-Project: Compliance EDA Rules
-Rulebook: eda/rulebooks/compliance_oracle_events.yml
+Project: AAC Compliance Automation
+Rulebook: compliance_system_events.yml
 Decision Environment: Default Decision Environment
 Restart Policy: on-failure
 Enabled: Yes
@@ -504,12 +392,14 @@ Enabled: Yes
 ---
 
 Name: Webhook Compliance Triggers
-Project: Compliance EDA Rules
-Rulebook: eda/rulebooks/compliance_webhook_events.yml
+Project: AAC Compliance Automation
+Rulebook: compliance_webhook_events.yml
 Decision Environment: Default Decision Environment
 Restart Policy: on-failure
 Enabled: Yes
 ```
+
+Each activation needs an AAP credential that lets the rulebook launch job templates on the controller. Each webhook activation needs its own port: `compliance_drift_detection.yml` listens on 5004 and `compliance_webhook_events.yml` on 5000.
 
 ## Notification Configuration
 
@@ -555,13 +445,21 @@ HTTP Headers:
   Content-Type: application/json
 ```
 
+Playbooks in this repository that notify other systems after an assessment: `ansible/playbooks/notify_servicenow_violations.yml` and `ansible/playbooks/notify_nagios_compliance.yml`.
+
 ## Testing EDA Integration
 
-### 1. Test File Change Detection
+### 1. Test Drift Detection
 
 ```bash
-# On monitored system
-echo "Test change" >> /etc/ssh/sshd_config
+# Report a change to the drift webhook (what the host watcher sends)
+curl -X POST http://<eda-host>:5004/ \
+  -H "Content-Type: application/json" \
+  -d '{
+    "path": "/etc/ssh/sshd_config",
+    "change_type": "modified",
+    "meta": {"host": "<hostname>"}
+  }'
 
 # Verify in EDA Controller:
 # - Rulebook activation log shows event received
@@ -573,7 +471,7 @@ echo "Test change" >> /etc/ssh/sshd_config
 
 ```bash
 # Send webhook event
-curl -X POST http://AAP_HOST:5000/endpoint \
+curl -X POST http://<eda-host>:5000/ \
   -H "Content-Type: application/json" \
   -d '{
     "event_type": "deployment",
@@ -584,21 +482,12 @@ curl -X POST http://AAP_HOST:5000/endpoint \
 # Verify in EDA Controller UI
 ```
 
-### 3. Test Oracle Database Event
-
-```sql
--- On Oracle database
-ALTER SYSTEM SET AUDIT_TRAIL=DB SCOPE=SPFILE;
-
--- This should trigger compliance revalidation
-```
-
 ## Continuous Compliance Workflow
 
 ### Complete Flow
 
 1. **Change Detected**
-   - File system change (inotify)
+   - Configuration change reported to the drift webhook
    - System event (journald)
    - External webhook
    - Scheduled check
@@ -613,9 +502,8 @@ ALTER SYSTEM SET AUDIT_TRAIL=DB SCOPE=SPFILE;
    - OPA policies evaluated
 
 4. **Results Processing**
-   - Compliance report generated
-   - Violations identified
-   - Compliance score calculated
+   - OPA returns the compliance report (violations, control counts, percentage)
+   - The playbook stores it through the role `aac_store_results`
 
 5. **Notifications Sent**
    - Email to compliance team
@@ -637,9 +525,8 @@ Avoid alert fatigue by filtering events intelligently:
 rules:
   - name: Only significant changes
     condition: >
-      event.path is match("/etc/ssh/sshd_config") and
-      event.type in ["created", "modified"] and
-      event.size > 0
+      event.payload.path is search("/etc/ssh/") and
+      event.payload.change_type in ["created", "modified"]
     action: ...
 ```
 
@@ -650,46 +537,50 @@ Prevent rapid-fire revalidations:
 ```yaml
 rules:
   - name: Debounced validation
-    condition: event.path is match("/etc/security/.*")
+    condition: event.payload.path is search("/etc/security/")
     throttle:
       once_within: 5 minutes
+      group_by_attributes:
+        - event.payload.path
     action: ...
 ```
 
 ### 3. Compliance Severity Levels
 
-Route events based on criticality:
+Route events based on criticality. The shipped rulebooks do this with a short throttle window and a `priority` extra variable for critical paths, and a longer window for the rest:
 
 ```yaml
 rules:
   - name: Critical change - immediate validation
-    condition: event.path == "/etc/ssh/sshd_config"
+    condition: event.payload.path is search("/etc/ssh/")
+    throttle:
+      once_within: 5 minutes
+      group_by_attributes:
+        - event.payload.path
     action:
       run_job_template:
-        name: "CIS RHEL 9 Compliance Validation - Priority"
-
-  - name: Non-critical change - batched validation
-    condition: event.path is match("/etc/profile\\.d/.*")
-    throttle:
-      once_within: 1 hour
-    action: ...
+        name: "CIS RHEL 9 Assessment"
+        organization: Default
+        job_args:
+          extra_vars:
+            priority: critical
 ```
 
 ### 4. Multi-Stage Validation
 
-Validate different compliance frameworks based on event type:
+Validate different compliance frameworks based on event type. Each action must name a job template that exists on the controller:
 
 ```yaml
 rules:
-  - name: SSH change affects multiple frameworks
-    condition: event.path == "/etc/ssh/sshd_config"
+  - name: Critical infrastructure incident
+    condition: event.payload.event_type == "incident"
     actions:
       - run_job_template:
-          name: "CIS RHEL 9 Compliance"
+          name: "CIS RHEL 9 Assessment"
+          organization: Default
       - run_job_template:
-          name: "FISMA Compliance"
-      - run_job_template:
-          name: "SOC 2 Compliance"
+          name: "AAC - NERC CIP Compliance Report"
+          organization: Default
 ```
 
 ## Monitoring and Troubleshooting
@@ -701,7 +592,7 @@ rules:
 journalctl -u automation-eda-controller -f
 
 # Via CLI
-ansible-rulebook --rulebook eda/rulebooks/compliance_file_monitoring.yml --verbose
+ansible-rulebook --rulebook extensions/eda/rulebooks/compliance_drift_detection.yml --verbose
 ```
 
 ### Check Activation Status
@@ -719,10 +610,14 @@ ansible-rulebook --rulebook eda/rulebooks/compliance_file_monitoring.yml --verbo
 ```bash
 # Test rulebook locally
 ansible-rulebook \
-  --rulebook eda/rulebooks/compliance_file_monitoring.yml \
+  --rulebook extensions/eda/rulebooks/compliance_drift_detection.yml \
   --inventory inventory/hosts.yml \
   --verbose
 ```
+
+### A rule fires but no job runs
+
+The template name in the rule does not exist on the controller. Compare the names in the rulebook with the job templates on the controller, and run `python3 scripts/check_eda_template_refs.py` in the repository.
 
 ## Integration with OPA
 
@@ -734,21 +629,23 @@ EDA Event → Job Template → Ansible Playbook → Gather Facts → OPA Evaluat
 
 ### Example Playbook Task
 
+From `ansible/playbooks/cis_rhel9_assessment.yml`. `opa_server_url` comes from the environment profile; a playbook that serves several frameworks sets `framework` and includes `ansible/tasks/resolve_opa_url.yml` to obtain it.
+
 ```yaml
-- name: Validate compliance via OPA
+- name: Query OPA — CIS RHEL 9 compliance report
   uri:
-    url: "http://{{ opa_server }}/v1/data/cis_rhel9/compliant"
+    url: "{{ opa_server_url }}/v1/data/{{ policy_package }}/main/compliance_report"
     method: POST
     body_format: json
-    body: "{{ ansible_facts }}"
+    body:
+      input: "{{ opa_input }}"
     return_content: yes
-  register: compliance_result
-
-- name: Send notification if non-compliant
-  ansible.builtin.debug:
-    msg: "Compliance drift detected!"
-  when: not compliance_result.json.result
+    status_code: 200
+  register: opa_response
+  delegate_to: localhost
 ```
+
+The playbook then fails the job if OPA did not answer with a complete report, and stores the report through `aac_store_results`.
 
 ## Compliance Drift Dashboard
 
@@ -757,6 +654,8 @@ Create custom dashboard in AAP showing:
 - Triggered validations
 - Compliance status by host
 - Trend analysis
+
+The stored results are in the `compliance_results` table; the Grafana dashboards and report playbooks read from it. See [Compliance reporting](../operations/COMPLIANCE_REPORTING.md).
 
 ## References
 

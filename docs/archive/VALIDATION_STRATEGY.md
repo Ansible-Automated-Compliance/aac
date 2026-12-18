@@ -1,13 +1,11 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** An October 2025 plan and timeline for CIS RHEL 9 validation coverage: 6 fact-gathering roles covering 90 of 338 controls, the roles still to build, effort estimates and a three-phase roadmap that leaves remediation to a later phase. It is a dated plan and no longer describes the product: the roles it lists as still to build (filesystem, service, network, logging, file permissions) are in the `aac.host_facts` collection, the commands it shows use paths that are not in this repository (`facts-repo/`, `policies/cis_benchmarks/`), and remediation playbooks now ship under `ansible/playbooks/`.
+> Current replacement: [CIS RHEL 9 data flow](../architecture/cis_rhel9_data_flow.md) for how a CIS RHEL 9 assessment runs today.
 
 > [!NOTE]
 > **2026-10-17:** the legacy `ansible/roles/gather_*` roles this document describes were removed
-> from the tree (no playbook called them). The same roles live in the `aac.cis_facts` collection
-> at `collections/ansible_collections/aac/cis_facts/roles/`; the production CIS path uses
+> from the tree (no playbook called them). The same roles live in the `aac.host_facts` collection
+> (renamed from `aac.cis_facts`) at `collections/ansible_collections/aac/host_facts/roles/`; the production CIS path uses
 > `ansible/roles/aac_facts_collector` and `ansible/playbooks/cis_rhel9_assessment.yml`.
 
 # CIS RHEL 9 Validation Strategy

@@ -1,20 +1,21 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x7.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ubuntu 20.04 LTS CIS Compliance Setup Guide
 
 **Author:** Tim Coulter & Claude
 **Date:** November 24, 2025
 **Repository:** ansible-automated-compliance/aac
+**Last reviewed:** 2026-12-15
 
 ---
 
 ## Overview
 
-Complete CIS compliance validation for **Ubuntu 20.04 LTS** using modular OPA policies and Ansible automation via SSH.
+CIS compliance assessment for **Ubuntu 20.04 LTS** using modular OPA policies and Ansible automation via SSH.
+
+**Current state (checked 2026-12-15).** `ansible/playbooks/cis_ubuntu_20_04_assessment.yml` gathers Ansible
+facts and a short set of read-only commands, sends them to `cis_ubuntu_20_04/compliance_assessment` and writes the
+facts and the report as JSON files. The modules fail closed: a recommendation whose facts the playbook does
+not send is reported as a finding, never as a pass, so a run of this playbook alone reports findings for the
+facts it does not collect. The playbook does not write to the evidence database.
 
 ### Architecture
 
@@ -26,7 +27,9 @@ Ubuntu Servers → SSH → Ansible (fact collection) → OPA (policy evaluation)
 
 ## Policy Modules (14 Modules)
 
-Located in `policies/cis_benchmarks/ubuntu_20_04/`:
+The modules state CIS Ubuntu Linux 20.04 LTS Benchmark v3.0.0 and evaluate 163 distinct control ids.
+
+Located in `policies/benchmarks/cis/ubuntu_20_04/` (the `policies/` submodule):
 
 1. **`filesystem_validation.rego`** - Filesystem partitioning, mount options, USB storage
 2. **`initial_setup_validation.rego`** - System initialization and configuration
@@ -45,7 +48,12 @@ Located in `policies/cis_benchmarks/ubuntu_20_04/`:
 
 ### Master Orchestrator
 - **File:** `cis_ubuntu_20_04_complete.rego`
-- **API Endpoint:** `http://localhost:8181/v1/data/cis_ubuntu_20_04/compliance_assessment`
+- **API Endpoint:** `POST /v1/data/cis_ubuntu_20_04/compliance_assessment` on the security OPA service
+  (`opa_security_url`); this is the endpoint the playbook queries
+- **Report entrypoint:** `POST /v1/data/cis_ubuntu_20_04/main/compliance_report` (flat report: `total_controls` 163,
+  `passed_controls`, `failed_controls`, `compliance_percentage`, `violations`)
+- **Framework key:** `cis_ubuntu_2004` (`cis_ubuntu_2004_key_main.rego`,
+  `POST /v1/data/cis_ubuntu_2004/main/compliance_report`)
 
 ---
 
@@ -61,7 +69,7 @@ Located in `policies/cis_benchmarks/ubuntu_20_04/`:
 
 ### Ansible Controller Requirements
 
-1. **Ansible 2.9+** with Python 3.6+
+1. **ansible-core 2.15+** (what the `aac-compliance-ee` execution environment installs)
 2. **SSH key-based authentication** (recommended) or password authentication
 3. **Network access** to Ubuntu servers on SSH port 22
 
@@ -161,22 +169,27 @@ Edit `ansible/inventory/ubuntu_20_04_test.yml`:
 all:
   hosts:
     ubuntu-server-01:
-      ansible_host: 192.168.1.30
+      ansible_host: 192.0.2.30
       ansible_user: ansible
       ansible_ssh_private_key_file: ~/.ssh/ubuntu_ansible_key
       ansible_become: yes
 
   vars:
-    opa_server_url: "http://localhost:8181"
+    opa_security_url: "http://<opa-host>:8181"   # the security OPA service
     target_platform: "ubuntu_20_04"
     compliance_framework: "cis"
     report_dir: "/tmp/compliance_assessments"
 ```
 
+The playbook sets `opa_server_url` itself from `opa_security_url` (a play variable, so an `opa_server_url` in
+the inventory is not used) and does not load `ansible/vars/site_config.yml`: supply `opa_security_url` in the
+inventory, as above, or as an extra variable. `report_dir` is optional; `/tmp/compliance_assessments` is the
+default.
+
 ### Test Connectivity
 
 ```bash
-cd ~/compliance/ansible
+cd ansible   # from the repository root
 
 # Test SSH connectivity
 ansible -i inventory/ubuntu_20_04_test.yml all -m ping
@@ -199,10 +212,14 @@ ansible -i inventory/ubuntu_20_04_test.yml all -m shell -a "whoami" --become
 
 ## Running Compliance Assessment
 
+The supported way to assess real hosts is an AAP job template (see
+[AAP Job Template Configuration](#aap-job-template-configuration)). The shell form below is for a development
+checkout with the `policies/` submodule loaded into OPA.
+
 ### Full Assessment
 
 ```bash
-cd ~/compliance/ansible
+cd ansible   # from the repository root
 
 # Run complete CIS Ubuntu 20.04 assessment
 ansible-playbook -i inventory/ubuntu_20_04_test.yml \
@@ -216,11 +233,14 @@ ansible-playbook -i inventory/ubuntu_20_04_test.yml \
 ### Query OPA Directly
 
 ```bash
-# Check if policies are loaded
-curl http://localhost:8181/v1/policies | jq '.result[].id' | grep ubuntu2004
+# The security OPA service (the value of opa_security_url for your install)
+OPA=http://<opa-host>:8181
+
+# Check if policies are loaded (policy ids are ubuntu_20_04_<module>)
+curl -s $OPA/v1/policies | jq '.result[].id' | grep ubuntu_20_04
 
 # Test orchestrator with sample data
-curl -s -X POST http://localhost:8181/v1/data/cis_ubuntu_20_04/compliance_assessment \
+curl -s -X POST $OPA/v1/data/cis_ubuntu_20_04/compliance_assessment \
   -H 'Content-Type: application/json' \
   -d '{
     "input": {
@@ -233,14 +253,19 @@ curl -s -X POST http://localhost:8181/v1/data/cis_ubuntu_20_04/compliance_assess
   }' | jq
 
 # Check specific module
-curl -s http://localhost:8181/v1/data/cis_ubuntu_20_04/filesystem | jq
+curl -s $OPA/v1/data/cis_ubuntu_20_04/filesystem | jq
 ```
+
+`cis_ubuntu_2004` is not enabled by default in `ansible/vars/framework_catalog.yml`. If the first command lists
+nothing, run "AAC - Load OPA Policies" (`ansible/playbooks/load_opa_policies.yml`) with `source: extra_vars`
+and `frameworks_to_load: cis_ubuntu_2004`, or enable the framework for the tenant.
 
 ---
 
 ## Reports
 
-Assessment reports are saved to `/tmp/compliance_assessments/`:
+Assessment reports are saved to `/tmp/compliance_assessments/` (or `report_dir`) on the control node; inside
+the execution environment when the playbook runs as an AAP job, where the files do not outlive the job:
 
 - **Facts:** `<hostname>_ubuntu_20_04_facts_<timestamp>.json`
 - **Compliance Report:** `<hostname>_ubuntu_20_04_compliance_report_<timestamp>.json`
@@ -251,8 +276,9 @@ Assessment reports are saved to `/tmp/compliance_assessments/`:
 {
   "assessment_metadata": {
     "hostname": "ubuntu-server-01",
-    "benchmark": "CIS Ubuntu Linux 20.04 LTS Benchmark v1.1.0",
-    "assessment_time": "2025-11-24T..."
+    "benchmark": "CIS Ubuntu Linux 20.04 LTS Benchmark v3.0.0",
+    "target_platform": "Ubuntu 20.04 LTS",
+    "assessment_time": 1764000000000000000
   },
   "system_info": {
     "distribution": "Ubuntu",
@@ -283,24 +309,30 @@ Assessment reports are saved to `/tmp/compliance_assessments/`:
 
 ### Add to PostgreSQL Tracking
 
-The Ubuntu 20.04 assessments are compatible with the existing PostgreSQL historical trending workflow:
+This playbook does not store its result in the evidence database:
 
-1. Facts are collected in JSON format
-2. Use `store_compliance_facts.yml` playbook
-3. Use `store_compliance_results.yml` playbook
-4. Query trends via `compliance_trending_report.yml`
+1. Facts and the report are written as JSON files (see [Reports](#reports))
+2. `store_compliance_facts.yml` and `store_compliance_results.yml` read
+   `<hostname>_facts_<timestamp>.json` and `<hostname>_compliance_report_<timestamp>.json`; this playbook
+   writes `<hostname>_ubuntu_20_04_facts_...` and `<hostname>_ubuntu_20_04_compliance_report_...`, so those two playbooks
+   do not pick its files up
+3. Results in this repository are stored through role `aac_store_results` (as
+   `cis_ubuntu_22_04_assessment.yml` and `cis_windows_server_2022_assessment.yml` do); this playbook does not
+   call it yet
+4. Reporting from stored rows: [Compliance Reporting](../operations/COMPLIANCE_REPORTING.md)
 
 ### AAP Job Template Configuration
 
 **Job Template: "CIS Ubuntu 20.04 - Assessment"**
-- **Playbook:** `playbooks/cis_ubuntu_20_04_assessment.yml`
+- **Playbook:** `ansible/playbooks/cis_ubuntu_20_04_assessment.yml`
 - **Inventory:** Ubuntu 20.04 inventory
 - **Credentials:** SSH credential (private key or password)
 - **Variables:**
   ```yaml
-  opa_server_url: http://localhost:8181
-  report_dir: /home/aapuser1/compliance/reports
+  opa_security_url: http://<opa-host>:8181   # required: the playbook does not load site_config.yml
   ```
+
+No seeder playbook in this repository registers this template; create it in the controller.
 
 ---
 
@@ -363,12 +395,12 @@ sudo apt install -y apparmor apparmor-utils
 
 1. **Use Ansible Vault** for credentials:
    ```bash
-   ansible-vault encrypt_string '{{ vault_password }}' --name 'ansible_password'
+   ansible-vault encrypt_string --stdin-name 'ansible_password'   # reads the value from stdin
    ```
 
 2. **Restrict SSH access** by IP in `/etc/ssh/sshd_config`:
    ```
-   AllowUsers ansible@192.168.1.0/24
+   AllowUsers ansible@192.0.2.0/24
    ```
 
 3. **Use SSH key authentication only** (disable password auth):
@@ -400,28 +432,37 @@ sudo apt install -y apparmor apparmor-utils
 
 ## Module Expansion
 
-Current implementation includes **stub modules** (pass by default). To expand coverage:
+The modules are not stubs: they are hand-written rules that fail closed (with no facts the report is
+0 of 163 passed). To change or extend them:
 
-1. Edit module files in `policies/cis_benchmarks/ubuntu_20_04/`
-2. Add specific CIS control checks
-3. Update `violations` logic
-4. Reload policies into OPA:
-   ```bash
-   curl -X PUT --data-binary @module_validation.rego \
-     http://localhost:8181/v1/policies/ubuntu2004_module_validation.rego
-   ```
+1. The module files live in `policies/benchmarks/cis/ubuntu_20_04/`, in the policy library (the `policies/`
+   submodule's own repository); a change is made there, with its tests, and arrives here as a submodule pin
+   update
+2. To raise what a run can decide, extend the fact gathering in
+   `ansible/playbooks/cis_ubuntu_20_04_assessment.yml` to the facts the modules read
+3. Reload policies into OPA with "AAC - Load OPA Policies" (`ansible/playbooks/load_opa_policies.yml`,
+   `frameworks_to_load: cis_ubuntu_2004`)
 
 ---
 
 ## Multi-OS Platform Status
 
-| OS | Version | Status | Coverage |
-|----|---------|--------|----------|
-| RHEL 9 | 9.x | ✅ Production | 338/338 (100%) |
-| RHEL 8 | 8.x | ✅ Ready | ~300 controls |
-| Ubuntu 20.04 | 20.04 LTS | ✅ **Ready** | ~400 controls (modular foundation) |
-| Windows Server 2019 | 2019 | ✅ Ready | ~400 controls |
-| Windows Server 2022 | 2022 | ✅ Ready | ~400 controls |
+Measured in the `policies/` submodule at the pinned commit on 2026-12-15 (the benchmark named is the one
+each module's report states; the count is what the module reports, not a quoted figure):
+
+| OS | Policy directory under `policies/benchmarks/cis/` | Benchmark the module reports | Recommendations in the module | Assessment playbook |
+|----|----|----|----|----|
+| RHEL 9 | `rhel_9/` | CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0 | 352 | `cis_rhel9_assessment.yml` |
+| RHEL 8 | `rhel_8/` | CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0 | 322 | `cis_rhel8_assessment.yml` |
+| Rocky Linux 8 | `rocky_linux_8/` | CIS Rocky Linux 8 Benchmark v3.0.0 | 322 | `cis_rocky_linux_8_assessment.yml` |
+| Ubuntu 20.04 | `ubuntu_20_04/` | CIS Ubuntu Linux 20.04 LTS Benchmark v3.0.0 | 163 control ids evaluated | `cis_ubuntu_20_04_assessment.yml` |
+| Ubuntu 22.04 | `ubuntu_22_04/` | CIS Ubuntu Linux 22.04 LTS Benchmark v3.0.0 | 306 | `cis_ubuntu_22_04_assessment.yml` |
+| Debian 11 | `debian_11/` | Derived from CIS Ubuntu Linux 20.04 LTS Benchmark v3.0.0 (not authored against a Debian 11 benchmark) | 163 control ids evaluated | `cis_debian_11_assessment.yml` |
+| Windows Server 2019 | `windows_server_2019_modular/` | CIS Microsoft Windows Server 2019 Benchmark v5.0.0 | 400 | `cis_windows_server_2019_assessment.yml` |
+| Windows Server 2022 | `windows_server_2022_modular/` | CIS Microsoft Windows Server 2022 Benchmark v5.1.0 | 408 | `cis_windows_server_2022_assessment.yml` |
+
+How much of each module a dedicated playbook's fact collection feeds differs per operating system; each
+setup guide in this directory states it for its own playbook.
 
 ---
 
@@ -442,5 +483,5 @@ Current implementation includes **stub modules** (pass by default). To expand co
 ---
 
 **Last Updated:** November 24, 2025
-**Status:** Production-ready modular foundation
-**Next Steps:** Expand stub modules with full CIS Ubuntu 20.04 control logic
+**Status:** 14 hand-written modules, 163 control ids evaluated, fail closed; the playbook writes JSON reports and does not store to the evidence database
+**Next Steps:** Extend the playbook's fact collection to the modules' inputs and store results through `aac_store_results`

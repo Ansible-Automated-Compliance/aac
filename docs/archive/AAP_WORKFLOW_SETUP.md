@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx3, HOST:8181x3, MASTER-BRANCHx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** The November 2025 guide to a three-step AAP workflow (assess, store facts, store results) that passed JSON report files between job templates and joined `compliance_results` to `compliance_facts` on `facts_id`. It stopped being current when each assessment playbook began storing its own evidence row through the role `aac_store_results` (`ansible/playbooks/cis_rhel9_assessment.yml`); the workflow seeder `ansible/playbooks/seed_cis_compliance_workflow.yml` records why the separate store node was removed. The `policy_violations` and `compliance_audit_trail` tables it lists are not created by the current schema (`ansible/roles/aac_compliance_db`).
+> Current replacement: [AAP + OPA Integration Guide](../integration/AAP_OPA_INTEGRATION_GUIDE.md).
 
 # AAP Workflow Setup Guide
 ## Historical Trending with PostgreSQL Integration
@@ -134,7 +132,7 @@ These playbooks must exist in `~/compliance/ansible/playbooks/`:
 - **Variables:**
   ```yaml
   opa_server_url: http://localhost:8181
-  report_dir: /home/aapuser1/compliance/reports
+  report_dir: /home/<aap-user>/compliance/reports
   ```
 - **Options:**
   - ✓ Enable Fact Storage
@@ -150,7 +148,7 @@ These playbooks must exist in `~/compliance/ansible/playbooks/`:
 - **Credentials:** Same as Template 1
 - **Variables:**
   ```yaml
-  report_dir: /home/aapuser1/compliance/reports
+  report_dir: /home/<aap-user>/compliance/reports
   timestamp: "{{ tower_workflow_job_id }}"
   inventory_hostname: localhost
   ```
@@ -166,7 +164,7 @@ These playbooks must exist in `~/compliance/ansible/playbooks/`:
 - **Credentials:** Same as above
 - **Variables:**
   ```yaml
-  report_dir: /home/aapuser1/compliance/reports
+  report_dir: /home/<aap-user>/compliance/reports
   timestamp: "{{ tower_workflow_job_id }}"
   inventory_hostname: localhost
   ```
@@ -217,7 +215,7 @@ These playbooks must exist in `~/compliance/ansible/playbooks/`:
 3. Monitor execution in **Views → Jobs**
 
 Expected results:
-- Step 1: Creates JSON reports in `/home/aapuser1/compliance/reports/`
+- Step 1: Creates JSON reports in `/home/<aap-user>/compliance/reports/`
 - Step 2: Inserts record into `compliance_facts` table
 - Step 3: Inserts records into `compliance_results` and `policy_violations`
 
@@ -225,7 +223,7 @@ Expected results:
 
 ```bash
 # SSH to AAP server
-ssh aapuser1@AAP_HOST
+ssh <aap-user>@AAP_HOST
 
 # Get PostgreSQL container ID
 PGID=$(podman ps | grep postgresql | awk '{print $1}')
@@ -265,7 +263,7 @@ SELECT
   failed_controls
 FROM compliance_results cr
 JOIN compliance_facts cf ON cr.facts_id = cf.id
-WHERE cf.hostname = 'ocptesttc'
+WHERE cf.hostname = '<hostname>'
 ORDER BY evaluation_timestamp DESC;
 
 -- Average compliance score over time
@@ -317,7 +315,7 @@ cd ~/compliance/ansible
 ansible-playbook -i inventory/rhel9_test.yml \
   playbooks/compliance_trending_report.yml \
   -e "lookback_days=30" \
-  -e "target_hostname=ocptesttc"
+  -e "target_hostname=<hostname>"
 
 # View the report
 cat /tmp/compliance_trend_report_*.json | jq .
@@ -435,11 +433,11 @@ ORDER BY evaluation_timestamp;
 
 ## File Locations
 
-- **Playbooks:** `/home/aapuser1/compliance/ansible/playbooks/`
-- **Reports:** `/home/aapuser1/compliance/reports/`
+- **Playbooks:** `/home/<aap-user>/compliance/ansible/playbooks/`
+- **Reports:** `/home/<aap-user>/compliance/reports/`
 - **Database:** PostgreSQL container on localhost:5432
 - **OPA:** http://localhost:8181
-- **Policies:** `/home/aapuser1/compliance/policies/cis_benchmarks/rhel_9/`
+- **Policies:** `/home/<aap-user>/compliance/policies/cis_benchmarks/rhel_9/`
 
 ---
 

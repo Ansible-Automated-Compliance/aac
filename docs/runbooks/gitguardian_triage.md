@@ -53,7 +53,7 @@ Triage of the first dashboard page, verified against the trees the same day:
 `.gitleaks.toml` deliberately allowlists only value-stopword fixtures — no
 path excludes, no fingerprints — accepting residual report noise over the risk
 of hiding a real secret. Current known-FP set (all credential-free lines):
-three `COMPLETE_INSTALLATION_GUIDE.md` lines (table/comment rows). The lab
+three `docs/archive/COMPLETE_INSTALLATION_GUIDE.md` lines (table/comment rows). The lab
 health-check skill and `reset-demos.sh` (`${VAR:?}` forms) moved out of this
 repository on 2026-10-17 and no longer appear. Re-triage, don't suppress.
 

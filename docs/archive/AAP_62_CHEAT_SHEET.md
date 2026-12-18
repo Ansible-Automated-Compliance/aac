@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x22, RETIRED-HOSTx13.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A one-page command sheet (October 2025) for a single AAP server that ran one OPA as a host `systemd` service (`opa.service`, policies under `/etc/opa/policies/cis_rhel9/`) and was queried by hand over SSH. It stopped being current when OPA moved to the three named podman services deployed by the `aac_opa_containers` role and assessments moved to AAP job templates that resolve the OPA service through `ansible/tasks/resolve_opa_url.yml`; the root rule `cis_rhel9/report` it queries no longer exists in the policy library, and the three guides it lists under Additional Resources are from the same period.
+> Current replacement: [AAP + OPA Integration Quick Reference](../reference/AAP_OPA_QUICK_REFERENCE.md).
 
 # AAP + OPA Cheat Sheet
 ## Server: AAP_HOST

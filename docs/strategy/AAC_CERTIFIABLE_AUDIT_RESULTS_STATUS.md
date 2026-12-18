@@ -1,21 +1,21 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the pull-request numbers, merge dates and commit id cited throughout (PR #232 to #288, `a404412`), and the job-run results quoted in §4.2 and §5.9 — the pull requests belong to the predecessor repository whose history is not in this one, and the runs were made on a live controller and database. Everything else was checked against the tree on that date.
 
 # AAC Certifiable Audit Results — Initiative Status & Roadmap
 
-**Version:** v1.4
+**Version:** v1.5
 **Status:** Active development
 **Date:** 2026-10-08
+**Last reviewed:** 2026-12-15
 
 > **v1.4 (2026-10-08) — signing status reconciled against the code.** Item 4 (cosign key-based
 > ECDSA-P256 signing) merged in PR #288 on 2026-07-02 and is hard-required by
 > `ansible/roles/aac_store_certification` (the role refuses to write an unsigned row). The
 > `sha256-unsigned` placeholder described in v1.3 is no longer written (rows that predate PR #288 still carry it). Offline verification is
 > documented in [`docs/security/CAA_VERIFICATION.md`](../security/CAA_VERIFICATION.md). Items 3, 5
-> and 6 remain open as stated. Every "item 4 pending" statement in §§1–3 and 5–7 was reconciled in the same pass; the STALE banner above stands for lab-topology specifics only.
+> and 6 remain open as stated. Every "item 4 pending" statement in §§1–3 and 5–7 was reconciled in the same pass.
+>
+> **v1.5 (2026-12-15) — reviewed against the tree.** Eight assessment playbooks now opt in to CAA writing (was five); the table has 24 columns (the 23 of spec §3.1 plus `signed_projection`); host names, job numbers and template ids of the environment where the work was verified were replaced by placeholders or removed. Items 3, 5 and 6 are still not started: there is no `policies/mappings/` directory and no `aac-verify` tool in this repository.
 **Audience:** AAC engineering, Red Hat field SAs/PMs touching regulated industries, partner auditors
 **Owner:** Tim Coulter
 
@@ -40,7 +40,7 @@ This document describes the work in flight to bridge that gap — turning AAC's 
 
 ### What this means in practice today
 
-A consumer of AAC's data can already see `compliance_results` rows and join them to the host/framework/timestamp. CAA writing is opt-in per assessment playbook (`aac_caa_enabled: true`, which also passes the OPA result and input through to the writer); five playbooks opt in today (CIS RHEL 8, CIS RHEL 9, CIS Ubuntu 22.04, NERC CIP, Digital Sovereignty), the rest write `compliance_results` only. Each opted-in evaluation also writes a `compliance_certifications` row that captures **provenance** (policy library SHA, AAP job ID), **reproducibility** (canonical input hash + full result JSONB), and a **cosign ECDSA-P256 signature** over a canonical projection of those fields (the exact signed bytes are stored in `signed_projection`). The schema is the spec from §3.1, applied verbatim.
+A consumer of AAC's data can already see `compliance_results` rows and join them to the host/framework/timestamp. CAA writing is opt-in per assessment playbook (`aac_caa_enabled: true`, which also passes the OPA result and input through to the writer); eight playbooks opt in today (CIS RHEL 8, CIS RHEL 9, CIS Ubuntu 22.04, NERC CIP, Digital Sovereignty, PQC readiness, STIG Linux, STIG Oracle Database 19c), the rest write `compliance_results` only. Each opted-in evaluation also writes a `compliance_certifications` row that captures **provenance** (policy library SHA, AAP job ID), **reproducibility** (canonical input hash + full result JSONB), and a **cosign ECDSA-P256 signature** over a canonical projection of those fields (the exact signed bytes are stored in `signed_projection`). The schema is the spec from §3.1 with two changes made since: `policy_library_sha` is `TEXT`, and `signed_projection` was added.
 
 What it does **not** do yet:
 
@@ -96,7 +96,7 @@ From the spec (`docs/strategy/AAC_CERTIFIABLE_AUDIT_ARTIFACT_SPEC.md` §2), a CA
 
 ### 4.1 The spec (PR #232 — merged 2026-06-23)
 
-`docs/strategy/AAC_CERTIFIABLE_AUDIT_ARTIFACT_SPEC.md` — 380-line draft that fixes the contract:
+`docs/strategy/AAC_CERTIFIABLE_AUDIT_ARTIFACT_SPEC.md` — the draft that fixes the contract:
 
 - The seven properties of a CAA
 - The `compliance_certifications` table schema
@@ -111,7 +111,7 @@ The spec is intentionally a draft — it sets the contract that downstream items
 
 **Schema** — added to `ansible/roles/aac_compliance_db/tasks/schema.yml`:
 
-- `CREATE TABLE compliance_certifications` with all 24 columns from spec §3.1
+- `CREATE TABLE compliance_certifications` with the 23 columns from spec §3.1 plus `signed_projection` (24 in all)
 - 4 indexes (framework+scope+scope_value, period, evaluator job, GIN on regulatory_clauses)
 - Idempotent (`IF NOT EXISTS`); safe to re-run
 
@@ -129,7 +129,7 @@ The spec is intentionally a draft — it sets the contract that downstream items
 
 **Opt-in chain** — `aac_store_results` now accepts `aac_caa_enabled: true`. When set, it calls the new role after its own INSERT — so any existing assessment using `aac_store_results` gets CAA writes "for free" by flipping one var.
 
-**Smoke test** — `ansible/playbooks/caa_smoke_test.yml` exercises the role end-to-end with a synthetic OPA decision and asserts the row landed with all expected columns populated. Verified against the live `compliance` DB on `AAP_HOST`:
+**Smoke test** — `ansible/playbooks/caa_smoke_test.yml` exercises the role end-to-end with a synthetic OPA decision and asserts the row landed with all expected columns populated. Verified against a live `compliance` database:
 
 ```
 TASK [Assert the row exists and has all required fields] *********
@@ -195,14 +195,14 @@ Listed roughly in priority order. Items in **bold** block production credibility
 ### 5.9 No AAP template wires this in yet — *closed 2026-07-01*
 
 - **Was:** writer role existed but no assessment template launched with `aac_caa_enabled: true`. Only the synthetic smoke test wrote CAA rows.
-- **Now:** CIS RHEL 9 assessment template (ID 18 on lab-aap) writes one `compliance_certifications` row per assessed host. Verified 2026-07-01 via lab-aap job 411 against `aap-controller-ssh` — new row `91e56235-0300-4b52-8efb-f7008973545e` landed in `compliance-db.aac.svc.cluster.local` with `evaluator_aap_job_id=411`, real `input_hash`, real `signature_hex`.
+- **Now:** the CIS RHEL 9 assessment job template writes one `compliance_certifications` row per assessed host. Verified 2026-07-01 by a job run in the maintainers' test environment — a new row landed in the compliance database with the job's id in `evaluator_aap_job_id`, a real `input_hash` and a real signature.
 - **Landed via three PRs on 2026-07-01:**
     - PR #269 — flip `aac_caa_enabled: true` on the CIS RHEL 9 playbook, pass `aac_result_caa_result` and `aac_result_caa_input` through to the writer
     - PR #270 — rename wrapper pass-through vars to break a Jinja recursion (`aac_caa_result: "{{ aac_caa_result | default({}) }}"` hit max recursion depth in the first CIS run)
     - PR #271 — `become: no` on the three `delegate_to: localhost` tasks in `aac_store_certification` (same class as #266 / #267 — EE has no sudo)
 - **Two follow-ups landed via six PRs on 2026-07-01 – 2026-07-02:**
-    1. **`policy_library_sha` resolution** (PRs #276 / #277 / #278 / #279 / #280) — multi-strategy resolver: try `git rev-parse HEAD` inside the submodule, then `git ls-tree HEAD policies` in the parent, then read `policies/.git/HEAD` directly, then fall back to `awx_project_revision` prefixed with `project:`. Widened the DB column from `VARCHAR(40)` to `TEXT` to accommodate prefixed markers. Verified on lab-aap job 444 — CAA row `fa6137c8-...` has `policy_library_sha = 'project:9c02c41074ff74a0bf624e8605a4e41e0719e8af'` instead of `"unknown"`. Auditor dereference: parent-repo SHA → `.gitmodules` at that commit → exact `rego_policy_libraries` SHA.
-    2. **`severity_summary` counting** (PR #275) — `build_caa.py` now handles string violations too (word-boundary regex `\b(critical|high|medium|low)\b`) and adds an `unclassified` bucket for anything without a resolvable severity. CIS RHEL 9 violations are plain strings without embedded severity keywords, so they all land in `unclassified` — honest signal rather than silently-zeroed summary. Verified on lab-aap job 444 — `severity_summary = {critical:0, high:0, medium:0, low:0, unclassified:63}` correctly counts all 63 real violations.
+    1. **`policy_library_sha` resolution** (PRs #276 / #277 / #278 / #279 / #280) — multi-strategy resolver: try `git rev-parse HEAD` inside the submodule, then `git ls-tree HEAD policies` in the parent, then read `policies/.git/HEAD` directly, then fall back to `awx_project_revision` prefixed with `project:`. Widened the DB column from `VARCHAR(40)` to `TEXT` to accommodate prefixed markers. Verified by a job run in the same environment — the CAA row has `policy_library_sha = 'project:<parent repository SHA>'` instead of `"unknown"`. Auditor dereference: parent-repo SHA → `.gitmodules` at that commit → exact `rego_policy_libraries` SHA.
+    2. **`severity_summary` counting** (PR #275) — `build_caa.py` now handles string violations too (word-boundary regex `\b(critical|high|medium|low)\b`) and adds an `unclassified` bucket for anything without a resolvable severity. CIS RHEL 9 violations are plain strings without embedded severity keywords, so they all land in `unclassified` — honest signal rather than silently-zeroed summary. Verified in the same job run — `severity_summary = {critical:0, high:0, medium:0, low:0, unclassified:63}` correctly counts all 63 real violations.
 
 ### 5.10 CAA retention policy is undecided
 
@@ -253,10 +253,10 @@ End state: production-grade CAA pipeline; AAC is an auditor-ready system.
 ## 7. Recommended next moves
 
 1. ~~Land PR #235~~ — ✅ merged 2026-06-26.
-2. ~~Wire `aac_caa_enabled: true` into the CIS RHEL 9 assessment template~~ — ✅ merged 2026-07-01 via PRs #269 / #270 / #271. Real CAA row verified in `compliance-db.aac.svc.cluster.local`.
+2. ~~Wire `aac_caa_enabled: true` into the CIS RHEL 9 assessment template~~ — ✅ merged 2026-07-01 via PRs #269 / #270 / #271. Real CAA row verified in the compliance database.
 3. ~~Fix the two small follow-ups from §5.9~~ — ✅ landed 2026-07-01 – 2026-07-02 via PRs #275–#280. Every real CAA row now carries a classified severity summary and a resolvable `policy_library_sha`.
 4. ~~Start item 4 (cosign signing)~~ — **done** (PR #288, 2026-07-02). The remaining auditor-credibility gap is item 5 (verifier CLI that re-derives the verdict from bundled policies).
-5. **Wire CAA into more assessments** — CIS Ubuntu 22.04 (template 23), CIS RHEL 8 (template 22), NERC-CIP (template 26), Digital Sovereignty (template 47). Each is a small copy-paste of the CIS RHEL 9 pattern in PR #269. High-volume auditor coverage; low per-assessment risk.
+5. ~~Wire CAA into more assessments~~ — done for CIS Ubuntu 22.04, CIS RHEL 8, NERC-CIP and Digital Sovereignty, and since then for PQC readiness, STIG Linux and STIG Oracle Database 19c (`aac_caa_enabled: true` in each playbook under `ansible/playbooks/`). Each new assessment follows the CIS RHEL 9 pattern from PR #269.
 6. **Scope item 3 by regime** — pick the first regime (suggested: HIPAA NPRM) and produce a complete clause mapping as the template for the other 7. This is the calendar bottleneck — pull in a compliance SME early.
 7. ~~Defer items 5–6 until item 4 is solid~~ — item 4 is done and the signature format is fixed. Item 5 can start now; item 6 follows it, because the portal consumes the bundle format item 5 defines.
 

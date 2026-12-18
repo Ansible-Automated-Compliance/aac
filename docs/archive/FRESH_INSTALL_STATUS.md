@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx3, AAP-2.5/2.6x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A point-in-time status report (last updated 2026-04-17) on building the `fresh_install_00`–`06` pipeline: what worked, the EC2 launch failure in phase 01, and the run order. It stopped being current when the install it tracked finished on 2026-03-28 (see its own historical note below); the job-template and credential ids are those of the maintainer's controller at the time, and `ansible/vars/vault_secrets.yml` is no longer tracked in git (it is generated locally by `scripts/aac-configure.sh`). `AAP_HOST` stands for that controller.
+> Current replacement: [EC2 provisioning path of the standard install](../../install/standard/PROVISION_EC2.md); tested status of each method: [SUPPORT_MATRIX](../../install/SUPPORT_MATRIX.md).
 
 # AAC Fresh Install Pipeline — Status & Lessons Learned
 
@@ -58,7 +56,7 @@ Seed template creates all 7 pipeline templates:
 AAP Controller API requires survey vars in `extra_vars` (not under a `survey_vars` key):
 ```bash
 curl -X POST .../job_templates/88/launch/ \
-  -d '{"extra_vars": {"ec2_key_name": "compliance-lab-key", "aws_region": "us-east-1"}}'
+  -d '{"extra_vars": {"ec2_key_name": "<ec2-key-name>", "aws_region": "us-east-1"}}'
 ```
 
 ---
@@ -138,14 +136,14 @@ Run it with `instance_id: i-0000000000000000` to skip the terminate step and onl
 ## Run Order (when Phase 01 is fixed)
 
 1. **Template 88** — Phase 01: Provision EC2
-   - Survey: `ec2_key_name=compliance-lab-key`, `aws_region=us-east-1`
+   - Survey: `ec2_key_name=<ec2-key-name>`, `aws_region=us-east-1`
    - Note the output: `instance_id` and `target_ip`
 
 2. **Manual** — SCP files from Mac to target:
    ```bash
    scp ~/Downloads/ansible-automation-platform-containerized-setup-bundle-2.6-1-x86_64.tar.gz \
        ec2-user@<TARGET_IP>:/home/ec2-user/aap-bundle.tar.gz
-   scp ~/Downloads/0ec418ab-59ed-4654-8ca9-de11cc57c0ce.zip \
+   scp ~/Downloads/<subscription-manifest>.zip \
        ec2-user@<TARGET_IP>:/home/ec2-user/aap-manifest.zip
    ```
 
