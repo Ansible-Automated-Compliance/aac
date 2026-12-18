@@ -1,6 +1,6 @@
 # Makefile for OPA CIS/NIST Compliance Policy Testing
 
-.PHONY: help install test test-unit test-integration test-performance validate check-syntax check-accuracy clean setup
+.PHONY: help install test test-unit test-integration test-performance validate check-syntax check-accuracy clean setup dev
 .DEFAULT_GOAL := help
 
 # Configuration
@@ -45,6 +45,9 @@ install: ## Install OPA and Python dependencies
 	@pip install pyyaml requests || true
 	@echo "  Note: jq must be installed via system package manager (dnf/apt/brew install jq)"
 	@echo "$(GREEN)✅ Dependencies installed$(NC)"
+
+dev: ## Contributor setup: .venv, test dependencies, OPA and the submodule (no sudo, no AAP)
+	@./scripts/dev_setup.sh
 
 setup: install ## Setup development environment
 	@echo "🚀 Setting up development environment..."
