@@ -96,6 +96,12 @@
 #   pqc_aap_extra_endpoints, pqc_aap_read_mesh, pqc_aap_gateway_api_path,
 #   pqc_aap_controller_api_path — aap platform: see ../tasks/collect_pqc_aap_facts.yml.
 #                           aap_token comes from the "AAP Token (extra_vars)" credential
+#   pqc_optional_commands — optional, host or group variables: {platform: [command, ...]}.
+#                           A command that did not run (missing_cmd) makes the collection
+#                           incomplete on every platform; a command named here for the
+#                           host's platform is a note instead. Only for a feature the
+#                           device does not have (an IOS image without IPsec). The defaults
+#                           and their reasons are in ../tasks/pqc_build_opa_input.yml
 #   pqc_export_cbom       — true: also write the collected inventory as a CycloneDX 1.6
 #                           CBOM beside the report file (../tasks/pqc_export_cbom.yml),
 #                           with the policy's classification of every row
@@ -220,6 +226,23 @@
         fail_msg: >-
           pqc_extra_cert_dirs, pqc_keystore_dirs and pqc_extra_nss_db_dirs must be lists of absolute
           paths made of letters, digits and . _ / @ + - only (no spaces, no wildcards).
+
+    # A command named here stops deciding completeness, so the shape is checked exactly: a string
+    # where a list belongs would be searched as text ('openssl' contains 'ss').
+    - name: Refuse a pqc_optional_commands that is not a mapping of platform to a list of commands
+      ansible.builtin.assert:
+        that:
+          - pqc_optional_commands is mapping
+          - pqc_optional_commands.keys() | map('string') | reject('in', ['linux', 'windows', 'ios', 'bigip', 'panos', 'endpoint', 'aap', 'cbom', 'pqc_ansible_snapshot']) | list | length == 0
+          - pqc_optional_commands.values() | reject('sequence') | list | length == 0
+          - pqc_optional_commands.values() | select('string') | list | length == 0
+          - pqc_optional_commands.values() | select('mapping') | list | length == 0
+          - pqc_optional_commands.values() | flatten(levels=1) | reject('string') | list | length == 0
+        fail_msg: >-
+          pqc_optional_commands must map a platform (linux, windows, ios, bigip, panos, endpoint, aap,
+          cbom, pqc_ansible_snapshot) to a list of command names, as the collector prints them in
+          missing_cmd|<command> (for example {ios: ['show crypto ikev2 proposal']}).
+      when: pqc_optional_commands is defined
 
     - name: Refuse key store passwords in a shape the collector cannot pass on
       ansible.builtin.assert:

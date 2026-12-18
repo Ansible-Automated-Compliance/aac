@@ -725,3 +725,44 @@ def test_without_a_playbook_choice_the_platform_is_what_the_parser_wrote_else_li
         lines.insert(0, "info|platform|windows")
     assert _render(parser_line)["system_info"]["platform"] == "windows"
     assert _render()["system_info"]["platform"] == "linux"          # the Linux collector writes no info|platform
+
+
+# ── pqc_optional_commands: only a list of names silences, and only on its platform ──
+
+def _optional_gate_passes(value):
+    tasks = yaml.safe_load(PLAYBOOK.read_text())[0]["tasks"]
+    gate = next(t for t in tasks if t.get("name", "").startswith("Refuse a pqc_optional_commands"))
+    ctx = {"pqc_optional_commands": value}
+    return all(str(template("{{ (" + c + ") | bool }}", ctx)).lower() == "true" for c in gate["ansible.builtin.assert"]["that"])
+
+
+@pytest.mark.parametrize("value, accepted", [
+    ({"ios": ["show crypto ikev2 proposal", "show crypto isakmp policy"]}, True),
+    ({"panos": []}, True),
+    ({}, True),
+    ({"linux": "openssl"}, False),                 # a string: would be searched as text, and 'ss' is in 'openssl'
+    ({"ios": {"show ip ssh": True}}, False),
+    ({"ios": [["show ip ssh"]]}, False),
+    ({"ios": [1]}, False),
+    ({"nxos": ["show crypto"]}, False),            # no such platform in this playbook
+    (["show crypto ikev2 proposal"], False),
+    ("ios: show ip ssh", False),
+])
+def test_the_playbook_refuses_an_optional_command_list_of_another_shape(value, accepted):
+    assert _optional_gate_passes(value) is accepted
+
+
+def test_a_string_where_the_list_belongs_silences_nothing_in_the_mapper():
+    """Membership in a string is a substring test: {linux: 'openssl'} would silence ss. The mapper
+    takes only a list of names; anything else silences nothing (the playbook also refuses it)."""
+    for value in ({"linux": "openssl"}, {"linux": {"ss": True}}, "linux: ss"):
+        out = _render(lambda lines: _before_end(lines, "missing_cmd|ss"), pqc_optional_commands=value)
+        assert out["system_info"]["collector_incomplete"] == ["missing_cmd|ss"], value
+    out = _render(lambda lines: _before_end(lines, "missing_cmd|ss"), pqc_optional_commands={"linux": ["openssl"]})
+    assert out["system_info"]["collector_incomplete"] == ["missing_cmd|ss"]
+    # a site list does not remove the other platforms' defaults, and replaces its own platform's
+    base = _collectors()
+    raw = base._panos_raw("panos_legacy")
+    raw["show system info"] = None
+    lines = base.lines_for(raw, "panos")
+    _whole(_render_lines(lines, "panos", pqc_optional_commands={"ios": ["show ip ssh"]}))

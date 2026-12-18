@@ -181,9 +181,15 @@
     _required: "{{ pqc_required_sections | default(['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']) }}"
     # a missing command decides completeness on every platform, except a command named for this platform
     # in pqc_optional_commands (each default entry is justified in the header; a site replaces a platform's list)
-    _optional_commands: >-
+    # the playbook refuses a site value of another shape; here a value that is not a list of names
+    # silences nothing (a string would otherwise be searched as text: 'openssl' contains 'ss')
+    _optional_listed: >-
       {{ ({'panos': ['show system info'], 'aap': ['openssl', 'timeout']}
-          | combine(pqc_optional_commands | default({}))).get(_platform_in, []) }}
+          | combine(pqc_optional_commands if (pqc_optional_commands is defined and pqc_optional_commands is mapping) else {}))
+         .get(_platform_in, []) }}
+    _optional_commands: >-
+      {{ (_optional_listed | select('string') | list)
+         if (_optional_listed is sequence and _optional_listed is not string and _optional_listed is not mapping) else [] }}
     _section_of_command: >-
       {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'getent': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
           'openssl': ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']}
