@@ -790,6 +790,10 @@ _SSHD_LISTS = {"kexalgorithms": "kex", "ciphers": "sshcfg|ciphers", "macs": "ssh
                "hostkeyalgorithms": "sshcfg|hostkeyalgorithms"}
 _CERT_LISTS = ("system_certificates", "nss_certificates", "java_certificates", "nginx_certificates")
 _SNAPSHOT_SECTIONS = _CERT_LISTS + ("ssh_host_keys", "tls_services", "sshd_crypto_lines")
+# the inventory section (pqc_required_sections) each report key reads
+_SNAPSHOT_SECTION_OF = dict([(k, "certificates") for k in _CERT_LISTS]
+                            + [("ssh_host_keys", "ssh_host_keys"), ("tls_services", "tls_listeners"),
+                               ("sshd_crypto_lines", "ssh_kex")])
 
 
 def _temp_key_group(text):
@@ -831,6 +835,15 @@ def pqc_snapshot_import(report, today=None, max_age_days=DEFAULT_MAX_AGE_DAYS):
     if reason:
         n.note("not_read", "snapshot", "report", reason)
         return _mark_unsafe({"rows": [], "lines": out + n.lines})
+
+    # A section the report does not hold was not read: not_read|snapshot|<section>|<key>, which makes the
+    # collection incomplete when the section is required. An empty list is a reading that found nothing.
+    for key in _SNAPSHOT_SECTIONS:
+        if not isinstance(report.get(key), list):
+            n.note("not_read", "snapshot", _SNAPSHOT_SECTION_OF[key], "%s is not a list in the report" % key)
+    if isinstance(report.get("sshd_crypto_lines"), list) and not any(
+            str(x).split(None, 1)[:1] and str(x).split(None, 1)[0].lower() == "kexalgorithms" for x in report["sshd_crypto_lines"]):
+        n.note("not_read", "snapshot", "ssh_kex", "sshd_crypto_lines holds no KexAlgorithms list")
 
     out.append("info|snapshot_subject|" + n.field(report["host"], "snapshot"))
     # information only: the mapper evaluates deadlines against the controller's date

@@ -102,6 +102,12 @@
 #                           host's platform is a note instead. Only for a feature the
 #                           device does not have (an IOS image without IPsec). The defaults
 #                           and their reasons are in ../tasks/pqc_build_opa_input.yml
+#   pqc_accepted_gaps     — optional, host or group variables: {platform: [gap, ...]}, default
+#                           none. Evidence a collector says it did not read (not_read|<kind>|
+#                           <what>, untrusted_path|<what>) makes the collection incomplete; a
+#                           gap named here (<kind>, or <kind>|<what>) is accepted and stays a
+#                           note. For example {linux: ['keystore']} for a site that knowingly
+#                           supplies no key store passwords. See ../tasks/pqc_build_opa_input.yml
 #   pqc_export_cbom       — true: also write the collected inventory as a CycloneDX 1.6
 #                           CBOM beside the report file (../tasks/pqc_export_cbom.yml),
 #                           with the policy's classification of every row
@@ -244,6 +250,23 @@
           missing_cmd|<command> (for example {ios: ['show crypto ikev2 proposal']}).
       when: pqc_optional_commands is defined
 
+    # A gap named here stops deciding completeness, so the shape is checked exactly (as above).
+    - name: Refuse a pqc_accepted_gaps that is not a mapping of platform to a list of gap names
+      ansible.builtin.assert:
+        that:
+          - pqc_accepted_gaps is mapping
+          - pqc_accepted_gaps.keys() | map('string') | reject('in', ['linux', 'windows', 'ios', 'bigip', 'panos', 'endpoint', 'aap', 'cbom', 'pqc_ansible_snapshot']) | list | length == 0
+          - pqc_accepted_gaps.values() | reject('sequence') | list | length == 0
+          - pqc_accepted_gaps.values() | select('string') | list | length == 0
+          - pqc_accepted_gaps.values() | select('mapping') | list | length == 0
+          - pqc_accepted_gaps.values() | flatten(levels=1) | reject('string') | list | length == 0
+        fail_msg: >-
+          pqc_accepted_gaps must map a platform (linux, windows, ios, bigip, panos, endpoint, aap,
+          cbom, pqc_ansible_snapshot) to a list of gap names: a kind of not_read evidence, alone or
+          with what was not read, as the collector notes print it (for example
+          {linux: ['keystore', 'nss'], cbom: ['cbom|ssh_kex']}).
+      when: pqc_accepted_gaps is defined
+
     - name: Refuse key store passwords in a shape the collector cannot pass on
       ansible.builtin.assert:
         that:
@@ -377,6 +400,9 @@
           AAP: did any platform endpoint accept a connection from the execution environment?
           Only a feature the device genuinely does not have (an IOS image without IPsec) is named
           in pqc_optional_commands: {<platform>: [<command>]}.
+          not_read|<kind>|<what> / untrusted_path: evidence the collector did not read (a key store
+          that needs a password: set pqc_keystore_passwords). A gap the site knowingly accepts is
+          named in pqc_accepted_gaps: {<platform>: [<kind> or <kind>|<what>]}.
           Import: is the file a CycloneDX 1.6 CBOM (or a pqc_crypto_report), dated, and not
           older than pqc_import_max_age_days?
 

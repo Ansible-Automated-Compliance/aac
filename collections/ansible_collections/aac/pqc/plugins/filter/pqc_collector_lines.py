@@ -1454,7 +1454,7 @@ def _parse_panos(raw):
 WINDOWS_TLS13_MIN_BUILD = 20348
 
 _PASS_THROUGH = ("cert", "sshkey", "kex", "missing_cmd", "truncated", "unsafe_name",
-                 "sshd_t_unavailable", "untrusted_path", "section_error", "info")
+                 "sshd_t_unavailable", "untrusted_path", "section_error", "not_read", "info")
 _SSHCFG = {"ciphers": ("ssh:encryption", "symmetric"), "macs": ("ssh:mac", "hashing"),
            "hostkeyalgorithms": ("ssh:hostkey_algorithms", "signature")}
 
@@ -2075,7 +2075,8 @@ def pqc_aap_plan(api_results, settings):
             for label in has or ["no key, certificate or password"]:
                 held[label] = held.get(label, 0) + 1
             if "private key" in has or "signed certificate" in has:
-                out.note("not_read", "aap", "credential:%s" % out.nm(c.get("id", "unknown"), "aap"),
+                # not a read that failed: the key is read where it is used (read_elsewhere, a note)
+                out.note("read_elsewhere", "aap", "credential:%s" % out.nm(c.get("id", "unknown"), "aap"),
                          "holds a %s. The API returns it encrypted, so its algorithm is read on the managed "
                          "node from authorized_keys by the Linux collector, not here" % " and a ".join(
                              x for x in has if x != "password"))

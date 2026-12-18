@@ -428,9 +428,22 @@ def _render(stdout_lines, extra=None, host="fixture-target"):
         return json.loads(out.read_text())
 
 
+# The gaps the site in these tests accepts (pqc_accepted_gaps):
+# - linux: the site the captures were taken at supplied no key store passwords, knowingly; the two
+#   protected stores in each Linux capture are gaps it accepts. Without this the captured collections
+#   are incomplete (test_linux_capture_without_the_sites_acceptance_is_incomplete).
+# - cbom: the CBOMs imported in these tests describe an application and hosts without an SSH server, so
+#   they hold no SSH asset, and a CBOM states nothing about a class it holds no asset of. The site
+#   accepts that for SSH; without it the import is incomplete (test_pqc_cbom.py,
+#   test_a_cbom_with_no_asset_of_a_required_class_is_incomplete).
+CAPTURE_SITE_ACCEPTED_GAPS = {"linux": ["keystore"], "cbom": ["cbom|ssh_host_keys", "cbom|ssh_kex"]}
+
+
 def _attested(profile=None, **federal):
+    """The site's declarations: attestations, the profile, and the gaps it accepts (above)."""
     d = json.loads((FIX / "attestations_all_true.json").read_text())
     d.pop("_comment")
+    d["pqc_accepted_gaps"] = CAPTURE_SITE_ACCEPTED_GAPS
     if profile:
         d["pqc_profile"] = profile
     d["pqc_attestations"]["federal"].update(federal)
@@ -667,6 +680,24 @@ def _linux(name):
     unread = UNREAD_LISTENER.get(name)
     raw = _linux_raw(name)
     return lines_for([l for l in raw if not (unread and l.startswith(unread))], "linux")
+
+
+def test_linux_capture_without_the_sites_acceptance_is_incomplete():
+    """A key store that needs a password and was not opened is evidence not read: incomplete unless the
+    site accepts that gap (pqc_accepted_gaps), by kind or by store."""
+    site = _attested("federal")
+    site.pop("pqc_accepted_gaps")
+    out = _render(_linux("linux_rhel9"), site, host="web-01")
+    assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == []
+    assert out["system_info"]["collector_incomplete"] == [
+        "not_read|keystore|/etc/app-trust.truststore|no certificate can be read without the store password",
+        "not_read|keystore|/opt/app/conf/protected.p12|no certificate can be read without the store password"]
+    site["pqc_accepted_gaps"] = {"linux": ["keystore|/etc/app-trust.truststore"]}
+    out = _render(_linux("linux_rhel9"), site, host="web-01")
+    assert out["system_info"]["collector_incomplete"] == [
+        "not_read|keystore|/opt/app/conf/protected.p12|no certificate can be read without the store password"]
+    site["pqc_accepted_gaps"] = {"windows": ["keystore"]}          # another platform's list accepts nothing here
+    assert _render(_linux("linux_rhel9"), site, host="web-01")["system_info"]["collector_ok"] is False
 
 
 def test_linux_parser_copies_every_other_line_unchanged_and_in_order():
@@ -971,13 +1002,17 @@ def test_linux_key_file_or_store_that_could_not_be_read_is_never_a_row():
     oversized = "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB"
     nss = "not_read|nss|/etc/brokennss|certutil could not list the database"
     read = "sshkey|/home/frank/.ssh/authorized_keys|ED25519|256"
-    out = _render(lines_for([held_no_key, nss, read, "end:ok"], "linux"), _attested("general"), host="web-01")
+    site = dict(_attested("general"), pqc_accepted_gaps={"linux": ["nss"]})     # the site accepts the database
+    out = _render(lines_for([held_no_key, nss, read, "end:ok"], "linux"), site, host="web-01")
     assert [r["asset"] for r in out["pqc"]["crypto_inventory"]] == ["web-01:/home/frank/.ssh/authorized_keys"]
     assert out["system_info"]["collector_notes"] == ["unparsable|sshkey|/home/bob/.ssh/authorized_keys", nss]
     # an authorized_keys file that was not read leaves the SSH key class incomplete: no row at all
-    out = _render(lines_for([held_no_key, oversized, nss, read, "end:ok"], "linux"), _attested("general"), host="web-01")
+    out = _render(lines_for([held_no_key, oversized, nss, read, "end:ok"], "linux"), site, host="web-01")
     assert out["pqc"]["crypto_inventory"] == [] and out["system_info"]["collector_incomplete"] == [oversized]
     assert oversized in out["system_info"]["collector_notes"]
+    # not accepted, the database that could not be listed is incomplete too
+    out = _render(lines_for([held_no_key, nss, read, "end:ok"], "linux"), _attested("general"), host="web-01")
+    assert out["system_info"]["collector_incomplete"] == [nss]
 
 
 # ── Endpoint: TLS, STARTTLS and SSH handshakes from the execution environment, no login ──
@@ -1174,9 +1209,9 @@ def test_aap_endpoints_come_from_the_api_records_and_the_variables():
         "not_read|endpoint|tls:mesh-execution:exec3.example.com:27199|recorded by the controller with protocol ws. "
         "The connection itself was not observed",
         "tls|mesh-execution:exec3.example.com:27199|plaintext|none",
-        "not_read|aap|credential:3|holds a private key. The API returns it encrypted, so its algorithm is read "
+        "read_elsewhere|aap|credential:3|holds a private key. The API returns it encrypted, so its algorithm is read "
         "on the managed node from authorized_keys by the Linux collector, not here",
-        "not_read|aap|credential:4|holds a private key and a signed certificate. The API returns it encrypted, so "
+        "read_elsewhere|aap|credential:4|holds a private key and a signed certificate. The API returns it encrypted, so "
         "its algorithm is read on the managed node from authorized_keys by the Linux collector, not here",
     ]
     info = dict(l.split("|")[1:3] for l in plan["lines"] if l.startswith("info|"))
@@ -1313,7 +1348,9 @@ def test_aap_rows_reach_the_mapper_and_the_policy_decides(tmp_path):
     assert by[("aap-control-plane:ssh_client:kex", "key_establishment", "curve25519-sha256")]["protocol"] == "ssh"
     assert out["system_info"]["platform"] == "aap" and "host" not in out["pqc"]
     assert out["system_info"]["collector_info"]["aap_controller"] == "version 4.7.2, ha True"
-    assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("not_read|")]) == 6
+    # the four endpoints not read are rows here; the two credentials are read on the managed nodes
+    assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("not_read|endpoint|")]) == 4
+    assert len([n for n in out["system_info"]["collector_notes"] if n.startswith("read_elsewhere|aap|credential:")]) == 2
     # a path with no TLS is a row the policy evaluates: it reports each one, by name
     for asset in ("gateway:gw1.example.com:8446", "mesh-execution:exec3.example.com:27199"):
         row = by[("aap-control-plane:tls:" + asset, "key_establishment", "plaintext")]
@@ -1563,15 +1600,18 @@ def test_aap_paths_with_no_tls_alone_are_evidence_and_refusals_alone_are_not(tmp
             r["json"]["results"] = [{"id": 6, "hostname": "exec3.example.com", "node_type": "execution",
                                      "listener_port": 27199, "protocol": "ws"}]
     plan = _aap_plan(api, url="http://aap.example.com", database_host="")
-    lines = lines_for({"plan": plan, "reads": [], "ssh_client": None}, "aap")
+    client = (CAPTURED / "ssh_client_openssh_10.txt").read_text().splitlines()
+    lines = lines_for({"plan": plan, "reads": [], "ssh_client": client}, "aap")
     assert plan["endpoints"] == [] and lines[-1] == "end:ok"
     out = _render(lines, _attested("general"), host="aap-control-plane")
-    assert [(r["asset"], r["algorithm"]) for r in out["pqc"]["crypto_inventory"]] == [
+    assert [(r["asset"], r["algorithm"]) for r in out["pqc"]["crypto_inventory"] if ":tls:" in r["asset"]] == [
         ("aap-control-plane:tls:gateway:aap.example.com:80", "plaintext"),
         ("aap-control-plane:tls:mesh-execution:exec3.example.com:27199", "plaintext")]
+    assert out["system_info"]["collector_ok"] is True
     report = _evaluate(out, tmp_path)
-    assert report["compliant"] is False and report["inventory_assets_unrecognised"] == 2
-    assert report["inventory_assets_pqc"] == 0
+    unrecognised = {c["asset"] for c in report["inventory_classification"] if c["class"] == "unrecognised"}
+    assert report["compliant"] is False and {"aap-control-plane:tls:gateway:aap.example.com:80",
+                                             "aap-control-plane:tls:mesh-execution:exec3.example.com:27199"} <= unrecognised
     # only refusals: nothing was read and nothing is stated, so there is no result to store
     plan = _aap_plan(_aap_with_nodes(["127.0.0.1"]), url="https://localhost", database_host="")
     lines = lines_for({"plan": plan, "reads": [], "ssh_client": None}, "aap")
@@ -1655,7 +1695,8 @@ def test_aap_reader_with_no_openssl_is_reported_as_that_and_not_as_a_network_fau
     # what collect_pqc_endpoint_facts.yml printed in an execution environment with no openssl command
     reader = lines_for(["missing_cmd|openssl", "end:skipped"], "endpoint")
     reads = [{"host": e["host"], "lines": reader} for e in plan["endpoints"]]
-    lines = lines_for({"plan": plan, "reads": reads, "ssh_client": None}, "aap")
+    client = (CAPTURED / "ssh_client_openssh_10.txt").read_text().splitlines()
+    lines = lines_for({"plan": plan, "reads": reads, "ssh_client": client}, "aap")
     why = ("the endpoint reader did not run: the execution environment has no openssl command. "
            "Nothing was sent to this port")
     assert "not_read|endpoint|tls:gateway:aap.example.com:443|" + why in lines

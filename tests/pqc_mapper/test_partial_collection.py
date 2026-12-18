@@ -239,6 +239,11 @@ def _cbom_module():
                       / "plugins" / "filter" / "pqc_cbom.py")
 
 
+def _ssh_client():
+    """What `ssh -G` printed in an execution environment (captured), for the control-plane reader."""
+    return (HERE / "captured" / "ssh_client_openssh_10.txt").read_text().splitlines()
+
+
 def _render_lines(lines, platform, **extra):
     """The mapper on exactly these collector lines, with the fixture's site declarations."""
     def replace(fixture_lines):
@@ -368,10 +373,11 @@ def test_imports_a_missing_command_line_makes_the_collection_incomplete():
     cbom = _cbom_module()
     doc = json.loads((HERE / "fixtures" / "cbom_other_tool.json").read_text())
     imp = json.loads(json.dumps(cbom.pqc_cbom_import(doc, "fixture-host.example.net", "2026-12-07", 30)))
-    _whole(_render_lines(imp["lines"], "cbom", pqc_imported_rows=imp["rows"]))
+    app = {"pqc_required_sections": ["certificates", "tls_listeners"]}     # an application's CBOM: no SSH
+    _whole(_render_lines(imp["lines"], "cbom", pqc_imported_rows=imp["rows"], **app))
     lines = list(imp["lines"])
     lines.insert(lines.index("end:ok"), "missing_cmd|cbom-reader")
-    _refused(_render_lines(lines, "cbom", pqc_imported_rows=imp["rows"]), "missing_cmd|cbom-reader")
+    _refused(_render_lines(lines, "cbom", pqc_imported_rows=imp["rows"], **app), "missing_cmd|cbom-reader")
 
     report = json.loads((HERE / "fixtures" / "pqc_ansible_snapshot.json").read_text())
     snap = json.loads(json.dumps(cbom.pqc_snapshot_import(report, "2026-12-07", 30)))
@@ -389,7 +395,7 @@ def test_the_aap_reader_keeps_its_contract_for_the_commands_it_files_as_unreadab
     plan = {"lines": [], "endpoints": [{"host": "aap.example.com", "roles": {"443": "gateway"}}]}
     reader = base.lines_for(["missing_cmd|openssl", "end:skipped"], "endpoint")
     lines = base.lines_for({"plan": plan, "reads": [{"host": "aap.example.com", "lines": reader}],
-                            "ssh_client": None}, "aap")
+                            "ssh_client": _ssh_client()}, "aap")
     stated = list(lines)
     stated.insert(stated.index("end:unreachable"), "tls|gateway:aap.example.com:80|plaintext|none")
     stated[stated.index("end:unreachable")] = "end:ok"
@@ -446,7 +452,7 @@ def test_the_aap_reader_files_an_unprobed_port_as_unreadable_like_any_port_it_di
     plan = {"lines": [], "endpoints": [{"host": "aap.example.com", "roles": {"443": "gateway"}}]}
     reads = [{"host": "aap.example.com", "lines": ["info|platform|endpoint", "tls_unprobed|443|unknown",
                                                    "tls13|tls:443|unknown", "end:ok"]}]
-    lines = list(_plugin().pqc_collector_lines({"plan": plan, "reads": reads, "ssh_client": None}, "aap"))
+    lines = list(_plugin().pqc_collector_lines({"plan": plan, "reads": reads, "ssh_client": _ssh_client()}, "aap"))
     assert "tls|gateway:aap.example.com:443|unreadable|unknown" in lines
     assert any(l.startswith("not_read|endpoint|tls:gateway:aap.example.com:443|") for l in lines)
     assert not any(l.startswith(("tls_unprobed", "unparsed|")) for l in lines)
@@ -627,13 +633,23 @@ def test_an_authorized_keys_file_that_was_not_read_makes_the_collection_incomple
     assert out["system_info"]["collector_ok"] is True and line in out["system_info"]["collector_notes"]
 
 
-def test_a_store_that_needs_a_password_stays_a_note():
-    """not_read|nss and not_read|keystore are documented notes (a store that needs a password):
-    only the authorized_keys kind of not_read is an incompleteness marker on Linux."""
-    for line in ("not_read|keystore|/opt/app/store.p12|no certificate can be read without the store password",
-                 "not_read|nss|/etc/pki/nssdb|certutil is not installed"):
-        out = _render(lambda lines, line=line: _before_end(lines, line))
+@pytest.mark.parametrize("line", [
+    "not_read|keystore|/opt/app/store.p12|no certificate can be read without the store password",
+    "not_read|nss|/etc/pki/nssdb|certutil is not installed"])
+def test_a_store_that_was_not_read_is_incomplete_unless_the_site_accepts_it(line):
+    """A key store or NSS database that was not read (password needed, tool missing) is evidence not
+    read. A site that knowingly supplies no passwords accepts it, by kind or by store."""
+    out = _render(lambda lines: _before_end(lines, line))
+    assert out["system_info"]["collector_incomplete"] == [line] and not _playbook_accepts(out)
+    kind, what = line.split("|")[1:3]
+    for accepted in ([kind], [kind + "|" + what]):
+        out = _render(lambda lines: _before_end(lines, line), pqc_accepted_gaps={"linux": accepted})
         assert out["system_info"]["collector_ok"] is True and line in out["system_info"]["collector_notes"]
+    out = _render(lambda lines: _before_end(lines, line), pqc_accepted_gaps={"linux": [kind + "|/elsewhere"]})
+    assert out["system_info"]["collector_ok"] is False
+    # the store belongs to the certificates section: a site that does not require it is told, not refused
+    out = _render(lambda lines: _before_end(lines, line), pqc_required_sections=["ssh_host_keys", "ssh_kex", "tls_listeners"])
+    assert out["system_info"]["collector_ok"] is True
 
 
 # ── endpoint reader: a port the operator listed that was not read ──
@@ -712,7 +728,7 @@ def test_the_aap_reader_files_a_port_it_did_not_read_as_a_row_not_a_gap():
     plan = {"lines": [], "endpoints": [{"host": "aap.example.com", "roles": {"443": "gateway", "8443": "controller"}}]}
     reader = ["info|platform|endpoint", "tls|443|X25519|TLSv1.3|refused", "tls13|tls:443|yes",
               "not_read|endpoint|tls:8443|no TCP connection from the execution environment", "end:ok"]
-    lines = base.lines_for({"plan": plan, "reads": [{"host": "aap.example.com", "lines": reader}], "ssh_client": None}, "aap")
+    lines = base.lines_for({"plan": plan, "reads": [{"host": "aap.example.com", "lines": reader}], "ssh_client": _ssh_client()}, "aap")
     out = _render_lines(lines, "aap")
     assert out["system_info"]["collector_ok"] is True
     assert any(n.startswith("not_read|endpoint|tls:controller:aap.example.com:8443|") for n in out["system_info"]["collector_notes"])
@@ -834,3 +850,117 @@ def test_an_endpoint_port_not_read_counts_against_the_section_it_reads(marker, s
     out = _render(lambda lines: _before_end(lines, marker), pqc_platform_resolved="endpoint", pqc_required_sections=sections)
     assert (out["system_info"]["collector_incomplete"] == [marker]) is incomplete
     assert marker in out["system_info"]["collector_notes"]
+
+
+# ── evidence a collector says it did not read: incomplete unless the site accepts it (pqc_accepted_gaps) ──
+
+@pytest.mark.parametrize("reply, marker", [
+    ("ltm/cipher/group", "not_read|cipher group|/Common/cg-pqc|"),
+    ("ltm/cipher/rule", "not_read|cipher rule|/Common/cr-pqc|"),
+])
+def test_bigip_a_cipher_group_or_rule_not_in_the_reply_makes_the_collection_incomplete(reply, marker):
+    base = _collectors()
+    raw = base._bigip_raw("bigip_pqc")
+    _whole(_render_lines(base.lines_for(raw, "bigip"), "bigip"))
+    raw[reply]["items"] = []
+    lines = base.lines_for(raw, "bigip")
+    line = next(l for l in lines if l.startswith(marker))
+    assert lines[-1] == "end:ok"
+    _refused(_render_lines(lines, "bigip"), line)
+    kind = marker.split("|")[1]
+    assert _render_lines(lines, "bigip", pqc_accepted_gaps={"bigip": [kind]})["system_info"]["collector_ok"] is True
+
+
+def _aap(ssh_client="captured", api_status=200):
+    """The control-plane reader with one planned host read; the API read of instances answers api_status."""
+    base = _collectors()
+    api = base._aap_api()
+    for r in api:
+        if r["item"]["key"] == "controller_instances":
+            r["status"] = api_status
+    plan = base._aap_plan(api)
+    reads = [base._aap_read(e["host"], e["ports"]) for e in plan["endpoints"]]
+    client = _ssh_client() if ssh_client == "captured" else ssh_client
+    return base.lines_for({"plan": plan, "reads": reads, "ssh_client": client}, "aap")
+
+
+def test_aap_a_read_that_did_not_happen_makes_the_collection_incomplete():
+    _whole(_render_lines(_aap(), "aap"))
+    lines = _aap(ssh_client=None)                                     # ssh -G did not run
+    line = next(l for l in lines if l.startswith("not_read|aap|ssh_client|"))
+    _refused(_render_lines(lines, "aap"), line)
+    assert _render_lines(lines, "aap", pqc_accepted_gaps={"aap": ["aap|ssh_client"]})["system_info"]["collector_ok"] is True
+    lines = _aap(api_status=401)                                      # an API read the token was refused
+    line = next(l for l in lines if l.startswith("not_read|aap|api controller_instances|"))
+    _refused(_render_lines(lines, "aap"), line)
+
+
+def test_aap_a_credential_whose_key_is_read_on_the_managed_node_is_a_note():
+    """Not a read that failed: the API returns the key encrypted, and the Linux collector reads its
+    algorithm from authorized_keys where it is used (read_elsewhere)."""
+    out = _render_lines(_aap(), "aap")
+    assert [n for n in out["system_info"]["collector_notes"] if n.startswith("read_elsewhere|aap|credential:")]
+    assert out["system_info"]["collector_ok"] is True
+
+
+@pytest.mark.parametrize("line", [
+    "untrusted_path|sshd",
+    "not_read|rdp_listener|Win32_TSGeneralSetting|the listener setting could not be read",
+    "not_read|winrm_listener|WSMan:\\localhost\\Listener|the listener configuration could not be read",
+])
+def test_windows_a_listener_or_sshd_not_read_makes_the_collection_incomplete(line):
+    base = _collectors()
+    raw = base._windows_raw("windows_legacy")
+    raw.insert(raw.index("end:ok"), line)
+    lines = base.lines_for(raw, "windows")
+    assert line in lines and lines[-1] == "end:ok"
+    _refused(_render_lines(lines, "windows"), line)
+    kind = "untrusted_path" if line.startswith("untrusted_path") else line.split("|")[1]
+    assert _render_lines(lines, "windows", pqc_accepted_gaps={"windows": [kind]})["system_info"]["collector_ok"] is True
+
+
+@pytest.mark.parametrize("line", ["info|rdp_listener|disabled", "info|winrm_listener|service not running"])
+def test_windows_a_listener_that_is_positively_absent_is_complete(line):
+    base = _collectors()
+    raw = base._windows_raw("windows_legacy")
+    raw.insert(raw.index("end:ok"), line)
+    _whole(_render_lines(base.lines_for(raw, "windows"), "windows"))
+
+
+def test_the_windows_collector_says_not_read_unless_a_positive_check_says_absent():
+    """Static: the RDP and WinRM catch blocks print not_read, except after the registry (RDP off) or the
+    service state (WinRM stopped) says there is no listener."""
+    text = (TASKS / "collect_pqc_windows_facts.yml").read_text()
+    assert "info|rdp_listener|not read" not in text and "info|winrm_listener|not read" not in text
+    assert "fDenyTSConnections" in text and "if ($deny -eq 1) { $out.Add('info|rdp_listener|disabled') }" in text
+    assert "not_read|rdp_listener|Win32_TSGeneralSetting|" in text
+    assert "$svc.Status -ne 'Running') { $out.Add('info|winrm_listener|service not running') }" in text
+    assert "not_read|winrm_listener|" in text
+
+
+def _accepted_gate_passes(value):
+    tasks = yaml.safe_load(PLAYBOOK.read_text())[0]["tasks"]
+    gate = next(t for t in tasks if t.get("name", "").startswith("Refuse a pqc_accepted_gaps"))
+    return all(str(template("{{ (" + c + ") | bool }}", {"pqc_accepted_gaps": value})).lower() == "true"
+               for c in gate["ansible.builtin.assert"]["that"])
+
+
+@pytest.mark.parametrize("value, accepted", [
+    ({"linux": ["keystore", "nss|/etc/pki/nssdb"]}, True),
+    ({}, True),
+    ({"linux": "keystore"}, False),                # a string: would be searched as text
+    ({"linux": {"keystore": True}}, False),
+    ({"linux": [["keystore"]]}, False),
+    ({"solaris": ["keystore"]}, False),
+    (["keystore"], False),
+])
+def test_the_playbook_refuses_an_accepted_gap_list_of_another_shape(value, accepted):
+    assert _accepted_gate_passes(value) is accepted
+
+
+def test_the_default_accepts_no_gap_and_a_string_accepts_nothing():
+    line = "not_read|keystore|/opt/app/store.p12|no certificate can be read without the store password"
+    for value in (None, {"linux": "keystore|/opt/app/store.p12 keystore"}, "keystore"):
+        extra = {} if value is None else {"pqc_accepted_gaps": value}
+        out = _render(lambda lines: _before_end(lines, line), **extra)
+        assert out["system_info"]["collector_incomplete"] == [line], value

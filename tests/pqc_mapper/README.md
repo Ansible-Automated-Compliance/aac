@@ -105,7 +105,9 @@ Where the added rows come from: 29 sshd rows (5 ciphers, 8 MACs, 16 host-key alg
 hash row per listener that completed a handshake; a key row and a signature-hash row per served
 certificate; the listener on 10443, which only discovery finds; 4 rows for the keys in the two
 `authorized_keys` files; and two rows for each of the 2 NSS and 3 key-store certificates. The two
-password-protected stores give no row and one `not_read` note each. The non-TLS listeners (22, 8080, 7000)
+password-protected stores give no row and one `not_read` line each, which makes the collection
+incomplete unless the site accepts it: the tests state that site (`pqc_accepted_gaps: {linux: ['keystore']}`,
+`CAPTURE_SITE_ACCEPTED_GAPS` in test_pqc_collectors.py), and one test holds the capture without it to incomplete. The non-TLS listeners (22, 8080, 7000)
 produce no row. The row still unrecognised on RHEL 10 is the listed port 9443, which offers only RSA key
 transport: RHEL 10's DEFAULT policy will not negotiate it, so the probe saw no handshake. New findings on
 both: sshd's default MAC list accepts `hmac-sha1` (IR 8547 Table 8), and `chacha20-poly1305` and `umac-128`
