@@ -536,6 +536,7 @@ AK_USERS = {
     "carol": "denied",     # the read as carol fails (a link to a file only root can read)
     "dave": "slow",        # the read as dave times out
     "erin": "norun",       # read, and ssh-keygen could not be started as erin
+    "frank": "multi",      # read, holds an ED25519 key, two RSA 2048 keys and a comment: every type and size
 }
 
 
@@ -554,11 +555,17 @@ def _run_authorized_keys_block(tmp_path, getent=True):
         pytest.skip("needs bash and ssh-keygen")
     key = tmp_path / "k"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f", str(key)], check=True)
+    rsa = []
+    for n in (1, 2):
+        subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-N", "", "-C", "", "-f", str(tmp_path / ("r%d" % n))], check=True)
+        rsa.append((tmp_path / ("r%d.pub" % n)).read_text())
     passwd = []
     for user, kind in AK_USERS.items():
         home = tmp_path / "home" / user
         (home / ".ssh").mkdir(parents=True)
         body = key.with_suffix(".pub").read_text() if kind != "nokey" else "# no key here\n"
+        if kind == "multi":
+            body = "# keys for frank\n" + body + rsa[0] + 'from="192.0.2.0/24" ' + rsa[1]
         (home / ".ssh" / "authorized_keys").write_text(body)
         passwd.append("%s:x:1000:1000::%s:/bin/bash" % (user, home))
     stubs = "\n".join([
@@ -581,6 +588,9 @@ def test_the_collector_tells_a_file_it_could_not_read_from_a_file_with_no_key(tm
     lines = _run_authorized_keys_block(tmp_path)
     ak = {u: str(tmp_path / "home" / u / ".ssh" / "authorized_keys") for u in AK_USERS}
     assert "sshkey|%s|ED25519|256" % ak["alice"] in lines
+    # several keys in one file: one line per distinct type and size, as with ssh-keygen -lf <file>
+    assert sorted(l for l in lines if ak["frank"] in l) == ["sshkey|%s|ED25519|256" % ak["frank"],
+                                                            "sshkey|%s|RSA|2048" % ak["frank"]]
     assert "sshkey|%s|unparsable|" % ak["bob"] in lines
     assert "not_read|authorized_keys|%s|it could not be read as its user, exit 1" % ak["carol"] in lines
     assert "not_read|authorized_keys|%s|reading it as its user timed out after 10 s" % ak["dave"] in lines
