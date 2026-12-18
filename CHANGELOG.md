@@ -2,14 +2,22 @@
 
 ## Unreleased
 
-### Fixed — the install guide showed a real-looking database password
+### Fixed — CIS Ubuntu 22.04 and Amazon Linux 2023 assessments report on the host
 
-- `install/existing-aap/README.md` §6.3 created the database secrets with the literal value `compliance`. The example now uses placeholders and says no password has a default. **If you created `compliance_db_password` or `compliance_reader_password` by copying that example, replace them** (the next block in that section shows how).
+- Both playbooks ran their own small collectors, whose field names the rebuilt library modules do not read, so almost every control was stored as failed for lack of evidence. They now follow the CIS RHEL 9 assessment: the shared collector, the shared mapper, the gated `main/compliance_report`, with the profile, coverage and unassessed sections stored with the row. New survey variables `cis_ubuntu_22_04_profile` / `cis_ubuntu_22_04_attestations` and `cis_amazon_linux_2023_profile` / `cis_amazon_linux_2023_attestations`, validated by the new shared `ansible/tasks/cis_linux_profile_attest.yml`.
+- The shared collector gains a Debian-family block (`deb_raw`: dpkg package states, unit states, running and persisted sysctl, the PAM common files, account and group rows without password or comment fields, banners, ufw, AppArmor, AIDE, limits, apport, cron directory modes) and the mapper a section that is emitted only from that block. RPM hosts receive what they received before (the RHEL 9 test fixture renders byte for byte the same).
+- Both playbooks follow the fail-closed rules of the CIS RHEL 9 one: a report that does not state `total_controls`, `passed_controls`, `failed_controls` as numbers and `compliant` as a boolean is refused, the policy's own verdict is passed to `aac_store_results` (`aac_result_compliant`), no row is stored without the policy fingerprint (`aac_result_require_policy_sha`, `resolve_evidence_provenance.yml`), and the OPA input and the report are written `0600`. The deprecated `cis.amazon_linux_2023` package (`/violations`, `/compliance_summary`) is no longer queried.
+- Measured on live hosts: Ubuntu 22.04 from 0 to 140 of 246 controls passed, with 1 control still lacking evidence (was every control); Amazon Linux 2023 from 13 to 102 of 179, with 5 lacking evidence (was 145). CIS RHEL 9 is unchanged at 151 of 263. Expect the stored Ubuntu and Amazon Linux percentages to rise.
 
-### Changed — no document under `docs/` carries the handover-audit "unverified" banner any more
+### Added — AAC - Assert Fresh Results: fail when an expected framework or host is stale
 
-- The 60 documents flagged by the handover audit of 2026-08-31 were each checked against the tree: **34 corrected** in place (paths, playbook and template names, endpoints, counts measured at the pinned policy commit, site detail replaced by placeholders; each carries `**Last reviewed:** 2026-12-15`, and 17 of them carry a "Not re-verified" note naming exactly what cannot be checked from this repository), **26 archived** to `docs/archive/` with a note saying what the document was, when it stopped being current and what replaces it, **0 deleted**. `docs/README.md` now lists every document and the archive, and its "most-asked-for" links point at current documents (the standard install, the RHPDS pointer, evidence immutability) instead of archived guides.
-- The 14 flagged documents outside `docs/` were checked against the code beside them and corrected in place: the ten `aac.host_facts` role READMEs (collection name in the examples, variable tables and counts taken from each role's `defaults/` and `tasks/`, an OPA example that posted to a package path the library does not have), `ansible/roles/aac_enforceauth_bridge/README.md`, `decision-environments/windows-eventlog/README.md` (base image, `REGISTRY`, site values replaced by placeholders), `integrations/external_policy_libraries/README.md` and `scripts/INSTALL.md` (version, clone directory, which templates `configure_aap.sh` creates, the real backup playbook name). No file in the repository carries the audit banner.
+- `ansible/playbooks/aac_assert_fresh_results.yml` checks each framework in `aac_freshness_frameworks` (optionally per host) and each host in `aac_freshness_fact_hosts` against its own age limit and fails the job when one is stale or has never produced a row. The daily health check only warns when nothing at all ran in 24 hours, so one busy framework hid another that had stopped. Read-only; nothing declared is a failure.
+
+### Fixed — found by running main nightly against a live AAP
+
+- **CIS Ubuntu 22.04 assessment passed green and stored nothing.** The playbook queried `cis_ubuntu_22_04/compliance_assessment`, which the rebuilt (v3.0.0) library module no longer has, took the empty answer as "policy not deployed" and ended successfully. It now queries `cis_ubuntu_22_04/main/compliance_report`, reads the flat report, records the benchmark version the policy reports, and fails when OPA returns no report. The Amazon Linux 2023 assessment fails the same way instead of printing a notice.
+- **Policy loader ran out of memory** (job pod killed, exit 137) on the full library: every registered result carried the whole file listing of its framework directory. It now loops over one small record per file; the job output is readable again.
+- **First policy load after an upgrade failed when the library had renamed files.** The old copy was still loaded under its old id, OPA refused the new file ("package annotation redeclared"), and the old copy was pruned only afterwards, so the framework stayed empty until the loader was run a second time. Files that failed are now retried after the prune.
 
 ### Fixed — stored results: the policy's own counts, the IEC 62443 report, stored-facts profiles
 
@@ -60,6 +68,14 @@ Thirteen review findings. Several change what an operator sees; those are listed
 - **Report files are private.** The CIS, STIG and PQC assessment playbooks write the OPA input and the report `0600` in a `0700` directory (they were written with default permissions in a `0755` directory). An existing report directory is changed to `0700` on the next run.
 - The CIS RHEL 9, STIG and PQC playbooks refuse a report that does not state its counts as numbers and `compliant` as a boolean, instead of defaulting them to 0 and false. The CIS Linux mapper treats a world-writable list with no count as an incomplete sweep.
 - Tests: `tests/test_store_results_verdict.py` (the role's computation, database and OPA replaced), `tests/test_fact_to_verdict_playbooks.py`, `tests/stig_mapper/test_mapper_missing_evidence.py`, `tests/pqc_mapper/test_partial_collection.py`, `tests/cis_mapper/test_no_evidence.py`; `tests/stig_mapper/check_no_pass_without_evidence.py` runs the empty-evidence check against the policies (needs `opa`).
+### Fixed — installer passwords never travel on a command line; no default database password in the demo check
+
+- `scripts/install.sh` forwarded the AAP, database and reader passwords to `configure_aap.sh` and `install_postgres.sh` as arguments, where they were visible in the process list. They now go to the child in its environment (`AAC_AAP_PASSWORD`, `AAC_PG_PASSWORD`, `AAC_READER_PASSWORD`). The three variables are also the preferred way to give the passwords to `install.sh` itself; the `--aap-password`, `--pg-password` and `--reader-password` flags still work, and the usage examples no longer show them.
+- `install_postgres.sh` reads `AAC_PG_PASSWORD` and `AAC_READER_PASSWORD`. It used to reset `READER_PASSWORD` to empty at start, so the "export READER_PASSWORD" hint in its own error message could not work.
+- `fresh_install_05_install_aac.yml` passes the vaulted database password to `install.sh` in the environment, not as `--pg-password`.
+- `scripts/check_rhpds_demo.sh` fell back to a database password assembled from string pieces at runtime when `--pg-password` was not given. There is no default now: without `--pg-password` or `AAC_PG_PASSWORD` the database checks fail as "not run".
+- `tests/test_installer_passwords_not_on_argv.py` keeps these true.
+- `.github/dependabot.yml`: the weekly Python group no longer filters on update type, so range (`>=`) requirements join the one grouped pull request (ten separate ones arrived on 2026-11-30). `.github/CODEOWNERS`: the rule for `/demos/`, a directory that no longer exists, is removed.
 
 ### Added — check mode for the playbooks that change managed hosts
 
