@@ -37,7 +37,7 @@ click==8.5.1
 
 # Excel export support (optional)
 openpyxl==3.1.5
-xlsxwriter==3.3.5
+xlsxwriter==3.3.6
 
 # Email reporting uses smtplib from the standard library; nothing to install.
 
@@ -45,22 +45,22 @@ xlsxwriter==3.3.5
 tqdm==4.70.1
 
 # YAML configuration support
-PyYAML==6.0.4
+PyYAML==6.0.5
 
 # Rich formatting for console output
 rich==15.0.0
 
 # API development (if building REST API)
-fastapi==0.165.1
-uvicorn==0.55.0
+fastapi==0.168.1
+uvicorn==0.57.0
 
 # Authentication and security
 # SECURITY: bumped 48.0.1 -> 50.0.0 to fix PKCS#7 EnvelopedData Bleichenbacher oracle
 # (affected >=44.0.0,<50.0.0; Dependabot #2).
-cryptography==50.0.2
+cryptography==51.0.1
 
 # Caching
-redis==8.2.0
+redis==8.2.1
 
 # Task scheduling
 celery==5.7.0
