@@ -210,8 +210,46 @@
     if command -v ssh-keygen >/dev/null 2>&1 && command -v getent >/dev/null 2>&1; then
       akp=$(printf '%s\n' "$st" | awk '$1=="authorizedkeysfile"{$1=""; print; exit}')
       [ -n "$akp" ] || akp=".ssh/authorized_keys"
-      # one root-owned 0600 file holds what each user file gave, for the parse step; removed below
-      akt=$(mktemp)
+      # Every command run as a user (runuser) has every descriptor above 2 closed (3 is this
+      # collector output channel): it gets no descriptor of the collector but its own stdin,
+      # stdout and stderr, which below are pipes read and written only by a root process under
+      # its own timeout, never a root file. A user process that stops, or forks a child that
+      # keeps a pipe open, is bounded by those timeouts: no step waits longer than 12 seconds.
+      # akfile <user> <file> <name as printed>: the lines for one authorized_keys file. Two fresh
+      # root-owned 0600 temporary files (what was read, what ssh-keygen printed) live only for
+      # this one file and are removed before it returns (and by the trap if the run is stopped).
+      akfile() {
+        local u=$1 f=$2 sf=$3 st1 st2 ps sz kl kt
+        akt=$(mktemp) && kout=$(mktemp) || { echo "not_read|authorized_keys|$sf|no temporary file could be made"; rm -f "$akt"; return; }
+        timeout 10 runuser -u "$u" -- head -c 1048577 -- "$f" </dev/null 2>/dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- | timeout 12 cat >"$akt"
+        ps=("${PIPESTATUS[@]}"); st1=${ps[0]}; st2=${ps[1]}
+        if [ "$st1" = 124 ] || [ "$st2" = 124 ]; then echo "not_read|authorized_keys|$sf|reading it as its user timed out after 10 s"; rm -f "$akt" "$kout"; return; fi
+        if [ "$st1" != 0 ] || [ "$st2" != 0 ]; then echo "not_read|authorized_keys|$sf|it could not be read as its user, exit $st1"; rm -f "$akt" "$kout"; return; fi
+        sz=$(wc -c <"$akt"); sz=${sz//[!0-9]/}
+        if [ "${sz:-0}" -gt 1048576 ]; then echo "not_read|authorized_keys|$sf|too_large"; rm -f "$akt" "$kout"; return; fi
+        timeout 12 cat -- "$akt" | timeout 10 runuser -u "$u" -- ssh-keygen -lf - 2>/dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- | timeout 12 cat >"$kout"
+        ps=("${PIPESTATUS[@]}"); st1=${ps[1]}; st2=${ps[2]}
+        kl=$(head -c 1048576 -- "$kout")
+        rm -f "$akt" "$kout"
+        # ps[0] = 124: the feed to ssh-keygen was cut short, so it may have listed part of the file
+        if [ "${ps[0]}" = 124 ] || [ "$st1" = 124 ] || [ "$st2" = 124 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen timed out after 10 s"; return; fi
+        # 0: keys listed; 255: ssh-keygen read the text and found no key in it. Anything else
+        # means it did not run (runuser could not start it, a signal)
+        if [ "$st1" != 0 ] && [ "$st1" != 255 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen did not run as its user, exit $st1"; return; fi
+        # one line per distinct key type and size in the file, not one per key
+        kt=$(printf '%s\n' "$kl" | while IFS= read -r l; do
+          bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
+          # patterns open with a parenthesis: bash before 4.0 cannot parse a bare one inside $( )
+          case "$bits" in (""|*[!0-9]*) continue ;; esac
+          case "$typ" in (""|*[!A-Za-z0-9-]*) continue ;; esac
+          echo "$typ $bits"
+        done | sort -u)
+        if [ -z "$kt" ]; then echo "sshkey|$sf|unparsable|"; return; fi
+        printf '%s\n' "$kt" | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
+      }
+      akt=""; kout=""
+      trap 'rm -f "$akt" "$kout"' EXIT
+      trap 'rm -f "$akt" "$kout"; exit 143' TERM
       nu=0; nf=0; akseen="|"
       while IFS=: read -r u _ _ _ _ h _; do
         [ -n "$h" ] && [ -d "$h" ] || continue
@@ -227,9 +265,8 @@
           # The file is under the control of its user and this block runs as root, so it is read
           # ONLY with the privileges of that user (runuser; a link to a file only root can read
           # gives nothing), with a time limit, and the size cap is enforced on the read itself:
-          # head -c reads at most 1 MiB + 1 byte into a root-owned temporary file, and more than
-          # 1 MiB read means the file is too large (no stat before the read, so nothing changes
-          # between the check and the read). Reading and parsing are two steps, because
+          # head -c reads at most 1 MiB + 1 byte, and more than 1 MiB read means the file is too
+          # large (no stat before the read). Reading and parsing are two steps, because
           # ssh-keygen -lf exits 255 both when it cannot open a file and when it holds no key.
           # A file that was NOT READ (no runuser, the read failed or timed out, too large,
           # ssh-keygen did not run) is not_read|authorized_keys, and the collection is
@@ -237,31 +274,10 @@
           if ! command -v runuser >/dev/null 2>&1; then
             echo "not_read|authorized_keys|$sf|runuser is not installed, and the file is never read as root"; continue
           fi
-          : >"$akt"
-          timeout 10 runuser -u "$u" -- head -c 1048577 -- "$f" </dev/null >"$akt" 2>/dev/null; rc=$?
-          if [ "$rc" = 124 ]; then echo "not_read|authorized_keys|$sf|reading it as its user timed out after 10 s"; continue; fi
-          if [ "$rc" != 0 ]; then echo "not_read|authorized_keys|$sf|it could not be read as its user, exit $rc"; continue; fi
-          sz=$(wc -c <"$akt"); sz=${sz//[!0-9]/}
-          if [ "${sz:-0}" -gt 1048576 ]; then echo "not_read|authorized_keys|$sf|too_large"; continue; fi
-          kl=$(timeout 10 runuser -u "$u" -- ssh-keygen -lf - <"$akt" 2>/dev/null); rc=$?
-          : >"$akt"
-          if [ "$rc" = 124 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen timed out after 10 s"; continue; fi
-          # 0: keys listed; 255: ssh-keygen read the text and found no key in it. Anything else
-          # means it did not run (runuser could not start it, a signal)
-          if [ "$rc" != 0 ] && [ "$rc" != 255 ]; then echo "not_read|authorized_keys|$sf|ssh-keygen did not run as its user, exit $rc"; continue; fi
-          # one line per distinct key type and size in the file, not one per key
-          kt=$(printf '%s\n' "$kl" | while IFS= read -r l; do
-            bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
-            # patterns open with a parenthesis: bash before 4.0 cannot parse a bare one inside $( )
-            case "$bits" in (""|*[!0-9]*) continue ;; esac
-            case "$typ" in (""|*[!A-Za-z0-9-]*) continue ;; esac
-            echo "$typ $bits"
-          done | sort -u)
-          if [ -z "$kt" ]; then echo "sshkey|$sf|unparsable|"; continue; fi
-          printf '%s\n' "$kt" | while read -r typ bits; do echo "sshkey|$sf|$typ|$bits"; done
+          akfile "$u" "$f" "$sf"
         done
       done < <(getent passwd)
-      rm -f "$akt"
+      trap - EXIT TERM
     elif command -v ssh-keygen >/dev/null 2>&1; then
       # without getent the users, and so their authorized_keys files, cannot be listed
       echo "missing_cmd|getent"

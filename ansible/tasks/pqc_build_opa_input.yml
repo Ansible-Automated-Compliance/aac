@@ -144,6 +144,9 @@
 #                              data: rows and the measured TLS 1.3 fact
 #   info|, openssl|, mlkem_available|, crypto_policy|, fips|
 #                              data: system_info (collector_info, the host block)
+#   SINGLETONS: openssl|, mlkem_available|, crypto_policy|, fips| and info|platform| are
+#   printed at most once. A second one is never "the last one wins": the collection is
+#   incomplete (duplicate|<line>|<n> lines), as end:ok must already appear exactly once.
 #
 # Every other line above means the same on every platform: truncated,
 # section_error, tls_unprobed (the endpoint reader shares the Linux TLS probe), an unparsable
@@ -267,6 +270,8 @@
           'openssl': ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']}
          | combine(pqc_section_of_command | default({})) }}
     _all_sections: ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']
+    # lines a collector prints at most once (see the header); more than one makes the collection incomplete
+    _singletons: ['openssl', 'mlkem_available', 'crypto_policy', 'fips', 'info|platform']
     # the section a kind of not_read evidence belongs to; a kind in no entry counts against every section
     _section_of_gap: {'authorized_keys': ['ssh_host_keys'], 'nss': ['certificates'], 'keystore': ['certificates']}
     # gaps the site accepts for this platform (pqc_accepted_gaps: {platform: [name, ...]}, default none).
@@ -315,6 +320,12 @@
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
         {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required and ((p[1] | default('')) is search('(^|[/\\\\])ssh_host_[^/\\\\]*_key\\.pub$')) -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}
         {%- endif -%}
+      {%- endfor -%}
+      {#- lines that a collector prints once: a second one is not "the last one wins", it means the output
+          holds lines the collector did not write as it should (a process that wrote into it) -#}
+      {%- for k in _singletons -%}
+        {%- set c = _lines | select('match', '^' ~ (k | regex_escape) ~ '\\|') | list | length -%}
+        {%- if c > 1 -%}{%- set _ = n.append('duplicate|' ~ k ~ '|' ~ c ~ ' lines, the collector prints one') -%}{%- endif -%}
       {%- endfor -%}
       {#- a CBOM states no coverage: a required section counts as read only when the document holds an asset of
           that section's own kind (the part of the asset after "<host>:", as the mapper and the platform parsers

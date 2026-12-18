@@ -1098,3 +1098,88 @@ def test_a_name_emitted_as_printed_is_a_row_and_a_note_not_a_gap():
     out = _render_lines(lines, "bigip")
     _whole(out)
     assert note in out["system_info"]["collector_notes"]
+
+
+def test_a_process_run_as_the_user_reaches_no_collector_descriptor_and_cannot_hang_it(tmp_path):
+    """The authorized_keys block run by bash with the real `timeout`, `head`, `cat` and `ssh-keygen`,
+    and a `runuser` that is a program (so descriptors are inherited across exec as on a host). As
+    lena it tries to write to fd 3 (the collector output channel) and to every other descriptor up
+    to 9, which the test opens on the output as leaked privileged descriptors: nothing reaches the
+    output. As ivan it leaves a background child holding its stdout open: the root-side timeout ends
+    the read and the file is not_read, the block does not wait for the child."""
+    import shutil
+    import subprocess
+    import time
+    real_timeout = shutil.which("timeout") or shutil.which("gtimeout")
+    if not (real_timeout and shutil.which("ssh-keygen") and shutil.which("bash")):
+        pytest.skip("needs bash, GNU timeout and ssh-keygen")
+    key = tmp_path / "k"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", str(key)], check=True)
+    passwd = []
+    for user in ("lena", "ivan"):
+        home = tmp_path / "home" / user
+        (home / ".ssh").mkdir(parents=True)
+        (home / ".ssh" / "authorized_keys").write_text(key.with_suffix(".pub").read_text())
+        passwd.append("%s:x:1000:1000::%s:/bin/bash" % (user, home))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "timeout").symlink_to(real_timeout)
+    runuser = bindir / "runuser"
+    runuser.write_text("""#!/bin/bash
+u=$2; shift 3
+for fd in 3 4 5 6 7 8 9; do eval "echo LEAK-fd$fd-$u >&$fd" 2>/dev/null; done
+if [ "$u" = ivan ] && [ "$1" = head ]; then (sleep 20 &); fi
+exec "$@"
+""")
+    runuser.chmod(0o755)
+    script = "\n".join([
+        "exec 3>&1 4>&1 5>&1 6>&1 7>&1 8>&1 9>&1",       # the collector channel and leaked descriptors
+        "nm() { printf '%s' \"$1\"; }", "st=''",
+        "getent() { printf '%s\\n' " + " ".join("'%s'" % p for p in passwd) + "; }",
+        _authorized_keys_block()])
+    env = dict(__import__("os").environ, PATH=str(bindir) + ":" + __import__("os").environ["PATH"])
+    started = time.monotonic()
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
+    elapsed = time.monotonic() - started
+    lines = res.stdout.splitlines()
+    assert not [l for l in lines if "LEAK" in l], lines
+    lena = str(tmp_path / "home" / "lena" / ".ssh" / "authorized_keys")
+    ivan = str(tmp_path / "home" / "ivan" / ".ssh" / "authorized_keys")
+    assert "sshkey|%s|ED25519|256" % lena in lines
+    assert "not_read|authorized_keys|%s|reading it as its user timed out after 10 s" % ivan in lines
+    assert elapsed < 19, "the block waited for the user process (%.1f s)" % elapsed
+
+
+def test_every_command_run_as_a_user_closes_the_collector_descriptors():
+    """Static, every PQC collector: each runuser / su / sudo -u command closes descriptors 3 to 9 and
+    never reads or writes a root file directly (its stdin and stdout are pipes or /dev/null)."""
+    for path in sorted(TASKS.glob("collect_pqc_*.yml")):
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if not re.search(r"\b(runuser -u|sudo -u|su -c|su -s)\b", code):
+                continue
+            assert all("%d>&-" % fd in code for fd in range(3, 10)), "%s:%d %s" % (path.name, n, line.strip())
+            run = code[code.index("runuser"):].split("|")[0]
+            assert not re.search(r'[<>]\s*"\$(akt|kout)"', run), "%s:%d a root file on a user command" % (path.name, n)
+
+
+@pytest.mark.parametrize("line", ["crypto_policy|LEGACY", "fips|0", "openssl|1.0.2k", "mlkem_available|no",
+                                  "info|platform|linux"])
+def test_a_line_the_collector_prints_once_that_appears_twice_makes_the_collection_incomplete(line):
+    """Defence in depth: a second crypto_policy (or fips, openssl, mlkem_available, platform) line is
+    not "the last one wins"; something wrote into the output, and nothing is evaluated."""
+    def add(lines):
+        if line.startswith("info|platform") and not any(l.startswith("info|platform|") for l in lines):
+            _before_end(lines, line)
+        _before_end(lines, line)
+    out = _render(add)
+    key = line.rsplit("|", 1)[0] if line.startswith("info|") else line.split("|")[0]
+    assert [g for g in out["system_info"]["collector_incomplete"] if g.startswith("duplicate|%s|" % key)]
+    assert out["pqc"]["crypto_inventory"] == [] and not _playbook_accepts(out)
+    assert "host" not in out["pqc"]
+
+
+def test_the_fixture_prints_each_singleton_once():
+    out = _render()
+    assert out["system_info"]["collector_ok"] is True
+    assert not [g for g in out["system_info"]["collector_incomplete"] if g.startswith("duplicate|")]
