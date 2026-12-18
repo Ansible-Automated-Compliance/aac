@@ -581,3 +581,86 @@ def test_a_store_that_needs_a_password_stays_a_note():
                  "not_read|nss|/etc/pki/nssdb|certutil is not installed"):
         out = _render(lambda lines, line=line: _before_end(lines, line))
         assert out["system_info"]["collector_ok"] is True and line in out["system_info"]["collector_notes"]
+
+
+# ── endpoint reader: a port the operator listed that was not read ──
+
+def _endpoint_ssh_block():
+    tasks = yaml.safe_load((TASKS / "collect_pqc_endpoint_facts.yml").read_text())
+    shell = next(t["shell"] for t in tasks if "shell" in t)
+    start = shell.index("# ── SSH: the algorithm lists the server sends before any authentication")
+    return shell[start:shell.index('echo "info|endpoint|')]
+
+
+def _run_endpoint_ssh(tmp_path, port_open=True, kexinit=True, hostkey=True):
+    """The reader's own SSH block, run by bash; open, ssh and ssh-keyscan are functions standing in
+    for the network, ssh-keygen is the real one."""
+    import shutil
+    import subprocess
+    if not shutil.which("ssh-keygen") or not shutil.which("bash"):
+        pytest.skip("needs bash and ssh-keygen")
+    key = tmp_path / "hk"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", str(key)], check=True)
+    pub = key.with_suffix(".pub").read_text().split()
+    kex = ("debug2: peer server KEXINIT proposal\\ndebug2: KEX algorithms: mlkem768x25519-sha256,curve25519-sha256\\n"
+           "debug2: host key algorithms: ssh-ed25519\\ndebug2: ciphers ctos: aes256-gcm@openssh.com\\n"
+           "debug2: ciphers stoc: aes256-gcm@openssh.com\\ndebug2: MACs ctos: hmac-sha2-256\\n"
+           "debug2: MACs stoc: hmac-sha2-256\\ndebug2: first_kex_follows 0")
+    stubs = "\n".join([
+        "nm() { printf '%s' \"$1\"; }",
+        "need() { return 0; }",
+        "PQC_EP_SSH=22; hb=192.0.2.10; reach=0",
+        "open() { return %d; }" % (0 if port_open else 1),
+        "timeout() { shift; \"$@\"; }",
+        "ssh() { printf '%b\\n' \"" + (kex if kexinit else "debug1: Connection closed") + "\"; }",
+        "ssh-keyscan() { " + ("printf '192.0.2.10 %s %s\\n' '" + pub[0] + "' '" + pub[1] + "'" if hostkey else "return 1") + "; }",
+    ])
+    res = subprocess.run(["bash", "-c", stubs + "\n" + _endpoint_ssh_block()], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    return ["info|platform|endpoint"] + res.stdout.splitlines() + ["end:ok"]
+
+
+def test_endpoint_ssh_port_read_whole_is_complete(tmp_path):
+    lines = _run_endpoint_ssh(tmp_path)
+    assert "kex|mlkem768x25519-sha256" in lines and "sshkey|ssh:22:hostkey:ED25519|ED25519|256" in lines
+    assert not [l for l in lines if l.startswith("not_read|")]
+    _whole(_render_lines(_collectors().lines_for(lines, "endpoint"), "endpoint"))
+
+
+@pytest.mark.parametrize("case,marker", [
+    ({"port_open": False}, "not_read|endpoint|ssh:22|no TCP connection from the execution environment"),
+    ({"kexinit": False}, "not_read|endpoint|ssh:22|the port is open and sent no SSH key-exchange message"),
+    ({"hostkey": False}, "not_read|endpoint|ssh:22:hostkey|ssh-keyscan returned no host key"),
+])
+def test_endpoint_ssh_port_not_read_makes_the_collection_incomplete(tmp_path, case, marker):
+    lines = _run_endpoint_ssh(tmp_path, **case)
+    assert marker in lines
+    _refused(_render_lines(_collectors().lines_for(lines, "endpoint"), "endpoint"), marker)
+
+
+def test_endpoint_tls_port_that_gave_no_connection_makes_the_collection_incomplete():
+    """The captured read (captured/endpoint_rhel9.txt): 443, 8443 and 25 answered, the listed 9999 did
+    not. end:ok, because a port answered; incomplete, because the operator listed 9999."""
+    base = _collectors()
+    captured = [l for l in (HERE / "captured" / "endpoint_rhel9.txt").read_text().splitlines() if not l.startswith("#")]
+    marker = "not_read|endpoint|tls:9999|no TCP connection from the execution environment"
+    assert marker in captured and captured[-1] == "end:ok"
+    _refused(_render_lines(base.lines_for(captured, "endpoint"), "endpoint"), marker)
+    # a site that does not require the TLS section is told, not refused (the mapper's section rule)
+    out = _render_lines(base.lines_for(captured, "endpoint"), "endpoint",
+                        pqc_required_sections=["certificates", "ssh_host_keys", "ssh_kex"])
+    assert out["system_info"]["collector_ok"] is True and marker in out["system_info"]["collector_notes"]
+
+
+def test_the_aap_reader_files_a_port_it_did_not_read_as_a_row_not_a_gap():
+    """aap re-files the endpoint reader's not_read line beside an `unreadable` row the policy fails;
+    there the line is on record in the inventory, so it does not make the collection incomplete."""
+    base = _collectors()
+    plan = {"lines": [], "endpoints": [{"host": "aap.example.com", "roles": {"443": "gateway", "8443": "controller"}}]}
+    reader = ["info|platform|endpoint", "tls|443|X25519|TLSv1.3|refused", "tls13|tls:443|yes",
+              "not_read|endpoint|tls:8443|no TCP connection from the execution environment", "end:ok"]
+    lines = base.lines_for({"plan": plan, "reads": [{"host": "aap.example.com", "lines": reader}], "ssh_client": None}, "aap")
+    out = _render_lines(lines, "aap")
+    assert out["system_info"]["collector_ok"] is True
+    assert any(n.startswith("not_read|endpoint|tls:controller:aap.example.com:8443|") for n in out["system_info"]["collector_notes"])
+    assert [r for r in out["pqc"]["crypto_inventory"] if r["algorithm"] == "unreadable"]

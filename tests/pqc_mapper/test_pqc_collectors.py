@@ -982,8 +982,40 @@ def test_linux_key_file_or_store_that_could_not_be_read_is_never_a_row():
 
 # ── Endpoint: TLS, STARTTLS and SSH handshakes from the execution environment, no login ──
 
-def _endpoint():
+# The endpoint capture lists a port nothing answered on (9999: no TCP connection from the execution
+# environment). A listed port that was not read makes the WHOLE collection incomplete (fail closed), as a
+# Linux listener that could not be read does: the capture is kept exactly as taken and tested as that
+# (test_endpoint_capture_with_a_listed_port_not_read_is_incomplete). The row-level tests need a complete
+# read, so they use a DERIVED set: the same capture with that one not_read line taken out, derived here in
+# code from the captured file so the two cannot drift, and held to that difference by a test.
+ENDPOINT_UNREAD_PORT = "not_read|endpoint|tls:9999|"
+
+
+def _endpoint_as_captured():
     return lines_for(_linux_raw("endpoint_rhel9"), "endpoint")
+
+
+def _endpoint():
+    return lines_for([l for l in _linux_raw("endpoint_rhel9") if not l.startswith(ENDPOINT_UNREAD_PORT)], "endpoint")
+
+
+def test_endpoint_capture_with_a_listed_port_not_read_is_incomplete(tmp_path):
+    lines = _endpoint_as_captured()
+    assert "not_read|endpoint|tls:9999|no TCP connection from the execution environment" in lines
+    assert lines[-1] == "end:ok"                                     # the other three listed ports answered
+    out = _render(lines, _attested("federal"), host="appliance-01")
+    assert out["system_info"]["collector_ok"] is False
+    assert out["system_info"]["collector_incomplete"] == [
+        "not_read|endpoint|tls:9999|no TCP connection from the execution environment"]
+    assert out["pqc"]["crypto_inventory"] == []
+    assert _evaluate(out, tmp_path)["compliant"] is False
+
+
+def test_the_derived_endpoint_set_is_the_capture_minus_the_unread_port_only():
+    raw = _linux_raw("endpoint_rhel9")
+    dropped = [l for l in raw if l.startswith(ENDPOINT_UNREAD_PORT)]
+    assert dropped == ["not_read|endpoint|tls:9999|no TCP connection from the execution environment"]
+    assert _endpoint() == lines_for([l for l in raw if l not in dropped], "endpoint")
 
 
 def test_endpoint_probe_function_is_the_linux_one_byte_for_byte():
@@ -1020,8 +1052,7 @@ def test_endpoint_rows_cover_tls_starttls_and_ssh_with_no_host_block(tmp_path):
     assert {"appliance-01:tls:443", "appliance-01:tls:8443", "appliance-01:tls:25", "appliance-01:ssh:encryption",
             "appliance-01:ssh:mac", "appliance-01:ssh:hostkey_algorithms", "appliance-01:ssh:22:hostkey:RSA"} <= assets
     assert out["system_info"]["platform"] == "endpoint" and "host" not in out["pqc"]
-    assert out["system_info"]["collector_notes"] == [
-        "not_read|endpoint|tls:9999|no TCP connection from the execution environment"]
+    assert out["system_info"]["collector_ok"] is True and out["system_info"]["collector_notes"] == []
     # the STARTTLS listener serves the ECDSA certificate; the others the RSA one
     by = {(r["asset"], r["algorithm"]) for r in rows}
     assert ("appliance-01:tls:25", "ECDSA-secp384r1") in by and ("appliance-01:tls:443", "RSA-2048") in by

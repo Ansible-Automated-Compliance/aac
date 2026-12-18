@@ -21,7 +21,13 @@
 #     kex|<alg>, sshcfg|ciphers/macs/hostkeyalgorithms|<alg>, sshkey|ssh:<port>:hostkey:<type>|...
 #     Read with one connection that asks for no authentication method (user
 #     pqc-readiness-probe); the server logs one closed pre-authentication connection.
-#   not_read|endpoint|<what>|<why>         a listed port with no TCP connection from here
+#   not_read|endpoint|<what>|<why>         a listed port that was not read: no TCP connection
+#                                          from here (tls:<port>, ssh:<port>), an SSH port that sent
+#                                          no key-exchange message (ssh:<port>), or no host key
+#                                          from ssh-keyscan (ssh:<port>:hostkey). The operator listed
+#                                          it, so it is evidence missing, and the collection is
+#                                          incomplete: the playbook refuses the endpoint, as it does
+#                                          for a Linux listener it could not read (tls_unprobed)
 # The same line protocol and the same mapper as every other platform. When NO listed port
 # accepts a connection the block ends in end:unreachable, and the playbook refuses to store a
 # result (no evidence is never a clean result).
@@ -196,8 +202,11 @@
         else
           echo "not_read|endpoint|ssh:$sp|the port is open and sent no SSH key-exchange message"
         fi
-        # the host keys themselves: type and size
-        timeout 20 ssh-keyscan -T 8 -p "$sp" "$hb" 2>/dev/null | ssh-keygen -lf - 2>/dev/null | while IFS= read -r l; do
+        # the host keys themselves: type and size. None read is a class not read, never "no host key"
+        hk=$(timeout 20 ssh-keyscan -T 8 -p "$sp" "$hb" 2>/dev/null | ssh-keygen -lf - 2>/dev/null)
+        [ -n "$hk" ] || echo "not_read|endpoint|ssh:$sp:hostkey|ssh-keyscan returned no host key"
+        printf '%s\n' "$hk" | while IFS= read -r l; do
+          [ -n "$l" ] || continue
           bits=${l%% *}; typ=${l##*(}; typ=${typ%)}
           case "$bits" in (*[!0-9]*) bits="" ;; esac
           echo "sshkey|ssh:$sp:hostkey:$(nm "$typ" sshkey)|$(nm "$typ" sshkey)|$bits"
