@@ -18,9 +18,13 @@
 #   (3) every REQUIRED section was read.
 # The sections, and the lines that say one was not read:
 #   certificates    missing_cmd|find
-#   ssh_host_keys   missing_cmd|ssh-keygen, sshkey|<path>|unparsable for a host key
-#                   file (ssh_host_*_key.pub). An authorized_keys file with no key
-#                   ssh-keygen accepts is a note: the file was read, it holds no key
+#   ssh_host_keys   missing_cmd|ssh-keygen, missing_cmd|getent, sshkey|<path>|unparsable
+#                   for a host key file (ssh_host_*_key.pub), and
+#                   not_read|authorized_keys|<file>|<why>: a user's authorized_keys
+#                   file that was not read (the read as its user failed or timed out,
+#                   it is larger than 1 MB, ssh-keygen did not run). An authorized_keys
+#                   file with no key ssh-keygen accepts (sshkey|<file>|unparsable) is
+#                   a note: the file was read, it holds no key
 #   ssh_kex         missing_cmd|sshd, sshd_t_unavailable|
 #   tls_listeners   missing_cmd|ss, tls_unprobed|<port> (also a tls row whose
 #                   group is empty or "unknown", the collector's older spelling)
@@ -172,7 +176,7 @@
       {{ ({'panos': ['show system info'], 'aap': ['openssl', 'timeout']}
           | combine(pqc_optional_commands | default({}))).get(_platform_in, []) }}
     _section_of_command: >-
-      {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
+      {{ {'find': ['certificates'], 'ssh-keygen': ['ssh_host_keys'], 'getent': ['ssh_host_keys'], 'sshd': ['ssh_kex'], 'ss': ['tls_listeners'],
           'openssl': ['certificates', 'ssh_host_keys', 'ssh_kex', 'tls_listeners']}
          | combine(pqc_section_of_command | default({})) }}
     # every reason the inventory is incomplete (see the header); empty = complete
@@ -185,6 +189,7 @@
           {%- set secs = _section_of_command.get(p[1], none) -%}
           {%- if p[1] not in _optional_commands and (secs is none or (secs | select('in', _required) | list | length) > 0) -%}{%- set _ = n.append(l) -%}{%- endif -%}
         {%- elif p[0] == 'sshd_t_unavailable' and 'ssh_kex' in _required -%}{%- set _ = n.append(l) -%}
+        {%- elif p[0] == 'not_read' and (p | length) >= 3 and p[1] == 'authorized_keys' and 'ssh_host_keys' in _required -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls_unprobed' and 'tls_listeners' in _required -%}{%- set _ = n.append(l) -%}
         {%- elif p[0] == 'tls' and ((p | length) < 4 or p[2] in ['', 'unknown']) and 'tls_listeners' in _required -%}{%- set _ = n.append('tls_unprobed|' ~ p[1]) -%}
         {%- elif p[0] == 'sshkey' and ((p | length) < 4 or p[2] in ['', 'unparsable']) and 'ssh_host_keys' in _required and ((p[1] | default('')) is search('(^|[/\\\\])ssh_host_[^/\\\\]*_key\\.pub$')) -%}{%- set _ = n.append('unparsable|sshkey|' ~ p[1]) -%}

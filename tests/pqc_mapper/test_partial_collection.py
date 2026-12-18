@@ -483,3 +483,101 @@ def test_the_survey_profile_reaches_the_policy_input():
     mapper = (TASKS / "pqc_build_opa_input.yml").read_text()
     assert "{%- if _profile -%}{%- set _ = b.update({'profile': _profile}) -%}{%- endif -%}" in mapper
     assert "_profile: \"{{ pqc_profile | default(_att.profile | default('', true), true) }}\"" in mapper
+
+
+# ── authorized_keys: a file that was not read is not a file that holds no key ──
+
+AK_USERS = {
+    "alice": "key",        # read, holds an ED25519 key
+    "bob": "nokey",        # read, holds only a comment: ssh-keygen exits 255
+    "carol": "denied",     # the read as carol fails (a link to a file only root can read)
+    "dave": "slow",        # the read as dave times out
+    "erin": "norun",       # read, and ssh-keygen could not be started as erin
+}
+
+
+def _authorized_keys_block():
+    shell = yaml.safe_load((TASKS / "collect_pqc_crypto_facts.yml").read_text())[0]["shell"]
+    start = shell.index("# ── SSH keys authorised to log in")
+    return shell[start:shell.index("# ── NSS certificate databases")]
+
+
+def _run_authorized_keys_block(tmp_path, getent=True):
+    """The collector's own authorized_keys block, run by bash with the commands that need root or a
+    real user (getent, stat -c, runuser, timeout) replaced by functions; ssh-keygen is the real one."""
+    import shutil
+    import subprocess
+    if not shutil.which("ssh-keygen") or not shutil.which("bash"):
+        pytest.skip("needs bash and ssh-keygen")
+    key = tmp_path / "k"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f", str(key)], check=True)
+    passwd = []
+    for user, kind in AK_USERS.items():
+        home = tmp_path / "home" / user
+        (home / ".ssh").mkdir(parents=True)
+        body = key.with_suffix(".pub").read_text() if kind != "nokey" else "# no key here\n"
+        (home / ".ssh" / "authorized_keys").write_text(body)
+        passwd.append("%s:x:1000:1000::%s:/bin/bash" % (user, home))
+    stubs = "\n".join([
+        "nm() { printf '%s' \"$1\"; }",
+        "st=''",
+        "stat() { case \"$2\" in %s) wc -c < \"$3\" | tr -d ' ' ;; %U) echo root ;; esac; }",
+        ("getent() { printf '%s\\n' " + " ".join("'%s'" % p for p in passwd) + "; }") if getent else "",
+        "runuser() { local u=$2; shift 3; case \"$u:$1\" in carol:cat) return 1 ;; erin:ssh-keygen) return 126 ;; esac; \"$@\"; }",
+        "timeout() { shift; case \"$*\" in *'-u dave -- cat'*) return 124 ;; esac; \"$@\"; }",
+    ])
+    script = stubs + "\n" + _authorized_keys_block()
+    if not getent:
+        script = script.replace("command -v getent >/dev/null 2>&1", "false")
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    return res.stdout.splitlines()
+
+
+def test_the_collector_tells_a_file_it_could_not_read_from_a_file_with_no_key(tmp_path):
+    lines = _run_authorized_keys_block(tmp_path)
+    ak = {u: str(tmp_path / "home" / u / ".ssh" / "authorized_keys") for u in AK_USERS}
+    assert "sshkey|%s|ED25519|256" % ak["alice"] in lines
+    assert "sshkey|%s|unparsable|" % ak["bob"] in lines
+    assert "not_read|authorized_keys|%s|it could not be read as its user, exit 1" % ak["carol"] in lines
+    assert "not_read|authorized_keys|%s|reading it as its user timed out after 10 s" % ak["dave"] in lines
+    assert "not_read|authorized_keys|%s|ssh-keygen did not run as its user, exit 126" % ak["erin"] in lines
+    # none of the three that were not read is reported as a file with no key
+    assert not [l for l in lines if l.startswith("sshkey|") and any(ak[u] in l for u in ("carol", "dave", "erin"))]
+    # through the mapper: the file with no key is a note, each file not read makes the collection incomplete
+    out = _render(lambda fixture: _before_end(fixture, *lines))
+    assert out["system_info"]["collector_incomplete"] == [l for l in lines if l.startswith("not_read|authorized_keys|")]
+    assert out["pqc"]["crypto_inventory"] == [] and not _playbook_accepts(out)
+    out = _render(lambda fixture: _before_end(fixture, *[l for l in lines if not l.startswith("not_read|")]))
+    assert out["system_info"]["collector_ok"] is True
+    assert "unparsable|sshkey|%s" % ak["bob"] in out["system_info"]["collector_notes"]
+
+
+def test_without_getent_the_authorized_keys_are_a_missing_command(tmp_path):
+    lines = _run_authorized_keys_block(tmp_path, getent=False)
+    assert lines == ["missing_cmd|getent"]
+    out = _render(lambda fixture: _before_end(fixture, *lines))
+    assert out["system_info"]["collector_incomplete"] == ["missing_cmd|getent"]
+
+
+@pytest.mark.parametrize("why", ["larger than 1 MB", "it could not be read as its user, exit 1",
+                                 "reading it as its user timed out after 10 s", "ssh-keygen timed out after 10 s",
+                                 "ssh-keygen did not run as its user, exit 126",
+                                 "runuser is not installed and the file is a link or is not owned by its user"])
+def test_an_authorized_keys_file_that_was_not_read_makes_the_collection_incomplete(why):
+    line = "not_read|authorized_keys|/home/bob/.ssh/authorized_keys|" + why
+    out = _render(lambda lines: _before_end(lines, line))
+    assert out["system_info"]["collector_incomplete"] == [line]
+    assert out["pqc"]["crypto_inventory"] == [] and not _playbook_accepts(out)
+    # a site that does not require the SSH key section is told, not refused
+    out = _render(lambda lines: _before_end(lines, line), pqc_required_sections=["certificates", "ssh_kex", "tls_listeners"])
+    assert out["system_info"]["collector_ok"] is True and line in out["system_info"]["collector_notes"]
+
+
+def test_a_store_that_needs_a_password_stays_a_note():
+    """not_read|nss and not_read|keystore are documented notes (a store that needs a password):
+    only the authorized_keys kind of not_read is an incompleteness marker on Linux."""
+    for line in ("not_read|keystore|/opt/app/store.p12|no certificate can be read without the store password",
+                 "not_read|nss|/etc/pki/nssdb|certutil is not installed"):
+        out = _render(lambda lines, line=line: _before_end(lines, line))
+        assert out["system_info"]["collector_ok"] is True and line in out["system_info"]["collector_notes"]

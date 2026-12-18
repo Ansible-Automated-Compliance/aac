@@ -963,19 +963,21 @@ def test_policy_classifies_the_keys_and_store_certificates(fixture, tmp_path):
     assert classes[("web-01:/opt/app/conf/app.jks#1", "SHA-384")] == "symmetric_or_hash"
 
 
-def test_linux_key_file_or_store_that_could_not_be_read_is_a_note_not_a_row():
-    # what the collector emits for a link to a file its user cannot read, an oversized file and a
-    # database certutil cannot list (each produced for real in a ubi9 container, 2026-12-05)
-    raw = ["sshkey|/home/bob/.ssh/authorized_keys|unparsable|",
-           "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB",
-           "not_read|nss|/etc/brokennss|certutil could not list the database",
-           "sshkey|/home/frank/.ssh/authorized_keys|ED25519|256", "end:ok"]
-    out = _render(lines_for(raw, "linux"), _attested("general"), host="web-01")
+def test_linux_key_file_or_store_that_could_not_be_read_is_never_a_row():
+    # what the collector emits for an authorized_keys file that holds no key, an oversized one and a
+    # database certutil cannot list (the oversized file and the database produced for real in a ubi9
+    # container, 2026-12-05)
+    held_no_key = "sshkey|/home/bob/.ssh/authorized_keys|unparsable|"
+    oversized = "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB"
+    nss = "not_read|nss|/etc/brokennss|certutil could not list the database"
+    read = "sshkey|/home/frank/.ssh/authorized_keys|ED25519|256"
+    out = _render(lines_for([held_no_key, nss, read, "end:ok"], "linux"), _attested("general"), host="web-01")
     assert [r["asset"] for r in out["pqc"]["crypto_inventory"]] == ["web-01:/home/frank/.ssh/authorized_keys"]
-    assert out["system_info"]["collector_notes"] == [
-        "unparsable|sshkey|/home/bob/.ssh/authorized_keys",
-        "not_read|authorized_keys|/home/erin/.ssh/authorized_keys|larger than 1 MB",
-        "not_read|nss|/etc/brokennss|certutil could not list the database"]
+    assert out["system_info"]["collector_notes"] == ["unparsable|sshkey|/home/bob/.ssh/authorized_keys", nss]
+    # an authorized_keys file that was not read leaves the SSH key class incomplete: no row at all
+    out = _render(lines_for([held_no_key, oversized, nss, read, "end:ok"], "linux"), _attested("general"), host="web-01")
+    assert out["pqc"]["crypto_inventory"] == [] and out["system_info"]["collector_incomplete"] == [oversized]
+    assert oversized in out["system_info"]["collector_notes"]
 
 
 # ── Endpoint: TLS, STARTTLS and SSH handshakes from the execution environment, no login ──
