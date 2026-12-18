@@ -664,3 +664,21 @@ def test_the_aap_reader_files_a_port_it_did_not_read_as_a_row_not_a_gap():
     assert out["system_info"]["collector_ok"] is True
     assert any(n.startswith("not_read|endpoint|tls:controller:aap.example.com:8443|") for n in out["system_info"]["collector_notes"])
     assert [r for r in out["pqc"]["crypto_inventory"] if r["algorithm"] == "unreadable"]
+
+
+# ── system_info.platform is the collector the playbook chose ──
+
+@pytest.mark.parametrize("platform", ["windows", "ios", "bigip", "panos", "endpoint", "aap", "cbom", "pqc_ansible_snapshot"])
+def test_the_stored_platform_is_the_one_the_playbook_chose_not_linux_by_default(platform):
+    """The endpoint reader stops before its info|platform line when openssl is missing; an import
+    that is refused may carry none. The evidence must still name the collector that ran."""
+    out = _render_lines(["missing_cmd|openssl", "end:skipped"], platform)
+    assert out["system_info"]["platform"] == platform
+    assert out["system_info"]["collector_ok"] is False and not _playbook_accepts(out)
+
+
+def test_without_a_playbook_choice_the_platform_is_what_the_parser_wrote_else_linux():
+    def parser_line(lines):
+        lines.insert(0, "info|platform|windows")
+    assert _render(parser_line)["system_info"]["platform"] == "windows"
+    assert _render()["system_info"]["platform"] == "linux"          # the Linux collector writes no info|platform

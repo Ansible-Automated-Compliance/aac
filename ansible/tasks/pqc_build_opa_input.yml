@@ -345,7 +345,7 @@
         inventory_rows: "{{ _inventory | length }}"
         collector_notes: "{{ _notes }}"
         collector_info: "{{ _info }}"
-        platform: "{{ _info.platform | default('linux') }}"
+        platform: "{{ _platform_in }}"
         tls_1_3_measured: "{{ _tls13 }}"
         tls_1_3_attested: "{{ _att.federal.tls_1_3_supported | default('not attested') if (_att.federal is defined and _att.federal is mapping) else 'not attested' }}"
         attested_by: "{{ pqc_attested_by | default('') }}"
