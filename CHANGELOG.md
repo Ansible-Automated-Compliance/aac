@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed — copyright holder is The AAC Authors; the pack ships NOTICE
+
+- `NOTICE` names "The AAC Authors" (listed in `CONTRIBUTORS.md`) in place of Red Hat, Inc. The licence is unchanged: Apache-2.0.
+- The AAC pack (`ynotbhatc/aac-pack`, built by `scripts/export_sales_demos_pack.py` from `ansible/ao/sales_demos_pack.yml`) now carries `NOTICE` beside `LICENSE`.
+- Docs: `CHANGE_GOVERNANCE.md` describes the current tests; `AAC_SUPPORT_OVERVIEW.md` says tamper-evident, not immutable.
+
 ### Fixed — PQC Readiness: the merges of 2026-12-14 are redone, and the fail-closed rule covers every collector
 
 - **What was wrong.** Seven PQC pull requests (#102, #117, #118, #119, #122, #124, #125) were merged on 2026-12-14 with their conflicts resolved by taking one side. On `main` after that: a profile chosen in the survey (`pqc_profile`) never reached the policy; `bigip`, `panos`, `cbom` and `pqc_ansible_snapshot` were refused by the playbook's own platform check; the `bigip` parser and the `pqc_api_replies` filter both device collectors call were not registered; the CBOM import task was not included; 365 lines of BIG-IP and PAN-OS tests, the two remediation playbooks in the check-mode contract, and CHANGELOG, README and documentation sections of five of the pull requests were gone. Each feature is restored as its branch had it, together with the fail-closed rule of #115.

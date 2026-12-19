@@ -78,6 +78,7 @@ vars:
 # scanned byte-wise for the forbidden patterns. LICENSE has no suffix.
 allowed_binary:
   - LICENSE
+  - NOTICE
 
 # Referenced by the playbooks above (the exporter also follows ../files and
 # ../vars references it finds and reports anything it could not).
@@ -117,8 +118,10 @@ extra_files:
   - {src: ansible/ao/components.yml, dest: ao/components.yml}
   - {src: ansible/opa-routing/README.md, dest: opa-routing/README.md}
   # The public repository is the pack and nothing else, so its licence
-  # ships from here too (same Apache-2.0 text as this repository).
+  # and NOTICE ship from here too (Apache-2.0, same text as this
+  # repository; section 4(d) of the licence asks for the NOTICE).
   - {src: LICENSE, dest: LICENSE}
+  - {src: NOTICE, dest: NOTICE}
 
 # Applied to every text file, in order. Empty on purpose: nothing shipped
 # should need rewriting, and the forbidden sweep below proves it.
