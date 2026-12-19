@@ -23,7 +23,7 @@ Policy-as-Code OPA integration), not a standalone product that replaces anything
 
 The distinctive value: **facts are gathered once and reused across many frameworks**
 (CIS, SOC 2, NIST, NERC-CIP, …) to produce distinct scores without re-querying
-systems, and every result is **immutable evidence** for auditors — which also lets
+systems, and every result is **tamper-evident evidence** for auditors: it cannot be changed without it showing (see [EVIDENCE_IMMUTABILITY.md](EVIDENCE_IMMUTABILITY.md)) — which also lets
 it govern actions attempted by AI agents.
 
 ---

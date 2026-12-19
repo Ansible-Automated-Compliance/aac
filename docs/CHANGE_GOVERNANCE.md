@@ -220,10 +220,14 @@ therefore has no unsupported tier to exempt; the only allowlisted lab file is
 protection requires a code-owner review, but both maintainers own every rule, so nothing yet
 routes a change to whoever knows that area best. Per-area owners are added as the team grows.
 
-**The delivery layer is thinly tested.** 221 playbooks, 9 tests. The CI gates
-check structure — that files parse, templates render, no credential ships. They
-do not check that a playbook does the right thing. Three roles currently cannot
-run at all because they include task files that do not exist.
+**Playbooks are tested by their parts, not run end to end in CI.** On 2026-12-18 the
+Python suite ran 1,318 tests on `main` (204 playbooks under `ansible/playbooks/`). The
+collectors and mappers are tested against captured device output, the fact-to-verdict
+playbooks against their contract (`tests/test_fact_to_verdict_playbooks.py`), and every
+playbook that changes a host against the check-mode contract
+(`tests/test_check_mode_support.py`). A gate (`scripts/check_role_include_targets.py`)
+fails any role that includes a task file that does not exist. CI does not run playbooks
+against real hosts; that is done on a lab or a customer's own systems and reported as such.
 
 **Documentation drifts and CI does not catch it.** Counts of policies, tests and
 frameworks have gone stale in several documents at once. `CLAUDE.md` and
