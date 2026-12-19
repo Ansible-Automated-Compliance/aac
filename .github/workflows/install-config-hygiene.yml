@@ -51,11 +51,7 @@ jobs:
         run: |
           # $RUNNER_TEMP, not /usr/local/bin: self-hosted runners don't
           # run as root, and hosted runners honor GITHUB_PATH the same way.
-          curl -sSL -o "$RUNNER_TEMP/opa" \
-            https://openpolicyagent.org/downloads/v1.10.0/opa_linux_amd64_static
-          chmod +x "$RUNNER_TEMP/opa"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/opa" version
+          scripts/ci/install_opa.sh 1.10.0 "$RUNNER_TEMP/bin"
 
       # ── 1. No operator config file may be tracked ─────────────────────────
       # Cheapest check and the one that closes the actual root cause.
