@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — CI installs OPA with retries and a pinned checksum
+
+- Every workflow that needs OPA (policy validation, approval check, Ansible validation, framework coverage, install config hygiene; ten steps) now calls `scripts/ci/install_opa.sh`. The download fails on an HTTP error instead of saving the error page, retries five times, and is bounded at 120 seconds; on 2026-12-18 a stalled download held a policy-test job for five minutes and failed it before any test ran.
+- The binary is checked against a SHA-256 pinned in the script, so a corrupt or replaced release asset is refused. A version without a pinned hash is refused too; the script says how to add one.
+
 ### Fixed — PQC Readiness: the merges of 2026-12-14 are redone, and the fail-closed rule covers every collector
 
 - **What was wrong.** Seven PQC pull requests (#102, #117, #118, #119, #122, #124, #125) were merged on 2026-12-14 with their conflicts resolved by taking one side. On `main` after that: a profile chosen in the survey (`pqc_profile`) never reached the policy; `bigip`, `panos`, `cbom` and `pqc_ansible_snapshot` were refused by the playbook's own platform check; the `bigip` parser and the `pqc_api_replies` filter both device collectors call were not registered; the CBOM import task was not included; 365 lines of BIG-IP and PAN-OS tests, the two remediation playbooks in the check-mode contract, and CHANGELOG, README and documentation sections of five of the pull requests were gone. Each feature is restored as its branch had it, together with the fail-closed rule of #115.
