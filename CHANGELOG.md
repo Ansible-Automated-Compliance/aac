@@ -2,11 +2,10 @@
 
 ## Unreleased
 
-### Changed — copyright holder is The AAC Authors; the pack ships NOTICE
+### Fixed — CI installs OPA with retries and a pinned checksum
 
-- `NOTICE` names "The AAC Authors" (listed in `CONTRIBUTORS.md`) in place of Red Hat, Inc. The licence is unchanged: Apache-2.0.
-- The AAC pack (`ynotbhatc/aac-pack`, built by `scripts/export_sales_demos_pack.py` from `ansible/ao/sales_demos_pack.yml`) now carries `NOTICE` beside `LICENSE`.
-- Docs: `CHANGE_GOVERNANCE.md` describes the current tests; `AAC_SUPPORT_OVERVIEW.md` says tamper-evident, not immutable.
+- Every workflow that needs OPA (policy validation, approval check, Ansible validation, framework coverage, install config hygiene; ten steps) now calls `scripts/ci/install_opa.sh`. The download fails on an HTTP error instead of saving the error page, retries five times, and is bounded at 120 seconds; on 2026-12-18 a stalled download held a policy-test job for five minutes and failed it before any test ran.
+- The binary is checked against a SHA-256 pinned in the script, so a corrupt or replaced release asset is refused. A version without a pinned hash is refused too; the script says how to add one.
 
 ### Fixed — PQC Readiness: the merges of 2026-12-14 are redone, and the fail-closed rule covers every collector
 
