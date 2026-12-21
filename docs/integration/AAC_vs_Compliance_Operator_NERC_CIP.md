@@ -1,13 +1,11 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # NERC-CIP Automated Compliance — AAC Check Coverage & Fact-Gathering
 
-**Version:** v1.2
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the statements about what the OpenShift Compliance Operator emits (§2, the "Compliance Operator alone" column of §4, the profile columns of §6) and every figure taken from the 2026-07-31 scan (125 `ComplianceCheckResult`s, the per-family counts, 51 / 15 / 36 controls, 29.41%, 22 MANUAL) — they describe another product and a live cluster run, which cannot be repeated from this repository; the source systems and vendor products named in §8 and §9 are examples of where a fact lives, and their APIs were not exercised. Everything else was checked against the tree on that date.
+
+**Version:** v1.3
 **Date:** 2026-07-31
+**Last reviewed:** 2026-12-15
 **Audience:** a large investor-owned utility — currently collecting NERC-CIP evidence with home-grown scripts.
 **Scope:** Two layers of NERC-CIP coverage. **Part I** — the OpenShift cluster: what the Compliance Operator produces vs. what AAC generates as system-of-record. **Part II** — the full CIP-002→CIP-015 check index and how AAC/AAP gathers every underlying fact (the direct comparison to home-grown collection).
 **Grounding:** cluster attributes and the §6 per-standard coverage counts are measured from a live `ocp4-nerc-cip` scan (125 ComplianceCheckResults, Compliance Operator v1.9.1, 2026-07-31), read from each CCR's own `control.compliance.openshift.io/NERC-CIP` annotation + the AAC `compliance_results` row produced by `collate_ocp_nerc_cip.yml`; the CIP-002→015 index is from the `nerc_cip` Rego library data model — not illustrative.
@@ -19,7 +17,7 @@
 
 ## 1. The short answer
 
-The Compliance Operator produces **per-check, point-in-time** results that live in the cluster's etcd. AAC **collates, maps, scores, persists, and makes them auditor-traceable** — turning raw check output into an audit record with history and an evidence chain. AAC does not replace the operator; it is the record layer on top of it (and, when present, on top of ACS-native findings).
+The Compliance Operator produces **per-check, point-in-time** results that live in the cluster's etcd. AAC scans the cluster with Ansible fact gathering (`kubernetes.core.k8s_info`): it reads the operator's `ComplianceCheckResult` objects (`collate_ocp_nerc_cip.yml`) and the cluster's own security-relevant configuration objects — OAuth, APIServer, Image, IngressController — for the CIP-010 baseline and drift checks (`capture_ocp_baseline.yml`, `check_ocp_drift.yml`). It then **collates, maps, scores, persists, and makes the results auditor-traceable** — turning raw check output into an audit record with history and an evidence chain. AAC runs alongside the operator and uses its checks as one source of results; it does not re-implement them. ACS-native findings are a further source: no collector for them ships in this repository yet, and `ansible.builtin.uri` against the ACS Central REST API is the module that reads them.
 
 ---
 
@@ -87,12 +85,12 @@ AAC's collation reads every CCR, maps it to CIP control(s) via the on-CCR `NERC-
 
 Beyond what it stores today, AAC is positioned to add:
 
-1. **Cryptographic audit signing (CAA).** Sign each stored record (cosign) so an auditor can verify it offline against a published public key — an immutable, tamper-evident evidence trail. (Infrastructure exists; needs the signing key wired.)
+1. **Cryptographic audit signing (CAA).** Sign each stored record (cosign) so an auditor can verify it offline against a published public key — an immutable, tamper-evident evidence trail. (The Certifiable Audit Artifact path exists in role `aac_store_results`, and the host-based `nerc_cip_compliance_report.yml` opts in; `collate_ocp_nerc_cip.yml` stores its row without a CAA certificate today.)
 2. **Cross-framework roll-up in one record.** Each CO check also carries NIST-800-53, PCI-DSS, STIG, CIS, BSI mappings — AAC can store *all* mappings per finding, so one scan answers multiple audits (NERC-CIP + NIST + PCI) from the same evidence.
 3. **Coverage for the CIP controls the operator is silent on.** Fold AAC host/OT facts + attestation for **CIP-006/008/010/011/012/013/014/015** (physical security, incident response, config-change mgmt, supply chain, INSM) — the cluster profile can't check these; AAC completes the picture so no control is left "unassessed."
 4. **Attestation records for MANUAL checks.** Capture reviewer, date, and justification for the 22 MANUAL checks — turning "needs human review" into signed evidence.
 5. **ACS-native findings** (when RHACS is installed): runtime, image-vulnerability, and network-segmentation findings mapped onto CIP-005/007/010/013/015 — the sensor half of the ACS↔AAC story.
-6. **Remediation lifecycle tracking.** Use the `automated-remediation` availability → applied → re-verified, with before/after CIP posture as the audit artifact.
+6. **Remediation lifecycle tracking.** Use the `automated-remediation` availability → applied → re-verified, with before/after CIP posture as the audit artifact. (`remediate_ocp_nerc_cip.yml` now does the first half: it stores a remediation plan and applies the operator's `ComplianceRemediation`s only when `apply_remediations` is set to true.)
 7. **Provenance enrichment.** Store operator version, profile GUID, content-image digest, and scan timestamp on each record for full chain-of-custody.
 8. **Presentation & trend.** Grafana panels keyed on `nerc_cip_ocp`, quarter-over-quarter trend queries, and generated PDF audit reports for the assessor.
 
@@ -148,7 +146,7 @@ mapping.
 
 ---
 
-*AAC does not replace the Compliance Operator or ACS — it is the durable, mapped, signable audit system-of-record that turns their point-in-time output into NERC-CIP audit evidence.*
+*AAC scans the cluster and the rest of the estate with Ansible fact gathering, and takes the Compliance Operator's and ACS's results as further sources — it is the durable, mapped, signable audit system-of-record that turns point-in-time output into NERC-CIP audit evidence.*
 
 ---
 
@@ -165,8 +163,8 @@ mapping.
 Source systems (CMDB, GRC, HR/LMS, IAM, SIEM, patch/vuln, PACS, INSM, backup, CLM, OCP cluster)
         │   AAP fact collection  (versioned Ansible playbooks — one method per source)
         ▼
-Single JSON fact object  ──POST──▶  OPA / Rego  (nerc_cip_main, opa-ot :8183)
-        │   ~332 discrete checks across CIP-002…CIP-015
+Single JSON fact object  ──POST──▶  OPA / Rego  (nerc_cip_main, OT OPA service: opa_ot_url)
+        │   342 fact paths read by the CIP-002…CIP-015 modules
         ▼
 PostgreSQL  compliance_results   (historical, scored, signable system-of-record)
 ```
@@ -177,40 +175,45 @@ Two things a home-grown script pipeline typically does **not** provide, and AAC 
 
 ## 8. NERC-CIP check index — what is evaluated, per standard
 
-Each standard is a Rego module (`policies/frameworks/critical_infrastructure/nerc_cip/cip_0XX_*.rego`)
-evaluating the listed **fact fields** (the "details checked"), sourced and gathered as shown.
+Each standard is a Rego module (`policies/frameworks/critical_infrastructure/nerc_cip/cip_0XX_*.rego`,
+package `nerc_cip.cip_0XX`; CIP-015 is `nerc_cip_cip015`) evaluating the listed **fact fields** (the "details
+checked"), sourced and gathered as shown. "Fields checked" is the number of distinct `input.*` paths the
+module reads, counted in the `policies/` submodule at the pinned commit on 2026-12-15. The product entrypoint
+that `nerc_cip_compliance_report.yml` queries, `nerc_cip_main`, evaluates its own smaller set of facts (listed
+in the library's `DATA_SOURCES.md`) plus the CIP-015 module's report; the section modules are queried by
+package.
 
 | CIP standard | Fields checked | What is evaluated (representative) | Primary source system(s) | AAP gather method |
 |---|---:|---|---|---|
-| **CIP-002** BES Cyber System Categorization | 23 | Asset inventory, high/medium impact criteria (Attachment 1), external routable connectivity, ESP, categorization docs + CIP-senior-manager approval | CMDB, GRC | `community.general.uri` → CMDB/GRC REST; or `postgresql_query` |
-| **CIP-003** Security Management Controls | 46 | Cybersecurity policies documented + approved, CIP senior manager designated, low-impact asset controls, delegations | GRC | GRC REST / survey attestation |
-| **CIP-004** Personnel & Training | 13 | Personnel risk assessments, training completion + content coverage, security-awareness reinforcement, access role changes | HR, LMS, IAM/AD | `uri` → Workday/Cornerstone; `community.windows.win_domain_group_membership` / LDAP |
+| **CIP-002** BES Cyber System Categorization | 24 | Asset inventory, high/medium impact criteria (Attachment 1), external routable connectivity, ESP, categorization docs + CIP-senior-manager approval | CMDB, GRC | `ansible.builtin.uri` → CMDB/GRC REST; or `community.postgresql.postgresql_query` |
+| **CIP-003** Security Management Controls | 45 | Cybersecurity policies documented + approved, CIP senior manager designated, low-impact asset controls, delegations | GRC | GRC REST / survey attestation |
+| **CIP-004** Personnel & Training | 16 | Personnel risk assessments, training completion + content coverage, security-awareness reinforcement, access role changes | HR, LMS, IAM/AD | `uri` → Workday/Cornerstone; `community.windows.win_domain_group_membership` / LDAP |
 | **CIP-005** Electronic Security Perimeters | 15 | ESP defined, Electronic Access Points, interactive + vendor remote access controls, malicious-comm detection | Firewall, CMDB, IAM | firewall API / config query |
 | **CIP-006** Physical Security (BES) | 25 | Physical access controls, visitor control program (documented/escort/logging), PACS + EACS, monitoring & review | PACS, CMDB | `uri` → Genetec/Lenel/Software House |
-| **CIP-007** Systems Security Management | 32 | Ports & services, patch management, malicious-code prevention (AV/EDR), security-event logging/monitoring, password policy | Patch mgmt, Vuln scanner, SIEM, IAM | `ansible.builtin.package_facts`; `uri` → Tenable/Qualys/CrowdStrike/Splunk |
-| **CIP-008** Incident Response | 31 | IR plan, testing, roles, E-ISAC reporting, detection, lessons-learned | GRC, SIEM, Change mgmt | `uri`; `servicenow.itsm.*`; SIEM rule query |
-| **CIP-009** Recovery Plans | 20 | Recovery plans, backup verification, restoration testing, data preservation | Backup, GRC | `uri` → Veeam/NetBackup |
-| **CIP-010** Configuration Management | 18 | Baseline config, change management + rollback/test, config monitoring, software integrity, vuln assessments, transient assets | CMDB, Change mgmt, Vuln scanner | **`cip_010_baseline_capture.yml` (LIVE — Template 116)**; `servicenow.itsm` |
-| **CIP-011** Information Protection | 32 | BES cyber-system info protection, access controls, media sanitization/reuse | GRC, IAM, SIEM | `uri`; LDAP/AD |
-| **CIP-012** Communications Protection | 18 | Control-center comm confidentiality + integrity, encryption in transit | Firewall, SIEM | firewall/network device query |
-| **CIP-013** Supply Chain Risk Management | 34 | Supply-chain risk plan, vendor security assessment, software integrity/authenticity, vendor remote access | Contract/CLM, GRC, Change mgmt | `uri` → Ironclad/Icertis/SAP Ariba |
-| **CIP-014** Physical Security (Transmission) | 20 | Risk assessment, physical security plan, independent third-party review | EMS/SCADA, PACS, GRC | EMS query / manual attestation initially |
-| **CIP-015** Internal Network Security Monitoring | 5 | INSM deployed, east-west anomaly detection, data collection + retention | INSM platform | `uri` → Claroty/Dragos/Nozomi/Darktrace |
+| **CIP-007** Systems Security Management | 33 | Ports & services, patch management, malicious-code prevention (AV/EDR), security-event logging/monitoring, password policy | Patch mgmt, Vuln scanner, SIEM, IAM | `ansible.builtin.package_facts`; `uri` → Tenable/Qualys/CrowdStrike/Splunk |
+| **CIP-008** Incident Response | 32 | IR plan, testing, roles, E-ISAC reporting, detection, lessons-learned | GRC, SIEM, Change mgmt | `uri`; `servicenow.itsm.*`; SIEM rule query |
+| **CIP-009** Recovery Plans | 19 | Recovery plans, backup verification, restoration testing, data preservation | Backup, GRC | `uri` → Veeam/NetBackup |
+| **CIP-010** Configuration Management | 19 | Baseline config, change management + rollback/test, config monitoring, software integrity, vuln assessments, transient assets | CMDB, Change mgmt, Vuln scanner | **`cip_010_baseline_capture.yml`** (in this repository); `servicenow.itsm` |
+| **CIP-011** Information Protection | 33 | BES cyber-system info protection, access controls, media sanitization/reuse | GRC, IAM, SIEM | `uri`; LDAP/AD |
+| **CIP-012** Communications Protection | 19 | Control-center comm confidentiality + integrity, encryption in transit | Firewall, SIEM | firewall/network device query |
+| **CIP-013** Supply Chain Risk Management | 35 | Supply-chain risk plan, vendor security assessment, software integrity/authenticity, vendor remote access | Contract/CLM, GRC, Change mgmt | `uri` → Ironclad/Icertis/SAP Ariba |
+| **CIP-014** Physical Security (Transmission) | 21 | Risk assessment, physical security plan, independent third-party review | EMS/SCADA, PACS, GRC | EMS query / manual attestation initially |
+| **CIP-015** Internal Network Security Monitoring | 6 | INSM deployed, east-west anomaly detection, data collection + retention | INSM platform | `uri` → Claroty/Dragos/Nozomi/Darktrace |
 
-**Total: ~332 discrete NERC-CIP checks** — every one versioned in git and unit-tested, not embedded in a script.
+**Total: 342 fact paths read across the 14 modules** — the rules that read them are versioned in git and tested (`tests/` beside the modules), not embedded in a script.
 
 ## 9. Fact-gathering: AAC/AAP vs home-grown scripts
 
-AAC gathers each fact with a **named, supported Ansible module** against the system of record — the
+AAC gathers each fact with a **named Ansible module** against the system of record — the
 same job the utility's scripts do today, but structured, idempotent, and centrally orchestrated by AAP.
 
 | Source system | CIP standards it feeds | AAC/AAP collection module |
 |---|---|---|
-| GRC (ServiceNow GRC, Archer, Diligent) | All 14 | `community.general.uri` (REST) |
-| CMDB (ServiceNow, Device42) | 002, 005, 006, 007, 010, 013, 014, 015 | `uri` / `postgresql_query` |
+| GRC (ServiceNow GRC, Archer, Diligent) | All 14 | `ansible.builtin.uri` (REST) |
+| CMDB (ServiceNow, Device42) | 002, 005, 006, 007, 010, 013, 014, 015 | `uri` / `community.postgresql.postgresql_query` |
 | HR (Workday, PeopleSoft, SAP HCM) | 004 | `uri` |
 | LMS (Cornerstone, Workday Learning, KnowBe4) | 004 | `uri` |
-| IAM / Active Directory | 004, 005, 007, 011 | `community.microsoft.ad` / LDAP |
+| IAM / Active Directory | 004, 005, 007, 011 | `microsoft.ad` collection / LDAP |
 | Firewall / network (Cisco, Palo Alto) | 005, 007, 012 | device API / config query |
 | PACS (Genetec, Lenel, Software House) | 006 | `uri` |
 | Patch mgmt (Satellite 6, WSUS, RHSM) | 007, 010 | `ansible.builtin.package_facts` + API |
@@ -224,7 +227,9 @@ same job the utility's scripts do today, but structured, idempotent, and central
 | **OpenShift cluster** | 005, 007, 010, 013, 015 (cluster config) | **`kubernetes.core.k8s_info` → Compliance Operator `ocp4-nerc-cip`** (Part I) |
 
 **Existing AAC fact-collection playbooks:** `aac_gather_facts.yml`, `collect_all_facts.yml`,
-`aac_gather_network_facts.yml`, `cip_010_baseline_capture.yml` (live), `nerc_cip_compliance_report.yml`.
+`aac_gather_network_facts.yml`, `cip_010_baseline_capture.yml`, `nerc_cip_compliance_report.yml`; for the
+OpenShift cluster, `collate_ocp_nerc_cip.yml`, `capture_ocp_baseline.yml` and `check_ocp_drift.yml` (all in
+`ansible/playbooks/`).
 
 ### Where AAC differs from home-grown scripts
 
@@ -232,10 +237,10 @@ same job the utility's scripts do today, but structured, idempotent, and central
 |---|---|---|
 | Collection | Per-team, per-system, ad-hoc | One orchestrated AAP job set; named modules per source |
 | Pass/fail logic | Embedded in the script, per-author | **Rego policy-as-code** — versioned, unit-tested, one definition |
-| Coverage | Whatever a script happens to check | **~332 explicit checks** across all 14 CIP standards, indexed above |
+| Coverage | Whatever a script happens to check | **342 fact paths** read by rules across all 14 CIP standards, indexed above |
 | Evidence | Scattered script output / spreadsheets | Single **PostgreSQL system-of-record**, historical, scored |
 | Auditor trust | "trust the script" | Signable records + per-finding evidence chain (Part I) |
-| Cluster (OCP) | Custom `oc` scripting | **Red Hat-certified Compliance Operator** content, collated |
+| Cluster (OCP) | Custom `oc` scripting | Cluster objects and the **Compliance Operator's** `ocp4-nerc-cip` results read with `kubernetes.core.k8s_info`, collated |
 | Change over time | Hard to diff | Git history on both policy and fact model |
 
 The OpenShift cluster layer (Part I) and this host/OT/organizational layer share **one fact object,

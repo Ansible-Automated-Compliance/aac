@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** An early design sketch (2025) of a `compliance-validation/` directory tree with commit-time hooks, a Terraform provider, an Ansible callback plugin, cloud functions, monitoring agents and an orchestrator API. That directory was never part of this repository and none of the listed components exist in it. The three validation points it names are delivered differently today: commit-time and deployment-time checks by the `aac_comply_*` playbooks and the `extensions/eda/rulebooks/aac_comply_webhook.yml` rulebook against the enforcement policies, and runtime validation by scheduled and event-driven AAP assessment job templates.
+> Current replacement: [AAC Enforcement Policies](../../policies/enforcement/README.md) for the commit-time and deployment-time gates; [AAC Solution Architecture](../AAC_SOLUTION_ARCHITECTURE.md) for the overall design.
 
 # Compliance Validation Architecture
 

@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx3.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A point-in-time technical debt report for a lab environment, dated 2026-08-04 (AAP job 1900). It stopped being current as soon as the next assessment ran: every figure is a snapshot hard-coded in `scripts/build_technical_debt_heatmap.py`, not regenerated from live data.
+> Current replacement: none. Live figures come from `ansible/playbooks/technical_debt_assessment.yml` and the tables named in the header; see [Database architecture](../architecture/DATABASE_ARCHITECTURE.md).
 
 # AAC Technical Debt Heatmap
 

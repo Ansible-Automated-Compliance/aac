@@ -44,6 +44,13 @@ def _import(document, host="inv-host", today=TODAY, max_age_days=30):
     return _plain(cbom.pqc_cbom_import(document, host, today, max_age_days))
 
 
+# The documents in the row-level tests below are not whole-host inventories (one component, or the
+# pqc.ansible CBOM of a host with no certificate store in it). A CBOM states nothing about a class it holds
+# no asset of, so by default such an import is incomplete (test_a_cbom_with_no_asset_of_a_required_class_
+# is_incomplete). Here the site states that it requires no class of the document.
+NO_CLASS_REQUIRED = {"pqc_required_sections": []}
+
+
 def _plain(value):
     return json.loads(json.dumps(value))
 
@@ -789,7 +796,7 @@ def test_a_document_cannot_claim_another_hosts_migration_plan(tmp_path):
     doc = _doc([_aac_algorithm("c", "RSA-2048", asset="other-host:sshd", usage="signature", protocol="ssh")])
     imp = _import(doc)
     site = dict(base._attested("general"), pqc_migration_planned_default=False,
-                pqc_migration_planned_assets=["other-host:sshd"], pqc_imported_rows=imp["rows"])
+                pqc_migration_planned_assets=["other-host:sshd"], pqc_imported_rows=imp["rows"], **NO_CLASS_REQUIRED)
     out = base._render(imp["lines"], site, host="inv-host")
     assert [(r["asset"], r["pqc_migration_planned"]) for r in out["pqc"]["crypto_inventory"]] == [("inv-host:c", False)]
     report = base._evaluate(out, tmp_path)
@@ -870,7 +877,7 @@ def test_every_cryptographic_component_gives_a_row(component, row, why, tmp_path
         notes = [l for l in imp["lines"] if l.startswith("not_assessable|cbom|")]
         if why:
             assert len(notes) == 1 and why in notes[0]
-    site = dict(base._attested("general"), pqc_imported_rows=imp["rows"])
+    site = dict(base._attested("general"), pqc_imported_rows=imp["rows"], **NO_CLASS_REQUIRED)
     report = base._evaluate(base._render(imp["lines"], site, host="inv-host"), tmp_path)
     assert report["compliant"] is False
     if why:
@@ -1011,7 +1018,8 @@ def test_real_cbom_is_valid_and_gives_a_row_for_every_algorithm_use(tmp_path):
     assert len([l for l in imp["lines"] if l.startswith("not_assessable|cbom|")]) == 6
     assert "protocol" not in by[("SSH host key: RSA", "RSA-3072")]
 
-    out = base._render(imp["lines"], dict(base._attested("federal"), pqc_imported_rows=rows), host="host.example.com")
+    out = base._render(imp["lines"], dict(base._attested("federal"), pqc_imported_rows=rows, **NO_CLASS_REQUIRED),
+                       host="host.example.com")
     assert "host" not in out["pqc"]                              # the CBOM carries no host evidence AAC reads
     report = base._evaluate(out, tmp_path)
     assert report["compliant"] is False
@@ -1046,7 +1054,7 @@ def test_security_levels_and_classes_in_a_document_are_not_trusted(tmp_path):
     assert after["rows"] == before["rows"]
     blob = json.dumps(after)
     assert "SecurityLevel" not in blob and "fips140" not in blob and "algorithm-class" not in blob
-    site = dict(base._attested("federal"), pqc_imported_rows=after["rows"])
+    site = dict(base._attested("federal"), pqc_imported_rows=after["rows"], **NO_CLASS_REQUIRED)
     report = base._evaluate(base._render(after["lines"], site, host="host.example.com"), tmp_path)
     classes = {c["algorithm"]: c["class"] for c in report["inventory_classification"]}
     assert classes["RSA-3072"] == "quantum_vulnerable" and classes["mldsa65"] == "post_quantum"
@@ -1167,12 +1175,12 @@ def test_inline_document_is_imported_like_a_file(tmp_path):
     """pqc_import_document: how an AAP workflow hands the document to the assessment node."""
     doc = _real_cbom()
     doc["metadata"]["timestamp"] = _now_utc()          # the task uses the real clock
-    res, inline = _run_task(tmp_path, "cbom", document=doc)
+    res, inline = _run_task(tmp_path, "cbom", document=doc, extra=NO_CLASS_REQUIRED)
     assert res.returncode == 0, res.stdout[-1500:]
     path = tmp_path / "doc.json"
     path.write_text(json.dumps(doc))
     (tmp_path / "second").mkdir()
-    res, from_file = _run_task(tmp_path / "second", "cbom", extra={"pqc_import_path": str(path)})
+    res, from_file = _run_task(tmp_path / "second", "cbom", extra=dict(NO_CLASS_REQUIRED, pqc_import_path=str(path)))
     assert res.returncode == 0, res.stdout[-1500:]
     assert inline == from_file
     assert inline["system_info"]["collector_ok"] is True and len(inline["pqc"]["crypto_inventory"]) == 31
@@ -1288,3 +1296,44 @@ def test_schema_files_are_the_cyclonedx_1_6_ones():
     schema = json.loads((SCHEMA / "bom-1.6.schema.json").read_text())
     assert schema["$id"] == "http://cyclonedx.org/schema/bom-1.6.schema.json"
     assert "cryptographic-asset" in schema["definitions"]["component"]["properties"]["type"]["enum"]
+
+
+def test_a_cbom_with_no_asset_of_a_required_class_is_incomplete():
+    """A CycloneDX CBOM has no way to say "this class was read and holds nothing", so a required section
+    (pqc_required_sections, default all four) counts as read only when the document holds an asset of its
+    class: x509 for certificates, ssh signature for host keys, ssh key establishment for sshd, tls for
+    listeners. The pqc.ansible CBOM holds no certificate and no host key with a protocol."""
+    imp = _import(_real_cbom(), "host.example.com", REAL_DAY)
+    site = dict(base._attested("federal"), pqc_imported_rows=imp["rows"])
+    site.pop("pqc_accepted_gaps")
+    out = base._render(imp["lines"], site, host="host.example.com")
+    gaps = [g.split("|")[2] for g in out["system_info"]["collector_incomplete"]]
+    assert gaps == ["certificates", "ssh_host_keys"] and out["pqc"]["crypto_inventory"] == []
+    assert all(g.startswith("not_read|cbom|") for g in out["system_info"]["collector_incomplete"])
+    # the site accepts one of them, or states the sections it requires of this document
+    out = base._render(imp["lines"], dict(site, pqc_accepted_gaps={"cbom": ["cbom|certificates"]}), host="host.example.com")
+    assert [g.split("|")[2] for g in out["system_info"]["collector_incomplete"]] == ["ssh_host_keys"]
+    out = base._render(imp["lines"], dict(site, pqc_required_sections=["ssh_kex", "tls_listeners"]), host="host.example.com")
+    assert out["system_info"]["collector_ok"] is True and len(out["pqc"]["crypto_inventory"]) == 31
+
+
+def test_a_snapshot_section_the_report_does_not_hold_was_not_read():
+    """An empty list in the report is a reading that found nothing; a section that is absent (or not a
+    list) was not read, and makes the collection incomplete when its section is required."""
+    report = _real_report()
+    lines = base.lines_for(cbom.pqc_snapshot_import(report, REAL_DAY)["lines"], "linux")
+    assert not [l for l in lines if l.startswith("not_read")]
+    for key, section in (("tls_services", "tls_listeners"), ("nginx_certificates", "certificates"),
+                         ("ssh_host_keys", "ssh_host_keys"), ("sshd_crypto_lines", "ssh_kex")):
+        broken = dict(report)
+        broken.pop(key)
+        lines = base.lines_for(_plain(cbom.pqc_snapshot_import(broken, REAL_DAY))["lines"], "linux")
+        assert "not_read|snapshot|%s|%s is not a list in the report" % (section, key) in lines
+        out = base._render(lines, base._attested("federal"), host="host.example.com")
+        assert out["system_info"]["collector_ok"] is False and out["pqc"]["crypto_inventory"] == [], key
+        out = base._render(lines, dict(base._attested("federal"),
+                                       pqc_accepted_gaps={"pqc_ansible_snapshot": ["snapshot|" + section]}), host="host.example.com")
+        assert out["system_info"]["collector_ok"] is True, key
+    broken = dict(report, sshd_crypto_lines=[l for l in report["sshd_crypto_lines"] if not str(l).lower().startswith("kexalgorithms")])
+    lines = base.lines_for(_plain(cbom.pqc_snapshot_import(broken, REAL_DAY))["lines"], "linux")
+    assert "not_read|snapshot|ssh_kex|sshd_crypto_lines holds no KexAlgorithms list" in lines

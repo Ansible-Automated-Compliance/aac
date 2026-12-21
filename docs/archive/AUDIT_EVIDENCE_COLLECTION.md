@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** An October 2025 design for a file-based audit evidence repository with an auditor portal, illustrated with sample scripts. It is not current: the sample scripts it shows (`system_evidence_collector.py`, `evidence_validator.py`, `generate_policy_coverage.py`) and the auditor portal are not in this repository, and the product stores evidence in PostgreSQL (`compliance_results`, `compliance_certifications`) through the roles `aac_store_results` and `aac_store_certification`, guarded by an append-only trigger and a hash chain.
+> Current replacement: [Evidence Immutability](../EVIDENCE_IMMUTABILITY.md) and [Database architecture](../architecture/DATABASE_ARCHITECTURE.md).
 
 # Audit Evidence Collection System
 

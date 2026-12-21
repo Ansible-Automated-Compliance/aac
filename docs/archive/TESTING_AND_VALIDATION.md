@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x6.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** An October 2025 design for the test suite: a `tests/unit/`, `tests/integration/`, `tests/api/`, `tests/ansible/molecule/` and `tests/scripts/` layout, a `compliance-tests.yml` workflow, and runs of `ansible/compliance-automation-playbook.yml`. It is not current: none of those directories, scripts or the workflow is in this repository, and the playbook was removed on 2026-10-17 (see the note below). The tests that exist are the Rego suites and Python tests directly under `tests/`, the library's own tests under `policies/`, the `Makefile` targets (`make test`, `make test-unit`, `make check-syntax`) and the workflows under `.github/workflows/`.
+> Current replacement: the "Testing" section of [CONTRIBUTING.md](../../CONTRIBUTING.md#testing) and section 4, "What CI enforces", of [Change Governance](../CHANGE_GOVERNANCE.md).
 
 > [!NOTE]
 > **2026-10-17:** `ansible/compliance-automation-playbook.yml` and the framework roles it imported

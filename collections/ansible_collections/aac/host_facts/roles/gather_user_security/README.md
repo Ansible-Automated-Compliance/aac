@@ -1,12 +1,10 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+# Ansible Role: gather_user_security
 
-## Ansible Role: gather_user_security
+**Last reviewed:** 2026-12-15
 
-Gathers comprehensive user account security facts for CIS RHEL 9 compliance validation.
+> **Not re-verified (2026-12-15):** the run time quoted under "Performance Considerations" (30-60 seconds) is a measurement on a live host and was not repeated. Everything else was checked against the role on that date.
+
+Gathers comprehensive user account security facts for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection; the role only gathers, it holds no policy logic.
 
 ## Description
 
@@ -27,7 +25,8 @@ This role performs extensive user account security analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges (required to read /etc/shadow)
 
 ## Role Variables
@@ -37,6 +36,9 @@ Available variables with defaults (see `defaults/main.yml`):
 ```yaml
 # System UID threshold (users below this are system accounts)
 system_uid_min: 1000
+
+# System GID threshold (defined, not read by the tasks)
+system_gid_min: 1000
 
 # Files to check in user home directories
 user_dotfiles_to_check:
@@ -49,6 +51,13 @@ disabled_shells:
   - /sbin/nologin
   - /usr/sbin/nologin
   - /bin/false
+  - /usr/bin/false
+
+# Shadow password fields that mean "no usable password"
+disabled_password_indicators:
+  - "!!"
+  - "*"
+  - "!"
 
 # Maximum acceptable umask
 max_acceptable_umask: "027"
@@ -59,6 +68,8 @@ max_acceptable_timeout: 900
 # Expected home directory permissions
 expected_home_dir_mode: "750"
 ```
+
+`defaults/main.yml` also defines `shell_config_files`, `umask_config_files` and `root_path_files`. The tasks do not read them: TMOUT is searched in `/etc/profile`, `/etc/bashrc` and `/etc/profile.d/*.sh`, the umask in `/etc/profile`, `/etc/bashrc` and `/etc/login.defs`, and the root PATH comes from `su - root -c 'echo $PATH'`.
 
 ## Dependencies
 
@@ -72,7 +83,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_user_security
+    - aac.host_facts.gather_user_security
 
 - name: Display user security issues
   hosts: rhel9_servers
@@ -133,6 +144,7 @@ host_user_security_facts:
         mode: "0750"
         permissions_octal: "750"
         owned_by_user: true
+      # a home that does not exist carries only user, path and exists: false
     missing: [...]              # Homes that don't exist
     wrong_owner: [...]          # Homes not owned by user
     insecure_permissions: [...]  # Homes with mode > 750
@@ -145,12 +157,12 @@ host_user_security_facts:
     has_violations: true
 
   shell_security:
-    timeout: 900                # TMOUT value in seconds
+    timeout: 900                # TMOUT value in seconds, 0 when not set
     timeout_configured: true
     timeout_acceptable: true    # <= max_acceptable_timeout
 
   umask:
-    value: "027"
+    value: "027"                # "022" when no umask line is found
     acceptable: true            # >= max_acceptable_umask
 
   root_account:
@@ -177,8 +189,8 @@ host_user_security_facts:
     uids:
       - uid: 1001
         users: ["user1", "user2"]
-    gids: [...]
-    usernames: [...]
+    gids: [...]                 # - gid: 1001, groups: ["g1", "g2"]
+    usernames: [...]            # - username: "user1", uids: [1001, 1002]
     has_duplicate_uids: false
     has_duplicate_gids: false
     has_duplicate_usernames: false
@@ -188,7 +200,7 @@ host_user_security_facts:
       - user: "daemon"
         uid: 2
         shell: "/bin/bash"
-        violations: ["shell_not_disabled"]
+        violations: ["shell_not_disabled"]   # and/or "password_set"
     has_violations: false
 
   shadow_integrity:
@@ -202,14 +214,14 @@ host_user_security_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the earlier edition of the benchmark the role was written against (sections 5.5 and 6.2). The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where user accounts and environment are section 5.4 (`policies/benchmarks/cis/rhel_9/pam_validation.rego`) and local user and group settings are section 7.2 (`user_group_validation.rego`).
 
 **Section 5.5.x - User Account Security:**
 - **5.5.1.1**: the minimum-days-between-changes value from chage -l for each account in /etc/passwd
 - **5.5.1.2**: the maximum password age from chage -l for each account
 - **5.5.1.3**: the warning-days value from chage -l for each account
 - **5.5.1.4**: the inactivity-lock value from chage -l for each account
-- **5.5.1.5**: the last-password-change date from chage -l for each account, compared with the current date in days since epoch
+- **5.5.1.5**: the last-password-change date from chage -l for each account (the comparison with the current date is left to the policy)
 - **5.5.2**: system accounts (UID below the system UID minimum, excluding root) whose shell is not a disabled shell or whose shadow entry holds a usable password
 - **5.5.3**: the GID of the root account in /etc/passwd
 - **5.5.4**: the last umask value found in /etc/profile, /etc/bashrc and /etc/login.defs, compared with the configured maximum
@@ -232,23 +244,25 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - **6.2.15**: whether a .forward file exists in each interactive user's home directory
 - **6.2.16**: whether a .rhosts file exists in each interactive user's home directory
 
-**Total: 26 controls**
+**Total: 24 controls** (9 in section 5.5, 15 in section 6.2)
 
 ## Usage with OPA
 
-The facts collected by this role can be fed directly into OPA for policy evaluation:
+The facts collected by this role can be posted to OPA for policy evaluation. Set `opa_url` to your OPA service and `user_security_policy_path` to a policy written for this dictionary; do not hard-code the address:
 
 ```yaml
-- name: Evaluate user security compliance with OPA
-  uri:
-    url: "http://localhost:8181/v1/data/cis/rhel9/section_5/user_security"
+- name: Evaluate user security facts with OPA
+  ansible.builtin.uri:
+    url: "{{ opa_url }}/v1/data/{{ user_security_policy_path }}"
     method: POST
     body_format: json
     body:
       input: "{{ host_user_security_facts }}"
-    return_content: yes
+    return_content: true
   register: opa_user_result
 ```
+
+The matching CIS RHEL 9 module in the pinned Rego library (package `cis_rhel9.user_group`, `policies/benchmarks/cis/rhel_9/user_group_validation.rego`) reads a different input document (`input.user_group`, `input.services`, `input.packages`), so it does not evaluate this dictionary as posted above; map the facts into that document first, or evaluate them with a policy of your own.
 
 ## Security Checks Performed
 
@@ -260,9 +274,9 @@ The facts collected by this role can be fed directly into OPA for policy evaluat
 
 ### 2. Password Aging
 - Uses `chage -l` to get detailed password aging for each user
-- Checks last password change date
-- Validates password expiration settings
-- Identifies inactive/expired accounts
+- Records the last password change date
+- Records the password expiration settings
+- Records the inactivity and account-expiry fields, from which a policy identifies inactive or expired accounts
 
 ### 3. Home Directory Security
 - Verifies home directory existence
@@ -278,8 +292,8 @@ The facts collected by this role can be fed directly into OPA for policy evaluat
 
 ### 5. System Account Security
 - Identifies system accounts (UID < 1000, UID != 0)
-- Ensures shells are disabled (/sbin/nologin, /bin/false)
-- Ensures passwords are locked (!!, *, !)
+- Checks that shells are disabled (`disabled_shells`: /sbin/nologin, /usr/sbin/nologin, /bin/false, /usr/bin/false)
+- Checks that passwords are locked (`disabled_password_indicators`: !!, *, !)
 - Reports violations
 
 ### 6. Root Account Integrity
@@ -289,7 +303,7 @@ The facts collected by this role can be fed directly into OPA for policy evaluat
   - Current directory (.)
   - Empty entries (::)
   - World-writable directories
-  - Non-root owned directories
+  - Owner of each directory (recorded in `path_analysis`; not flagged by the role)
 
 ### 7. Duplicate Detection
 - Scans for duplicate UIDs across different usernames
@@ -298,11 +312,11 @@ The facts collected by this role can be fed directly into OPA for policy evaluat
 
 ### 8. Shell Security
 - Extracts TMOUT value from shell configuration files
-- Validates timeout is configured and <= 900 seconds
+- Reports whether a timeout is configured and <= `max_acceptable_timeout` (900 seconds by default)
 
 ### 9. Default Umask
 - Extracts umask from system configuration
-- Validates umask is 027 or more restrictive
+- Reports whether the umask is `max_acceptable_umask` (027 by default) or more restrictive (a numeric comparison of the two values)
 
 ## Common Issues Detected
 

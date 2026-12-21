@@ -135,10 +135,13 @@ and `caa_signing_password`.
 
 So passwords never appear in `podman run` arguments or in process listings:
 
+Choose each password yourself; none has a default. Put a space before the command, or read the
+value from a prompt, if your shell keeps a history.
+
 ```bash
-printf 'compliance'     | podman secret create compliance_db_password -
-printf 'compliance'     | podman secret create compliance_reader_password -
-printf '<grafana-admin-password>' | podman secret create grafana_admin_password -
+printf '%s' '<db-owner-password>'  | podman secret create compliance_db_password -
+printf '%s' '<db-reader-password>' | podman secret create compliance_reader_password -
+printf '%s' '<grafana-admin-password>' | podman secret create grafana_admin_password -
 podman secret list
 ```
 
@@ -146,7 +149,7 @@ Rotating one later:
 
 ```bash
 podman secret rm compliance_db_password
-printf 'new_password' | podman secret create compliance_db_password -
+printf '%s' '<new-db-owner-password>' | podman secret create compliance_db_password -
 ```
 
 ---

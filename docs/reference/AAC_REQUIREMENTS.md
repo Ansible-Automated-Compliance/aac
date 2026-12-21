@@ -1,14 +1,12 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Automated Compliance (AAC) — Requirements
 
-**Version:** 1.0
+**Version:** 1.1
 **Date:** May 2026
+**Last reviewed:** 2026-12-15
 **Status:** Draft — see Section 7 for open decisions
+
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the compute sizing in 2.1 (the preflight script `scripts/check_requirements.sh` uses lower floors, quoted there), the outbound destination list in 2.4, and the 30-minute NERC-CIP monitoring interval in 5.6 (no seeder in this repository creates that schedule) — these depend on the AAP installer and on the schedules configured in a running controller. Everything else was checked against the tree on that date.
 
 ---
 
@@ -17,7 +15,7 @@
 AAC is a compliance automation platform that continuously assesses infrastructure against regulatory and security frameworks, stores results historically, and produces audit-ready evidence.
 
 **What AAC does:**
-- Collects system facts via Ansible without modifying managed systems
+- Scans technology components with Ansible fact gathering (`gather_facts`/`setup`, the facts and info modules of Ansible collections, custom facts, and results from integrated products) without modifying managed systems
 - Evaluates facts against Policy-as-Code rules (Open Policy Agent / Rego)
 - Stores results in PostgreSQL for historical trending and audit trails
 - Surfaces compliance posture via Grafana dashboards and PDF reports
@@ -29,7 +27,7 @@ AAC is a compliance automation platform that continuously assesses infrastructur
 - Replace network security controls (firewalls, IDS/IPS)
 - Provide real-time host monitoring (assessment is periodic/on-demand)
 
-**Supported frameworks (50+):**
+**Supported frameworks** (the catalogue, `ansible/vars/framework_catalog.yml`, lists 102 loadable policy bundles at 2026-12-15; the table shows the main groups):
 
 | Domain | Frameworks |
 |--------|-----------|
@@ -40,7 +38,7 @@ AAC is a compliance automation platform that continuously assesses infrastructur
 | Privacy | GDPR, HIPAA, HITRUST, CFR Part 11 |
 | Critical Infrastructure | NERC-CIP (CIP-002–CIP-015), IEC 62443, AMI/NIST IR 7628 |
 | Regional/Sector | DORA, NIS2, NY DFS, SEC Cyber, SWIFT CSP, TISAX, NCSC CAF, Digital Sovereignty |
-| Enforcement | Ansible, Terraform, Git (Sentinel) |
+| Enforcement | Ansible, Terraform, Dockerfile, Kubernetes, Git (`policies/enforcement/`) |
 | Governance | AI Governance, NIST AI RMF, MCP tool-call enforcement |
 | Threat Detection | Crypto miner detection |
 
@@ -57,12 +55,14 @@ AAC is a compliance automation platform that continuously assesses infrastructur
 | Disk | 100 GB | 200 GB |
 | Architecture | x86_64 | x86_64 |
 
-> **Note:** aarch64 (ARM/Apple Silicon) is not supported. The custom Execution Environment includes Terraform 1.10.5 compiled for amd64.
+> **Note:** the core execution environment (`ansible/execution-environments/aac-compliance-ee`) is built for x86_64: it installs the amd64 build of Terraform 1.10.5. Only `aac-policy-tools-ee` has a build that also runs on arm64.
+
+`scripts/check_requirements.sh` enforces lower floors than this table: it fails below 4 vCPUs, 8 GB RAM or 40 GB free disk, and warns below 8 vCPUs, 16 GB or 60 GB.
 
 ### 2.2 Operating System
 
 - RHEL 9.x required on the AAP controller host
-- Rocky Linux 9 and AlmaLinux 9 are acceptable substitutes
+- Rocky Linux 9 and AlmaLinux 9 are acceptable substitutes (the preflight script recognises RHEL 9 and Rocky Linux 9)
 - Active Red Hat subscription required (for AAP container images and EE base images)
 - SELinux must be set to **Enforcing** — this is not negotiable; several container volume mounts depend on SELinux context relabeling (`:z` flag)
 
@@ -70,9 +70,9 @@ AAC is a compliance automation platform that continuously assesses infrastructur
 
 | Software | Version | Notes |
 |----------|---------|-------|
-| Ansible Automation Platform | 2.6 (containerized) | Containerized installer bundle |
+| Ansible Automation Platform | 2.6 or later (2.7 is the reference) | See `install/SUPPORT_MATRIX.md` for what each install path was exercised on |
 | Podman | 4.x | Never Docker |
-| Python | 3.11+ | Required for AAP and ansible-runner |
+| Python | 3.11+ | Required for AAP and ansible-runner (the preflight script checks only that `python3` is present) |
 | curl / bash | Any current | Required by seed scripts |
 | systemd | Any current | Required for user-level container auto-restart |
 
@@ -85,10 +85,11 @@ AAC is a compliance automation platform that continuously assesses infrastructur
 | 443 | HTTPS | AAP Gateway + Controller | Required — all AAP access |
 | 3000 | HTTP | Grafana | Internal / demo |
 | 8004 | HTTP | MCP server | Internal — Bearer token auth |
-| 8085–8087 | HTTP | Smart meter simulators | Internal — demo only |
-| 8181 | HTTP | OPA Security | Internal — controller only |
-| 8182 | HTTP | OPA Compliance | Internal — controller only |
-| 8183 | HTTP | OPA OT | Internal — controller only |
+| 8181 | HTTP | OPA security service | Internal — controller only |
+| 8182 | HTTP | OPA compliance service | Internal — controller only |
+| 8183 | HTTP | OPA OT service | Internal — controller only |
+
+The three OPA ports are those of a single-host container deployment (`ansible/roles/aac_opa_containers`). On OpenShift the three OPA services are told apart by name and each listens on 8181. Demo simulators and their ports belong to the separate aac-demos repository.
 
 **Note:** PostgreSQL (5432) is published on the host interface by the container runtime. External access must be blocked at the host firewall — no inbound rule for 5432 should be permitted.
 
@@ -112,11 +113,10 @@ AAC is a compliance automation platform that continuously assesses infrastructur
 
 | Account | Host | Privileges | Purpose |
 |---------|------|-----------|---------|
-| `aapuser1` | AAP controller | Passwordless sudoers | Runs all AAP and container operations |
-| `ec2-user` | RHPDS EC2 demo host | Passwordless sudoers | Runs containers on the EC2 demo host |
-| `postgres` | PostgreSQL container | Superuser | Schema management, backup/restore |
-| `compliance` | PostgreSQL | Read/write | Compliance result storage (AAP job templates) |
-| `compliance_reader` | PostgreSQL | Read-only | Grafana datasource |
+| The user named by `aap_ssh_user` in `site_config.yml` | AAP controller | Passwordless sudoers | Runs all AAP and container operations |
+| `postgres` | PostgreSQL container | Superuser | Schema management, backup/restore (the role's default connection user, `aac_db_user`) |
+| `compliance_writer` | PostgreSQL | INSERT and SELECT only | Evidence writer for assessment job templates; created when `compliance_writer_password` is in the vault (`docs/EVIDENCE_IMMUTABILITY.md`) |
+| `compliance_reader` | PostgreSQL | Read-only | Grafana datasource and the portal bridge |
 
 ### 3.2 External Credentials Required
 
@@ -129,7 +129,7 @@ AAC is a compliance automation platform that continuously assesses infrastructur
 
 ### 3.3 Vault Variables
 
-All secrets are stored in `ansible/vars/vault_secrets.yml`. This file is **not** Ansible-vault encrypted in the repository — it is plaintext YAML, gitignored, and must be created from `vault_secrets.yml.example`.
+Secrets come from an AAP credential (recommended) or from `ansible/vars/vault_secrets.yml` for command-line runs. That file is gitignored and is created from `vault_secrets.yml.example`; only the example, with placeholders, is in the repository. On any customer install, encrypt it with `ansible-vault encrypt ansible/vars/vault_secrets.yml` (`install/existing-aap/README.md` §6.1).
 
 | Variable | Category | Purpose |
 |----------|----------|---------|
@@ -138,6 +138,7 @@ All secrets are stored in `ansible/vars/vault_secrets.yml`. This file is **not**
 | `vault_github_pat` | Personal | GitHub PAT |
 | `vault_quay_username` | Personal | quay.io login |
 | `vault_quay_password` | Personal | quay.io password |
+| `vault_anthropic_api_key` | Personal | Anthropic API key for the AI-assisted playbooks (optional) |
 | `aws_lab_access_key` | Local Lab | AWS access key (permanent lab) |
 | `aws_lab_secret_key` | Local Lab | AWS secret key |
 | `aws_local_account_id` | Local Lab | AWS account ID |
@@ -151,23 +152,27 @@ All secrets are stored in `ansible/vars/vault_secrets.yml`. This file is **not**
 | `vault_aap_admin_password` | Site | AAP admin UI password |
 | `vault_windows_admin_password` | Site | Windows EC2 Administrator |
 | `vault_aap_local_mcp_token` | Site | MCP Bearer token (rotated; does not expire by TTL) |
-| `vault_aap_ocp_mcp_token` | Site | MCP Bearer token for RHPDS AAP |
-| `vault_ocp_login_token` | Site | OpenShift login token (RHPDS) |
-| `compliance_db_password` | Defaults | PostgreSQL compliance user |
-| `compliance_reader_password` | Defaults | PostgreSQL Grafana read-only user |
+| `vault_aap_mac_mcp_token` | Site | MCP Bearer token for an OpenShift Local AAP gateway |
+| `vault_aap_ocp_mcp_token` | Site | MCP Bearer token for RHPDS AAP (in `vault_secrets.rhpds.yml.example`) |
+| `vault_ocp_login_token` | Site | OpenShift login token (in `vault_secrets.rhpds.yml.example`) |
+| `compliance_db_password` | Defaults | PostgreSQL connection user's password |
+| `compliance_reader_password` | Defaults | PostgreSQL read-only user |
+| `compliance_writer_password` | Defaults | PostgreSQL evidence writer (INSERT and SELECT only) |
+| `caa_signing_private_key` | Site | cosign private key that signs `compliance_certifications` rows |
+| `caa_signing_password` | Site | Password of that key (empty for the automation default) |
+| `vault_portal_tenant_token` | Site | Tenant token for the customer portal bridge |
 | `grafana_admin_password` | Defaults | Grafana admin UI — no special characters (bash SSH quoting limitation) |
 
 ### 3.4 AAP Credentials (post-install)
 
-After installation, AAP holds the following credentials internally:
+After installation, AAP holds the following credentials internally. Credential ids are assigned by each controller and differ per install; refer to credentials by name.
 
-| ID | Name | Type | Used By |
-|----|------|------|---------|
-| 3 | Compliance SSH Credential | Machine | All fact-collection job templates |
-| 4 | GitHub PAT | Source Control | Project sync |
-| 5 | AWS Compliance Lab | AWS | AWS lab job templates |
-| 8 | Ansible Vault | Vault | All job templates needing vault vars |
-| 15 | AWS RHPDS Provisioning | AWS | RHPDS provisioning templates |
+| Name | Type | Used By |
+|------|------|---------|
+| Compliance SSH Credential | Machine | All fact-collection job templates |
+| GitHub PAT | Source Control | Project sync |
+| AWS Compliance Lab | AWS | AWS lab job templates (optional) |
+| Ansible Vault | Vault | All job templates needing vault vars |
 
 ---
 
@@ -181,7 +186,7 @@ After installation, AAP holds the following credentials internally:
 - Assessment is **read-only** — no playbook modifies managed system state without explicit approval
 - MCP server requires **Bearer token authentication** on all requests
 - PostgreSQL is published on the host interface — external access must be blocked at the host firewall (no inbound rule for port 5432)
-- OPA endpoints (8181–8183) are **internal only** — not exposed beyond the controller host
+- OPA endpoints are **internal only** — not exposed beyond the controller host (ports 8181–8183 on a single-host deployment) or beyond the cluster
 
 **Open — see Section 7:**
 
@@ -198,15 +203,15 @@ After installation, AAP holds the following credentials internally:
 - AAC must assess any managed host against any supported framework on demand and on schedule
 - Assessments must be **non-destructive** — no write operations to managed systems
 - Assessment results must include: hostname, framework, total controls, passed, failed, compliance percentage, violation detail, and timestamp
-- Results must be stored in PostgreSQL as JSONB for historical querying
+- Results must be stored in PostgreSQL (`compliance_results`, violations and metadata as JSONB) for historical querying, written only through the `aac_store_results` and `aac_store_certification` roles
 - A single host may be assessed against multiple frameworks in parallel
 
 ### 5.2 Policy Management
 
 - All compliance logic must be implemented as Rego v1 policies in OPA — no compliance decisions hardcoded in playbooks
 - Policies must be loadable and reloadable without restarting OPA containers
-- Three separate OPA instances must be maintained: security (:8181), compliance (:8182), OT (:8183)
-- Policy routing must be automatic based on framework key — playbooks must not hardcode OPA URLs
+- Three separate OPA services must be maintained, told apart by name: security, compliance and OT (host ports 8181, 8182 and 8183 on a single-host container deployment; 8181 for each on OpenShift)
+- Policy routing must be automatic based on framework key — playbooks must not hardcode OPA URLs (they set `framework` and include `ansible/tasks/resolve_opa_url.yml`, which sets `opa_server_url` from `opa_framework_map`)
 
 ### 5.3 Historical Tracking
 
@@ -235,7 +240,7 @@ After installation, AAP holds the following credentials internally:
 ### 5.7 Integration
 
 - All AAP operations must be accessible via MCP tools (Claude/AI tooling integration)
-- Webhook endpoints must be available on defined ports (5000–5003 for EDA; 8004 for MCP)
+- Webhook endpoints must be available on defined ports (5000 and 5002–5005 for the EDA rulebooks in `extensions/eda/rulebooks/`; 8004 for MCP)
 - AWS EC2 integration must support dynamic inventory (IP changes on start/stop)
 
 ---
@@ -245,9 +250,9 @@ After installation, AAP holds the following credentials internally:
 **Decided:**
 
 - Installation must be executable by a single operator with the credentials listed in Section 3.2
-- The complete install must result in a verifiable state (all services healthy, all templates present, policies loaded)
+- The complete install must result in a verifiable state (all services healthy, all templates present, policies loaded), checked by `ansible/playbooks/verify_install.yml`
 - Installation must be idempotent — re-running install playbooks must not break a working install
-- All 50+ job templates must be seeded automatically — no manual template creation required after install
+- All job templates must be seeded automatically (the `seed_*.yml` playbooks under `ansible/playbooks/`) — no manual template creation required after install
 - The Rego policy library is managed as a git submodule — policies are not bundled in the installer
 
 **Open — see Section 7:**
@@ -274,7 +279,7 @@ Options: DISA STIG for RHEL 9, CIS Benchmark Level 1, CIS Benchmark Level 2, or 
 
 **Question:** How is the Ansible Vault password provided to AAP job templates at runtime?
 
-Current state: `~/.vault_pass` file on the controller host, referenced by AAP Vault credential (ID 8).
+Current state: `~/.vault_pass` file on the controller host, referenced by the AAP Vault credential.
 
 Options:
 - (a) File on controller host — current approach; simple but the password is a file on disk
@@ -292,7 +297,7 @@ Options:
 Options:
 - (a) GitHub-connected self-install — current approach; requires GitHub PAT and internet access
 - (b) Packaged installer (tar.gz or RPM) — air-gapped friendly; requires a build/release pipeline
-- (c) OpenShift Operator — cloud-native; requires OCP; aligns with RHPDS demo environment
+- (c) OpenShift Operator — cloud-native; requires OCP
 
 **Impact:** Drives the entire scope of Section 6 and the install guides. If (a) is the answer, the existing install documentation is the right surface to fix. If (b) or (c), the current install guides describe an intermediate step, not the product.
 
@@ -300,16 +305,16 @@ Options:
 
 ### 7.4 Container User Isolation
 
-**Question:** Is running all containers as `aapuser1` the intended security model, or should each service run as a dedicated system account?
+**Question:** Is running all containers as the one `aap_ssh_user` account the intended security model, or should each service run as a dedicated system account?
 
-Current state: All podman containers run under `aapuser1` (rootless).
+Current state: All podman containers run under the `aap_ssh_user` account (rootless).
 
 Options:
-- (a) Single `aapuser1` account — current approach; operationally simple
+- (a) Single account — current approach; operationally simple
 - (b) Per-service accounts (`opa-svc`, `mcp-svc`, etc.) — principle of least privilege; more complex sudoers configuration
 
 **Impact:** Affects the account model in Section 3.1 and any future security baseline alignment (item 7.1).
 
 ---
 
-*Document derived from AAC codebase as of May 2026. Sections 2, 3, and 5 reflect implemented behavior. Sections 4 and 6 reflect decided requirements; open items are in Section 7.*
+*Document derived from AAC codebase as of May 2026; facts re-checked against AAC 2.8.0 on 2026-12-15. Sections 2, 3, and 5 reflect implemented behavior. Sections 4 and 6 reflect decided requirements; open items are in Section 7.*

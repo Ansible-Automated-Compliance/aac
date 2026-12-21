@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x36, RETIRED-HOSTx12, AAP-2.5/2.6x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A quick-usage guide for an early AAC deployment in which a single OPA ran as a systemd service on the AAP controller and playbooks, a callback plugin and a custom `opa_validate` module queried it at a literal local address. It stopped being current when AAC moved to three named OPA services reached through the environment profile and `ansible/tasks/resolve_opa_url.yml`, with assessments evaluated at `/v1/data/<framework>/main/compliance_report`; the role `cis_rhel9_facts`, the `opa_validate` module, the `aap-integration/eda-setup/` installer and the `eda/rulebooks/` directory it names are not in this repository (checked 2026-12-15).
+> Current replacement: [AAP + OPA Integration Guide](../integration/AAP_OPA_INTEGRATION_GUIDE.md).
 
 # Using OPA with AAP 2.6 at AAP_HOST
 ## Quick Usage Guide for Existing Implementation

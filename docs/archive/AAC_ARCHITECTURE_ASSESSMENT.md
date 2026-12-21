@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx3, SPLIT-PORTSx2, STALE-COUNTx2, OLD-AAC-VERx2, AAP-2.5/2.6x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A point-in-time architecture assessment of AAC v2.4.0 to v2.6.0 on AAP 2.6 (March to April 2026), written against one maintainer environment: its policy counts, job-template ids, dashboard list and run order describe that environment on that date. It stopped being current with the move to AAP 2.7 as the reference platform (`install/SUPPORT_MATRIX.md`), the growth of the policy library (count it at the pinned `policies/` commit), and the demos split recorded in `CHANGELOG.md`, which moved the `demos/` tree (including the Sentinel demo scripts and demo job-template definitions this document refers to) to the separate aac-demos repository. Job-template ids are assigned by each controller and differ per install. Port numbers 8181/8182/8183 apply to a single-host container deployment only; on OpenShift the three OPA services are told apart by name.
+> Current replacement: [AAC — Components & Traffic Flow](../architecture/AAC_COMPONENTS_AND_TRAFFIC_FLOW.md) and [Database Architecture](../architecture/DATABASE_ARCHITECTURE.md).
 
 # Ansible Automated Compliance (AAC) — Architecture Assessment
 

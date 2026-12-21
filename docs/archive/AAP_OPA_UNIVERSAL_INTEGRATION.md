@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x17.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A design proposal for multi-framework validation through a "universal" Ansible callback plugin (`opa_universal_compliance.py`) and a `universal` Rego package on one OPA server. It was never implemented in this repository: no callback plugin and no `universal` or `mappings` package exists, and the policy library is laid out differently (`policies/benchmarks/`, `policies/frameworks/`; checked 2026-12-15). Multi-framework assessment is done by `ansible/playbooks/generic_framework_assessment.yml`, which routes a framework key to one of three OPA services through `opa_framework_map` and `ansible/tasks/resolve_opa_url.yml`.
+> Current replacement: [AAP + OPA Integration Guide](../integration/AAP_OPA_INTEGRATION_GUIDE.md).
 
 # Ansible Automation Platform + OPA Universal Integration
 ## Multi-Framework Compliance Validation

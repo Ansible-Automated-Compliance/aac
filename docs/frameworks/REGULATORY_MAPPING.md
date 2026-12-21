@@ -1,19 +1,23 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the hand-written mapping tables, the control-area overlap percentages and the phase "business value" coverage figures (sections "Control Overlap Analysis", "Framework Mapping Tables" and "Enterprise Implementation Strategy") — they are statements about external standards and estimates, and this repository holds no source for them; the mappings the product uses are the sourced ones in `policies/crosswalk/`. Everything else was checked against the tree on that date.
 
 # Regulatory Framework Mapping and Cross-Compliance Analysis
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
 ## Comprehensive Framework Alignment for Enterprise Organizations
 
 ### Executive Summary
 
 This document provides a detailed mapping and analysis of relationships between major compliance frameworks, enabling organizations to optimize their compliance investments through shared controls and unified implementation strategies.
+
+### Editions, and where the product's mappings live
+
+The identifiers in the tables below come from earlier editions of the standards: ISO/IEC 27001:2013 Annex A numbering (A.5 to A.18), NIST CSF 1.1 subcategory ids (for example `PR.AC-1`, `PR.IP-1`), the 20-control numbering of the CIS Controls, and the PCI DSS 3.2.1 requirement titles. The policy library in `policies/` implements the current editions: ISO 27001:2022 Annex A (`frameworks/management/iso27001/`), NIST CSF 2.0 (`frameworks/federal/nist/cybersecurity_framework_2.0/`, which lists the withdrawn CSF 1.1 subcategories with their destinations), CIS Controls v8.1 with 18 controls (`frameworks/management/cis_controls_v8/`) and PCI DSS v4.0.1 (`frameworks/financial/pci_dss/`). Read the tables as an orientation to how the frameworks overlap, not as an identifier-level reference for the current editions.
+
+The mappings AAC evaluates are data, not this document: `policies/crosswalk/` joins the library's standards onto NIST SP 800-53 Rev 5 (`framework_maps/data.json`, with the source and status of each map recorded; `stig_800_53/` for DISA STIG rules), so a control is assessed once and reported against every standard that inherits it. See `policies/crosswalk/README.md` and `policies/docs/SPINE.md`.
 
 ---
 
@@ -427,22 +431,17 @@ framework_assessment:
 ## 📚 Implementation Resources
 
 ### Documentation Templates
-- **Cross-Framework Policy Template**: Unified policy structure covering multiple frameworks
-- **Control Implementation Guides**: Step-by-step implementation for shared controls
-- **Evidence Collection Matrices**: Unified evidence collection for multiple audits
-- **Training Curriculum Maps**: Role-based training covering multiple frameworks
+- **Reference policy documents**: written policies matched to what the library's Rego checks enforce, with a template (`policies/policy_documents/`)
 
-### Automation Scripts
-- **Compliance Assessment Automation**: OPA policies for cross-framework evaluation
-- **Evidence Collection Automation**: Automated collection for multiple frameworks
-- **Reporting Automation**: Unified compliance dashboards and reports
-- **Gap Analysis Automation**: Automated identification of compliance gaps
+### Automation in This Repository
+- **Compliance Assessment Automation**: OPA policies for cross-framework evaluation (`policies/crosswalk/`, and one `compliance_report` entrypoint per framework key in `ansible/vars/framework_catalog.yml`)
+- **Evidence Collection Automation**: Ansible fact gathering through AAP job templates (`ansible/playbooks/`), stored once in PostgreSQL and reused for every framework
+- **Reporting Automation**: dashboards, reports and exports from the stored evidence; see [COMPLIANCE_REPORTING.md](../operations/COMPLIANCE_REPORTING.md)
+- **Gap Analysis Automation**: per-control results and the 800-53 control status from `policies/crosswalk/correlation.rego`
 
-### Vendor Integration Guides
-- **Identity Provider Integration**: SSO/SAML integration for multiple frameworks
-- **SIEM Platform Integration**: Security monitoring for multiple frameworks
-- **GRC Tool Integration**: Governance, risk, and compliance platform setup
-- **Cloud Security Integration**: Multi-cloud compliance monitoring
+### Integration Guides
+- **Consumer integrations**: `integrations/` (see `integrations/README.md`)
+- **Integration documentation**: `docs/integration/`
 
 ---
 

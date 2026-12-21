@@ -1,16 +1,22 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: OLD-CLUSTER-IDx2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # AAC Certifiable Audit Artifact (CAA) — Specification
 
-**Version:** v1.0 (draft)
+**Version:** v1.1 (draft)
 **Status:** Draft for team review
 **Date:** 2026-06-17
+**Last reviewed:** 2026-12-15
 **Audience:** AAC engineering, Red Hat SAs / PMs touching regulated industries
 **Owner:** Tim Coulter
+
+> **Implementation note (2026-12-15, v1.1).** This is the design contract; the body below is the
+> original proposal. What has been built differs in four places, all visible in
+> `ansible/roles/aac_compliance_db/tasks/schema.yml` and `ansible/roles/aac_store_certification/`:
+> `policy_library_sha` is `TEXT` (not `VARCHAR(40)`), a `signed_projection TEXT` column stores the
+> exact signed bytes, `regulatory_clauses` defaults to an empty array, and signing is key-based cosign
+> (`signature_algorithm = cosign-ecdsa-p256`, `signed_by = cosign-key-v1`), not keyless Sigstore.
+> The clause-mapping directory (§5), the `aac-verify` verifier (§6), the bundle (§3.2) and the portal
+> endpoint are not built yet. Progress is tracked in
+> [AAC_CERTIFIABLE_AUDIT_RESULTS_STATUS.md](AAC_CERTIFIABLE_AUDIT_RESULTS_STATUS.md); verifying a
+> signature today is described in [CAA_VERIFICATION.md](../security/CAA_VERIFICATION.md).
 
 ---
 
@@ -130,7 +136,7 @@ The bundle is the durable artifact. The DB row points at it via `artifact_uri` a
   "period": {"start": "...", "end": "..."},
   "evaluator": {
     "aap_job_id": 42,
-    "aap_host": "aap-aap.apps.cluster-mvt2r-1.dynamic2.redhatworkshops.io",
+    "aap_host": "<controller-host>",
     "user": "admin"
   },
   "policy": {
@@ -158,7 +164,7 @@ The bundle is the durable artifact. The DB row points at it via `artifact_uri` a
 
 Sigstore is the recommended path. Rationale:
 
-- **Transparency log**: every signature is logged to Rekor. Auditors can verify both "did Red Hat AAC sign this" and "was the signature issued at a time consistent with the period_start/period_end."
+- **Transparency log**: every signature is logged to Rekor. Auditors can verify both "did this AAC installation sign this" and "was the signature issued at a time consistent with the period_start/period_end."
 - **Aligns with broader regulatory trajectory**: EO 14028 / OMB M-22-09 / EO 14144 increasingly require SLSA / in-toto-style attestations for software supply chain. Same infrastructure serves both.
 - **Keyless option**: cosign keyless mode binds signatures to OIDC identities (the AAP user / job), removing customer-side key management overhead.
 - **In-toto attestation envelope**: standardized predicate format that an auditor can verify with stock tooling.
@@ -248,7 +254,7 @@ unmapped_clauses:
 $ aac-verify path/to/caa-<id>.tgz
 
 ✓ Bundle integrity:        manifest.json sha256 matches signed projection
-✓ Signature (sigstore):    signed by aap-job-42@cluster-mvt2r-1, 2026-06-17T18:00:01Z
+✓ Signature (sigstore):    signed by aap-job-42@<controller-host>, 2026-06-17T18:00:01Z
 ✓ Rekor entry:             https://rekor.sigstore.dev/api/v1/log/entries/...
 ✓ Policy library SHA:      ab12cd34... (matches bundled policies)
 ✓ OPA re-evaluation:       result_hash matches re-derived result
@@ -379,7 +385,7 @@ Items that need a decision before this becomes v1.1:
 - `rego_policy_libraries` — the policy substrate ([ynotbhatc/rego_policy_libraries](https://github.com/ynotbhatc/rego_policy_libraries))
 - Sigstore project documentation — https://docs.sigstore.dev/
 - in-toto attestation specification — https://github.com/in-toto/attestation
-- AAC `compliance_results` schema (current state) — see `ansible/playbooks/seed_*` for DDL
+- AAC `compliance_results` schema (current state) — DDL in `ansible/roles/aac_compliance_db/tasks/schema.yml`; described in [DATABASE_ARCHITECTURE.md](../architecture/DATABASE_ARCHITECTURE.md)
 
 ---
 

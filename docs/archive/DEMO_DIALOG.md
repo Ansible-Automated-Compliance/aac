@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx3, AAP-2.5/2.6x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A presenter script (v1.0, 2026-03-26) for a live demo that drove numbered demo job templates in a lab AAP. It stopped being current on 2026-10-17, when the demo content it drives (demo job templates, demo guides) moved out of this repository (CHANGELOG, "the demos split"); the template numbers and the control counts in it are those of the March 2026 demo environment.
+> Current replacement: none in this repository; demo scripts and runbooks are kept in the [aac-demos](https://github.com/ynotbhatc/aac-demos) repository.
 
 # AAC Demo Dialog — Presenter Script
 

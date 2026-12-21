@@ -1,13 +1,14 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx9, HOST:8181x7, AAP-2.5/2.6x3.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the web UI token steps (Authentication, Option A), the ad-hoc command endpoint (Method 3), the `stdout` formats and query parameters, the `/me/` and `/jobs/{id}/cancel/` endpoints, and the layout of job output text that the parsing examples read — these depend on a running controller and cannot be checked from this repository. Everything else was checked against the tree on that date.
 
-# Accessing OPA Through AAP 2.6 API
-## Complete API Integration Guide for AAP_HOST
+# Accessing OPA Through the AAP API
+## API Integration Guide (AAP 2.6 and later)
 
-This guide shows how to trigger OPA compliance validation through the AAP 2.6 REST API.
+**Last reviewed:** 2026-12-15
+
+This guide shows how to trigger OPA compliance validation through the AAP REST API. The controller API is served under `/api/controller/v2/` on AAP 2.6 and later; the scripts and seed playbooks in this repository use that path (`scripts/configure_aap.sh`, `ansible/playbooks/seed_cis_compliance_workflow.yml`).
+
+How the integration works: an assessment playbook, run as a job template, scans the managed hosts with Ansible fact gathering, posts the facts to OPA, and stores OPA's report in PostgreSQL through the role `aac_store_results`. There is no callback plugin. See the [AAP + OPA Integration Guide](AAP_OPA_INTEGRATION_GUIDE.md).
 
 ---
 
@@ -15,7 +16,7 @@ This guide shows how to trigger OPA compliance validation through the AAP 2.6 RE
 
 1. [Authentication](#authentication)
 2. [API Workflow Overview](#api-workflow-overview)
-3. [Method 1: Launch Job with Callback Plugin](#method-1-launch-job-with-callback-plugin)
+3. [Method 1: Launch an Assessment Job Template](#method-1-launch-an-assessment-job-template)
 4. [Method 2: Custom Workflow Job](#method-2-custom-workflow-job)
 5. [Method 3: Ad-Hoc Commands](#method-3-ad-hoc-commands)
 6. [Method 4: Workflow Templates](#method-4-workflow-templates)
@@ -30,7 +31,7 @@ This guide shows how to trigger OPA compliance validation through the AAP 2.6 RE
 
 **Option A: Via AAP Web UI**
 ```
-1. Login to: https://AAP_HOST
+1. Login to: https://<controller-host>
 2. Click: Your username (top right)
 3. Go to: Tokens
 4. Click: Add
@@ -41,15 +42,18 @@ This guide shows how to trigger OPA compliance validation through the AAP 2.6 RE
 ```
 
 **Option B: Via API (username/password)**
+
+On AAP 2.6 and later tokens are created at the platform gateway (`/api/gateway/v1/tokens/`), as `scripts/configure_aap.sh` does. Keep the password out of scripts and the shell history: read it into a variable.
+
 ```bash
 # Get token
-curl -X POST https://AAP_HOST/api/controller/v2/tokens/ \
+read -r -s -p "AAP password: " AAP_PASSWORD; echo
+curl -X POST "https://<controller-host>/api/gateway/v1/tokens/" \
   -H "Content-Type: application/json" \
-  -u "admin:password" \
+  -u "<aap-user>:${AAP_PASSWORD}" \
   --insecure \
   -d '{
     "description": "API Token for OPA Integration",
-    "application": null,
     "scope": "write"
   }'
 
@@ -64,9 +68,9 @@ curl -X POST https://AAP_HOST/api/controller/v2/tokens/ \
 ### Test Authentication
 
 ```bash
-# Set variables
-export AAP_HOST="AAP_HOST"
-export AAP_TOKEN=$AAP_TOKEN
+# Set variables (keep the token in a variable or a secrets store, never in a script)
+export AAP_HOST="<controller-host>"
+export AAP_TOKEN="<token>"
 
 # Test connection
 curl -X GET "https://${AAP_HOST}/api/controller/v2/me/" \
@@ -74,14 +78,16 @@ curl -X GET "https://${AAP_HOST}/api/controller/v2/me/" \
   --insecure | jq '.'
 ```
 
+`--insecure` skips certificate verification. Use it only while the controller's certificate is not yet trusted by the client; otherwise drop it or pass `--cacert <ca-file>`.
+
 ---
 
 ## API Workflow Overview
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                     AAP 2.6 REST API                             │
-│  https://AAP_HOST/api/controller/v2/                        │
+│                 AAP REST API (2.6 and later)                     │
+│  https://<controller-host>/api/controller/v2/                    │
 └────────────────────┬────────────────────────────────────────────┘
                      │
                      ▼
@@ -94,35 +100,36 @@ curl -X GET "https://${AAP_HOST}/api/controller/v2/me/" \
                      │
                      ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Step 2: Playbook Runs (with OPA callback plugin)               │
+│  Step 2: Assessment Playbook Runs                                │
 │  • Gathers facts from target hosts                               │
-│  • Callback plugin sends facts to OPA (localhost:8181)          │
-│  • OPA validates against policies                                │
-│  • Results appear in job stdout                                  │
+│  • Playbook posts the facts to the OPA service for the framework │
+│  • OPA evaluates the policies and returns the report             │
+│  • Role aac_store_results writes the row to compliance_results   │
 └────────────────────┬────────────────────────────────────────────┘
                      │
                      ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Step 3: Retrieve Job Output                                     │
+│  Step 3: Retrieve Job Status and Output                          │
+│  GET /api/controller/v2/jobs/{job_id}/                          │
 │  GET /api/controller/v2/jobs/{job_id}/stdout/                   │
-│  • Contains OPA validation results                               │
-│  • Shows violations and compliance status                        │
+│  • Output carries the compliance summary                         │
+│  • A job fails when OPA gave no usable answer (fail closed)      │
 └────────────────────┬────────────────────────────────────────────┘
                      │
                      ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Step 4: Parse Results                                           │
-│  • Extract OPA compliance data from stdout                       │
-│  • Process violations                                            │
-│  • Generate reports                                              │
+│  Step 4: Use the Results                                         │
+│  • Evidence of record: compliance_results in PostgreSQL          │
+│  • Job output: a human-readable summary                          │
+│  • Reports and dashboards read the database                      │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## Method 1: Launch Job with Callback Plugin
+## Method 1: Launch an Assessment Job Template
 
-This is the **recommended** method - the OPA callback plugin automatically validates during playbook execution.
+This is the **recommended** method. The assessment playbook (for example `ansible/playbooks/cis_rhel9_assessment.yml`) collects facts, queries OPA and stores the result in one job.
 
 ### Step 1: Find Your Job Template
 
@@ -148,16 +155,16 @@ curl -X POST "https://${AAP_HOST}/api/controller/v2/job_templates/TEMPLATE_ID/la
   --insecure \
   -d '{}'
 
-# Launch with extra variables (to override OPA settings)
+# Launch with extra variables (the template must allow them: survey or
+# "prompt on launch"). The OPA address is not a launch variable: it comes from
+# the environment profile.
 curl -X POST "https://${AAP_HOST}/api/controller/v2/job_templates/TEMPLATE_ID/launch/" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
   -H "Content-Type: application/json" \
   --insecure \
   -d '{
     "extra_vars": {
-      "OPA_SERVER_URL": "http://localhost:8181",
-      "OPA_FAIL_ON_VIOLATIONS": false,
-      "OPA_COMPLIANCE_FRAMEWORKS": "cis/linux/rhel9"
+      "cis_rhel9_profile": "level1_server"
     }
   }'
 
@@ -210,16 +217,18 @@ done
 
 ### Step 4: Retrieve OPA Results from Job Output
 
+The CIS RHEL 9 playbook prints a summary block headed `CIS RHEL 9 Compliance Assessment Results` with the lines `Compliance Status:`, `Passed / Failed:` and `Compliance:`. The evidence of record is the row in `compliance_results`; treat job output as a convenience.
+
 ```bash
-# Get full stdout (includes OPA validation output)
+# Get full stdout (includes the compliance summary)
 curl -X GET "https://${AAP_HOST}/api/controller/v2/jobs/${JOB_ID}/stdout/?format=txt" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
   --insecure
 
-# Get just OPA compliance sections
+# Get just the compliance summary lines
 curl -X GET "https://${AAP_HOST}/api/controller/v2/jobs/${JOB_ID}/stdout/?format=txt" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
-  --insecure | grep -A 20 "\[OPA COMPLIANCE\]"
+  --insecure | grep -oE "Compliance Status: [A-Z-]+|Passed / Failed: [0-9]+ / [0-9]+|Compliance: [0-9.]+%"
 
 # Get JSON output (if available)
 curl -X GET "https://${AAP_HOST}/api/controller/v2/jobs/${JOB_ID}/stdout/?format=json" \
@@ -232,9 +241,10 @@ curl -X GET "https://${AAP_HOST}/api/controller/v2/jobs/${JOB_ID}/stdout/?format
 ## Method 2: Custom Workflow Job
 
 Create a workflow that:
-1. Collects facts
-2. Calls OPA via uri module
-3. Stores results
+1. Collects facts and stores a snapshot (job template `AAC - Collect Facts`, `collect_all_facts.yml`)
+2. Evaluates the stored facts in OPA and stores results (job template `AAC - Evaluate Stored Facts`, `evaluate_stored_facts.yml`)
+
+Both templates are created by `ansible/playbooks/seed_phase2_templates.yml`. The calls below follow `ansible/playbooks/seed_cis_compliance_workflow.yml`, which builds a workflow the same way.
 
 ### Step 1: Create Workflow Template
 
@@ -247,8 +257,8 @@ curl -X POST "https://${AAP_HOST}/api/controller/v2/workflow_job_templates/" \
   -d '{
     "name": "OPA Compliance Workflow",
     "description": "Collect facts and validate with OPA",
-    "organization": 1,
-    "inventory": 1
+    "organization": ORGANIZATION_ID,
+    "inventory": INVENTORY_ID
   }'
 
 # Response includes workflow ID
@@ -259,27 +269,33 @@ curl -X POST "https://${AAP_HOST}/api/controller/v2/workflow_job_templates/" \
 ```bash
 WORKFLOW_ID=5
 
-# Node 1: Collect facts
+# Node 1: Collect facts (note the node id in the response)
 curl -X POST "https://${AAP_HOST}/api/controller/v2/workflow_job_templates/${WORKFLOW_ID}/workflow_nodes/" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
   -H "Content-Type: application/json" \
   --insecure \
   -d '{
-    "unified_job_template": JOB_TEMPLATE_ID,
-    "identifier": "collect_facts"
+    "unified_job_template": COLLECT_JOB_TEMPLATE_ID
   }'
 
-# Node 2: Validate with OPA (runs after Node 1)
+# Node 2: Evaluate with OPA (note the node id in the response)
 curl -X POST "https://${AAP_HOST}/api/controller/v2/workflow_job_templates/${WORKFLOW_ID}/workflow_nodes/" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
   -H "Content-Type: application/json" \
   --insecure \
   -d '{
-    "unified_job_template": VALIDATION_JOB_TEMPLATE_ID,
-    "identifier": "validate_opa",
-    "success_nodes": ["collect_facts"]
+    "unified_job_template": EVALUATE_JOB_TEMPLATE_ID
   }'
+
+# Edge: run Node 2 when Node 1 succeeds
+curl -X POST "https://${AAP_HOST}/api/controller/v2/workflow_job_template_nodes/NODE_1_ID/success_nodes/" \
+  -H "Authorization: Bearer ${AAP_TOKEN}" \
+  -H "Content-Type: application/json" \
+  --insecure \
+  -d '{"id": NODE_2_ID}'
 ```
+
+Use `failure_nodes/` or `always_nodes/` in place of `success_nodes/` for the other edge types.
 
 ### Step 3: Launch Workflow
 
@@ -295,7 +311,7 @@ curl -X POST "https://${AAP_HOST}/api/controller/v2/workflow_job_templates/${WOR
 
 ## Method 3: Ad-Hoc Commands
 
-Run ad-hoc Ansible commands that query OPA directly.
+Run ad-hoc Ansible commands that query OPA directly. Use this for a connectivity check from the controller's point of view, not for assessments: an ad-hoc query stores no evidence. `<opa-security-url>` is `opa_security_url` from your environment profile (`ansible/vars/profiles/`).
 
 ### Create Ad-Hoc Command to Query OPA
 
@@ -307,19 +323,20 @@ curl -X POST "https://${AAP_HOST}/api/controller/v2/inventories/INVENTORY_ID/ad_
   --insecure \
   -d '{
     "module_name": "uri",
-    "module_args": "url=http://localhost:8181/health method=GET return_content=yes",
+    "module_args": "url=<opa-security-url>/health method=GET return_content=yes",
     "limit": "localhost",
     "credential": CREDENTIAL_ID
   }'
 
-# Query OPA with collected facts
+# Query the CIS RHEL 9 report with empty input (the policy fails closed:
+# every control is reported as failed)
 curl -X POST "https://${AAP_HOST}/api/controller/v2/inventories/INVENTORY_ID/ad_hoc_commands/" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
   -H "Content-Type: application/json" \
   --insecure \
   -d '{
     "module_name": "uri",
-    "module_args": "url=http://localhost:8181/v1/data/cis_rhel9/report method=POST body_format=json body=\"{\\\"input\\\":{}}\" return_content=yes",
+    "module_args": "url=<opa-security-url>/v1/data/cis_rhel9/main/compliance_report method=POST body_format=json body=\"{\\\"input\\\":{}}\" return_content=yes",
     "limit": "localhost",
     "credential": CREDENTIAL_ID
   }'
@@ -334,23 +351,17 @@ Create a comprehensive workflow that integrates OPA validation.
 ### Example Workflow Job Template
 
 ```bash
-# Create workflow that:
-# 1. Gathers facts
-# 2. Validates with OPA (automatic via callback)
-# 3. Generates report
-# 4. Sends notification
+# Create a workflow template, then add nodes and edges as in Method 2.
+# Nodes are job templates that exist on your controller, for example an
+# assessment, a report (ansible/playbooks/generate_compliance_report_from_db.yml)
+# and a notification (ansible/playbooks/notify_servicenow_violations.yml).
 
 cat > workflow_definition.json <<'EOF'
 {
   "name": "Complete OPA Compliance Validation",
   "description": "Full compliance validation workflow with OPA",
-  "organization": 1,
-  "inventory": 1,
-  "extra_vars": {
-    "opa_server_url": "http://localhost:8181",
-    "generate_report": true,
-    "send_notifications": true
-  }
+  "organization": ORGANIZATION_ID,
+  "inventory": INVENTORY_ID
 }
 EOF
 
@@ -365,6 +376,8 @@ curl -X POST "https://${AAP_HOST}/api/controller/v2/workflow_job_templates/" \
 
 ## Retrieving OPA Results
 
+The authoritative result of an assessment is the row that `aac_store_results` writes to `compliance_results` (`hostname`, `framework`, `policy_name`, `total_controls`, `passed_controls`, `failed_controls`, `compliance_percentage`, `compliant`, `violations`, `evaluation_timestamp`). Read it there when another system needs the result; see [Database architecture](../architecture/DATABASE_ARCHITECTURE.md). The functions below read the summary that the CIS RHEL 9 playbook prints in job output.
+
 ### Parse Job Output for OPA Data
 
 ```bash
@@ -377,19 +390,10 @@ extract_opa_results() {
     -H "Authorization: Bearer ${AAP_TOKEN}" \
     --insecure)
 
-  # Extract OPA compliance banner
-  echo "$OUTPUT" | sed -n '/\[OPA COMPLIANCE\]/,/^$/p'
-
-  # Extract violation count
-  VIOLATIONS=$(echo "$OUTPUT" | grep "Total Violations:" | awk '{print $NF}')
-  echo "Total Violations: $VIOLATIONS"
-
-  # Extract status
-  if echo "$OUTPUT" | grep -q "✓ COMPLIANT"; then
-    echo "Status: COMPLIANT"
-  else
-    echo "Status: NON-COMPLIANT"
-  fi
+  # Extract the status line and the control counts
+  echo "$OUTPUT" | grep -oE "Compliance Status: [A-Z-]+" | head -1
+  echo "$OUTPUT" | grep -oE "Passed / Failed: [0-9]+ / [0-9]+" | head -1
+  echo "$OUTPUT" | grep -oE "Compliance: [0-9.]+%" | head -1
 }
 
 # Use it
@@ -407,15 +411,15 @@ get_opa_results_json() {
     -H "Authorization: Bearer ${AAP_TOKEN}" \
     --insecure)
 
-  # Parse and create JSON
-  COMPLIANT=$(echo "$OUTPUT" | grep -q "✓ COMPLIANT" && echo "true" || echo "false")
-  VIOLATIONS=$(echo "$OUTPUT" | grep "Total Violations:" | awk '{print $NF}')
+  # Parse and create JSON. Anything other than an explicit COMPLIANT is false.
+  COMPLIANT=$(echo "$OUTPUT" | grep -q "Compliance Status: COMPLIANT" && echo "true" || echo "false")
+  FAILED=$(echo "$OUTPUT" | grep -oE "Passed / Failed: [0-9]+ / [0-9]+" | head -1 | awk '{print $NF}')
 
   cat <<EOF
 {
   "job_id": ${JOB_ID},
   "compliant": ${COMPLIANT},
-  "total_violations": ${VIOLATIONS},
+  "failed_controls": ${FAILED:-null},
   "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 EOF
@@ -437,9 +441,9 @@ get_opa_results_json 123 | jq '.'
 
 set -e
 
-AAP_HOST="AAP_HOST"
-AAP_TOKEN=$AAP_TOKEN
-TEMPLATE_ID=5
+AAP_HOST="<controller-host>"
+: "${AAP_TOKEN:?export AAP_TOKEN first}"
+TEMPLATE_ID="<job-template-id>"
 
 echo "=== Launching Compliance Check ==="
 
@@ -472,10 +476,10 @@ done
 
 echo "=== Retrieving OPA Results ==="
 
-# Get OPA output
+# Get the compliance summary
 curl -s -X GET "https://${AAP_HOST}/api/controller/v2/jobs/${JOB_ID}/stdout/?format=txt" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
-  --insecure | grep -A 20 "\[OPA COMPLIANCE\]"
+  --insecure | grep -oE "Compliance Status: [A-Z-]+|Passed / Failed: [0-9]+ / [0-9]+|Compliance: [0-9.]+%"
 
 echo "=== Complete ==="
 ```
@@ -486,9 +490,9 @@ echo "=== Complete ==="
 #!/bin/bash
 # Advanced compliance check with result processing
 
-AAP_HOST="AAP_HOST"
-AAP_TOKEN=$AAP_TOKEN
-TEMPLATE_ID=5
+AAP_HOST="<controller-host>"
+: "${AAP_TOKEN:?export AAP_TOKEN first}"
+TEMPLATE_ID="<job-template-id>"
 
 # Launch job
 launch_compliance_check() {
@@ -496,12 +500,7 @@ launch_compliance_check() {
     -H "Authorization: Bearer ${AAP_TOKEN}" \
     -H "Content-Type: application/json" \
     --insecure \
-    -d '{
-      "extra_vars": {
-        "OPA_SERVER_URL": "http://localhost:8181",
-        "OPA_FAIL_ON_VIOLATIONS": false
-      }
-    }' | jq -r '.job'
+    -d '{}' | jq -r '.job'
 }
 
 # Wait for job
@@ -530,29 +529,25 @@ extract_results() {
     -H "Authorization: Bearer ${AAP_TOKEN}" \
     --insecure)
 
-  # Parse results
-  if echo "$OUTPUT" | grep -q "✓ COMPLIANT"; then
+  # Parse results. Anything other than an explicit COMPLIANT is false.
+  if echo "$OUTPUT" | grep -q "Compliance Status: COMPLIANT"; then
     COMPLIANT="true"
   else
     COMPLIANT="false"
   fi
 
-  VIOLATIONS=$(echo "$OUTPUT" | grep "Total Violations:" | awk '{print $NF}')
+  COUNTS=$(echo "$OUTPUT" | grep -oE "Passed / Failed: [0-9]+ / [0-9]+" | head -1)
+  PASSED=$(echo "$COUNTS" | awk '{print $4}')
+  FAILED=$(echo "$COUNTS" | awk '{print $6}')
 
   # Create result JSON
   cat <<EOF
 {
   "job_id": ${JOB_ID},
   "compliant": ${COMPLIANT},
-  "total_violations": ${VIOLATIONS},
-  "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "details": {
-    "filesystem": $(echo "$OUTPUT" | grep "filesystem:" | awk '{print $NF}' | sed 's/violations//'),
-    "logging": $(echo "$OUTPUT" | grep "logging:" | awk '{print $NF}' | sed 's/violations//'),
-    "file_permissions": $(echo "$OUTPUT" | grep "file_permissions:" | awk '{print $NF}' | sed 's/violations//'),
-    "services": $(echo "$OUTPUT" | grep "services:" | awk '{print $NF}' | sed 's/violations//'),
-    "network": $(echo "$OUTPUT" | grep "network:" | awk '{print $NF}' | sed 's/violations//')
-  }
+  "passed_controls": ${PASSED:-null},
+  "failed_controls": ${FAILED:-null},
+  "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 EOF
 }
@@ -582,8 +577,8 @@ if echo "$RESULTS" | jq -e '.compliant == true' > /dev/null; then
   exit 0
 else
   echo "✗ SYSTEM IS NON-COMPLIANT"
-  echo "Violations:"
-  echo "$RESULTS" | jq '.details'
+  echo "Failed controls:"
+  echo "$RESULTS" | jq '.failed_controls'
   exit 1
 fi
 ```
@@ -596,6 +591,8 @@ fi
 OPA Compliance Check via AAP API
 """
 
+import os
+import re
 import requests
 import time
 import json
@@ -661,32 +658,26 @@ class AAPOPAClient:
         """Parse OPA results from job output"""
         results = {
             'compliant': False,
-            'total_violations': 0,
-            'sections': {}
+            'passed_controls': None,
+            'failed_controls': None
         }
 
-        # Check compliance
-        if '✓ COMPLIANT' in output:
+        # Anything other than an explicit COMPLIANT is non-compliant
+        if re.search(r'Compliance Status: COMPLIANT', output):
             results['compliant'] = True
 
-        # Extract violation count
-        for line in output.split('\n'):
-            if 'Total Violations:' in line:
-                results['total_violations'] = int(line.split()[-1])
-
-            # Extract section results
-            for section in ['filesystem', 'logging', 'file_permissions', 'services', 'network']:
-                if f'{section}:' in line:
-                    violations = line.split()[-2]
-                    results['sections'][section] = int(violations)
+        counts = re.search(r'Passed / Failed: (\d+) / (\d+)', output)
+        if counts:
+            results['passed_controls'] = int(counts.group(1))
+            results['failed_controls'] = int(counts.group(2))
 
         return results
 
 def main():
     # Configuration
-    AAP_HOST = "AAP_HOST"
+    AAP_HOST = "<controller-host>"
     AAP_TOKEN = os.environ["AAP_TOKEN"]
-    TEMPLATE_ID = 5
+    TEMPLATE_ID = int(os.environ["AAP_TEMPLATE_ID"])
 
     # Create client
     client = AAPOPAClient(AAP_HOST, AAP_TOKEN)
@@ -694,13 +685,7 @@ def main():
     print("=== Launching Compliance Check ===")
 
     # Launch job
-    job_id = client.launch_job(
-        TEMPLATE_ID,
-        extra_vars={
-            'OPA_SERVER_URL': 'http://localhost:8181',
-            'OPA_FAIL_ON_VIOLATIONS': False
-        }
-    )
+    job_id = client.launch_job(TEMPLATE_ID)
     print(f"Job ID: {job_id}")
 
     # Wait for completion
@@ -730,7 +715,7 @@ def main():
         sys.exit(0)
     else:
         print("\n✗ SYSTEM IS NON-COMPLIANT")
-        print(f"Total Violations: {results['total_violations']}")
+        print(f"Failed controls: {results['failed_controls']}")
         sys.exit(1)
 
 if __name__ == '__main__':
@@ -752,6 +737,9 @@ if __name__ == '__main__':
 | `/api/controller/v2/jobs/{id}/stdout/` | GET | Get job output |
 | `/api/controller/v2/jobs/{id}/cancel/` | POST | Cancel running job |
 | `/api/controller/v2/workflow_job_templates/` | GET/POST | Workflow templates |
+| `/api/controller/v2/workflow_job_templates/{id}/workflow_nodes/` | GET/POST | Workflow nodes |
+| `/api/controller/v2/workflow_job_template_nodes/{id}/success_nodes/` | POST | Workflow edges (also `failure_nodes/`, `always_nodes/`) |
+| `/api/gateway/v1/tokens/` | POST | Create an API token |
 | `/api/controller/v2/inventories/{id}/ad_hoc_commands/` | POST | Ad-hoc commands |
 
 ### Common Query Parameters
@@ -784,9 +772,10 @@ curl -X GET "https://${AAP_HOST}/api/controller/v2/me/" \
   -H "Authorization: Bearer ${AAP_TOKEN}" \
   --insecure
 
-# If failed, create new token
-curl -X POST "https://${AAP_HOST}/api/controller/v2/tokens/" \
-  -u "admin:password" \
+# If failed, create new token (see Authentication, Option B)
+curl -X POST "https://${AAP_HOST}/api/gateway/v1/tokens/" \
+  -H "Content-Type: application/json" \
+  -u "<aap-user>:${AAP_PASSWORD}" \
   --insecure \
   -d '{"description": "New token", "scope": "write"}'
 ```
@@ -802,24 +791,31 @@ curl -X GET "https://${AAP_HOST}/api/controller/v2/job_templates/" \
 
 ### Issue: OPA Results Not in Output
 
-```bash
-# Check if callback plugin is enabled
-curl -X GET "https://${AAP_HOST}/api/controller/v2/settings/jobs/" \
-  -H "Authorization: Bearer ${AAP_TOKEN}" \
-  --insecure | jq '.DEFAULT_CALLBACK_WHITELIST'
+The summary is printed only after OPA has answered. When OPA is unreachable or its report is incomplete, the playbook fails at the task `Refuse to fabricate a result when OPA did not answer` and the job status is `failed`.
 
-# Should include: "opa_compliance"
+```bash
+# Check the job status first
+curl -s -X GET "https://${AAP_HOST}/api/controller/v2/jobs/${JOB_ID}/" \
+  -H "Authorization: Bearer ${AAP_TOKEN}" \
+  --insecure | jq '{status: .status, failed: .failed}'
+
+# Then look for the fail-closed message in the output
+curl -s -X GET "https://${AAP_HOST}/api/controller/v2/jobs/${JOB_ID}/stdout/?format=txt" \
+  -H "Authorization: Bearer ${AAP_TOKEN}" \
+  --insecure | grep -i "OPA did not return an evaluation"
 ```
+
+If that message appears, check that the OPA service is healthy and that policies are loaded (job template `AAC - Load OPA Policies`).
 
 ---
 
 ## Best Practices
 
-1. **Use OAuth2 Tokens** instead of username/password
+1. **Use API tokens** instead of username/password
 2. **Set reasonable timeouts** when polling job status
 3. **Implement retry logic** for API calls
-4. **Parse job output** for OPA-specific markers
-5. **Store results** in database for historical tracking
+4. **Read results from the database** (`compliance_results`) when another system depends on them; job output is a summary
+5. **Let the playbook store results** through `aac_store_results`; do not write evidence from API clients
 6. **Use workflow templates** for complex validation scenarios
 7. **Monitor API rate limits** and implement backoff
 
@@ -830,13 +826,13 @@ curl -X GET "https://${AAP_HOST}/api/controller/v2/settings/jobs/" \
 1. ✅ Set up AAP API authentication
 2. ✅ Create compliance check job template
 3. ✅ Test launching jobs via API
-4. ✅ Parse OPA results from job output
+4. ✅ Read OPA results from job output and the database
 5. ⬜ Build automated compliance monitoring
 6. ⬜ Integrate with CI/CD pipelines
 7. ⬜ Create compliance dashboard
 
 ---
 
-**Your AAP API Endpoint**: `https://AAP_HOST/api/controller/v2/`
+**Your AAP API Endpoint**: `https://<controller-host>/api/controller/v2/`
 
-**OPA runs automatically** via callback plugin when jobs execute!
+**OPA is queried by the assessment playbook** each time the job runs; no plugin or controller setting is involved.

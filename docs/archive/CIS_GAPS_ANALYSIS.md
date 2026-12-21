@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** A point-in-time gap analysis (October 2025) of which CIS benchmarks the policy library did and did not cover, with a roadmap and effort estimates. It stopped being current as the library grew: benchmarks it lists as missing are in `policies/benchmarks/cis/` at the pinned commit (Debian 11/12/13, Amazon Linux 2023, Rocky Linux 8/9, SUSE, OCI, EKS/AKS/GKE, SQL Server 2022/2025, PostgreSQL 13, pfSense, VyOS, iOS and Android), and the "30 policies" count no longer holds.
+> Current replacement: [CIS Benchmark Complete Directory Structure](../frameworks/CIS_DIRECTORY_STRUCTURE.md); the library keeps its own list with versions in `policies/docs/FRAMEWORKS.md`.
 
 # CIS Benchmark Gaps Analysis
 

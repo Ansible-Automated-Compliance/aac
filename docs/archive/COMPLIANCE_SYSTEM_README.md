@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx30, HOST:8181x8, AAP-2.5/2.6x1, STALE-COUNTx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** The setup record of the first single-host lab deployment (November 2025, last edited April 2026): one OPA container, a PostgreSQL container, helper scripts under `/tmp` and a facts playbook under `playbooks/`. It stopped being current when the product moved to profile-driven installs under `install/`, three OPA services resolved through `ansible/tasks/resolve_opa_url.yml`, and result storage through the roles `aac_store_results` and `aac_store_certification`; the playbook, scripts, directories and most links it names are not in this repository.
+> Current replacement: [Install guide](../../install/README.md), [CIS RHEL 9 data flow](../architecture/cis_rhel9_data_flow.md) and [Compliance reporting](../operations/COMPLIANCE_REPORTING.md).
 
 # Compliance Automation System - Setup Documentation
 
@@ -52,7 +50,7 @@ This is a complete **OPA-based compliance automation system** for CIS benchmark 
 
 **Container Runtime**: Podman (rootless)
 **Container Name**: `postgresql`
-**Running As**: `aapuser1` user
+**Running As**: `<aap-user>` user
 **Host**: AAP_HOST
 **Port**: 5432 (localhost only)
 **Database**: compliance
@@ -60,8 +58,8 @@ This is a complete **OPA-based compliance automation system** for CIS benchmark 
 #### Access Container:
 ```bash
 # On AAP_HOST
-sudo -u aapuser1 podman ps | grep postgresql
-sudo -u aapuser1 podman exec -it postgresql psql -U postgres -d compliance
+sudo -u <aap-user> podman ps | grep postgresql
+sudo -u <aap-user> podman exec -it postgresql psql -U postgres -d compliance
 ```
 
 #### Database Schema:
@@ -83,7 +81,7 @@ sudo -u aapuser1 podman exec -it postgresql psql -U postgres -d compliance
 SELECT id, hostname, collection_timestamp, checksum
 FROM compliance_facts;
 ```
-- ID 1: ocptesttc (collected Nov 4, 2025)
+- ID 1: <target-host> (collected Nov 4, 2025)
 
 ---
 
@@ -91,7 +89,7 @@ FROM compliance_facts;
 
 **Container Runtime**: Podman (rootless)
 **Container Name**: `opa`
-**Running As**: `aapuser1` user
+**Running As**: `<aap-user>` user
 **Host**: AAP_HOST
 **Port**: 8181
 **Status**: Running
@@ -125,7 +123,7 @@ curl http://AAP_HOST:8181/health
 **Admin User**: admin
 **Inventory File**: `/tmp/aap_inventory`
 
-#### AAP Components (All Containerized under aapuser1):
+#### AAP Components (All Containerized under <aap-user>):
 - Controller
 - Automation Hub
 - PostgreSQL (separate from compliance DB)
@@ -145,12 +143,12 @@ curl http://AAP_HOST:8181/health
 - `/tmp/run_compliance_via_aap.sh` - AAP API workflow script
 
 #### Data Files:
-- `/tmp/ansible_facts_ocptesttc.json` - Latest collected facts (181KB)
+- `/tmp/ansible_facts_<target-host>.json` - Latest collected facts (181KB)
 - `/tmp/cis_rhel9/` - OPA policy files
 
 #### Container Verification:
 ```bash
-# As aapuser1
+# As <aap-user>
 podman ps
 
 # Should show:
@@ -181,8 +179,8 @@ podman ps
 
 ### Passwordless Sudo
 
-**User**: tcoulter
-**Configuration**: `/etc/sudoers.d/tcoulter`
+**User**: <ansible-user>
+**Configuration**: `/etc/sudoers.d/<ansible-user>`
 
 ```bash
 # Test passwordless sudo
@@ -199,7 +197,7 @@ ssh AAP_HOST "sudo -n whoami"
 AAP_HOST
 
 [rhel_hosts:vars]
-ansible_user=tcoulter
+ansible_user=<ansible-user>
 ansible_python_interpreter=/usr/bin/python3
 platform_type=rhel
 ```
@@ -242,7 +240,7 @@ sudo /tmp/collect_cis_facts_to_db.sh
 ```bash
 # On AAP_HOST
 cd /tmp
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c \
+sudo -u <aap-user> podman exec postgresql psql -U postgres -d compliance -c \
   "SELECT id, hostname, platform, collection_timestamp,
    pg_size_pretty(pg_column_size(facts_data)) as size
    FROM compliance_facts
@@ -253,7 +251,7 @@ sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c \
 
 ```bash
 # On AAP_HOST
-python3 /tmp/opa_eval_from_db.py ocptesttc cis_rhel9
+python3 /tmp/opa_eval_from_db.py <target-host> cis_rhel9
 ```
 
 **What it does**:
@@ -268,7 +266,7 @@ python3 /tmp/opa_eval_from_db.py ocptesttc cis_rhel9
 ```bash
 # On AAP_HOST
 cd /tmp
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance << 'EOF'
+sudo -u <aap-user> podman exec postgresql psql -U postgres -d compliance << 'EOF'
 SELECT
   cf.hostname,
   cr.policy_name,
@@ -286,7 +284,7 @@ EOF
 ### 5. View Violations
 
 ```bash
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance << 'EOF'
+sudo -u <aap-user> podman exec postgresql psql -U postgres -d compliance << 'EOF'
 SELECT
   pv.control_id,
   pv.severity,
@@ -312,7 +310,7 @@ EOF
 export AAP_PASSWORD="{{ vault_aap_admin_password }}"
 
 # Run workflow
-/tmp/run_compliance_via_aap.sh ocptesttc
+/tmp/run_compliance_via_aap.sh <target-host>
 ```
 
 ### Create AAP Job Template
@@ -326,7 +324,7 @@ export AAP_PASSWORD="{{ vault_aap_admin_password }}"
    - **Inventory**: Compliance Hosts
    - **Project**: (create project pointing to playbooks directory)
    - **Playbook**: collect_and_store_cis_facts_rhel.yml
-   - **Credentials**: SSH (tcoulter) with sudo
+   - **Credentials**: SSH (<ansible-user>) with sudo
    - **Variables**:
      ```yaml
      postgres_host: localhost
@@ -343,23 +341,23 @@ export AAP_PASSWORD="{{ vault_aap_admin_password }}"
 
 ```bash
 # Check container is running
-sudo -u aapuser1 podman ps | grep postgresql
+sudo -u <aap-user> podman ps | grep postgresql
 
 # View container logs
-sudo -u aapuser1 podman logs postgresql
+sudo -u <aap-user> podman logs postgresql
 
 # Restart container
-sudo -u aapuser1 podman restart postgresql
+sudo -u <aap-user> podman restart postgresql
 
 # Connect to database
-sudo -u aapuser1 podman exec -it postgresql psql -U postgres -d compliance
+sudo -u <aap-user> podman exec -it postgresql psql -U postgres -d compliance
 ```
 
 ### OPA Container Issues
 
 ```bash
 # Check container is running
-sudo -u aapuser1 podman ps | grep opa
+sudo -u <aap-user> podman ps | grep opa
 
 # Test OPA health
 curl http://AAP_HOST:8181/health
@@ -382,11 +380,11 @@ done
 ls -lh /tmp/ansible_facts_*.json
 
 # Validate JSON
-python3 -m json.tool /tmp/ansible_facts_ocptesttc.json > /dev/null
+python3 -m json.tool /tmp/ansible_facts_<target-host>.json > /dev/null
 echo $?  # Should return 0
 
 # Check facts in database
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance \
+sudo -u <aap-user> podman exec postgresql psql -U postgres -d compliance \
   -c "SELECT COUNT(*) FROM compliance_facts;"
 ```
 
@@ -396,12 +394,12 @@ sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance \
 # Verify passwordless sudo
 sudo -n whoami  # Should return: root
 
-# Check aapuser1 can access containers
-sudo -u aapuser1 podman ps
+# Check <aap-user> can access containers
+sudo -u <aap-user> podman ps
 
 # Grant database permissions if needed
 cd /tmp
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c \
+sudo -u <aap-user> podman exec postgresql psql -U postgres -d compliance -c \
   "GRANT SELECT ON ALL TABLES IN SCHEMA public TO compliance_writer;"
 ```
 
@@ -411,20 +409,20 @@ sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c \
 
 ### Container Persistence
 
-All services run in **rootless Podman containers** under `aapuser1`:
+All services run in **rootless Podman containers** under `<aap-user>`:
 - Containers survive reboots (set as systemd services by AAP installer)
 - Data is persistent in container volumes
-- Container images stored in: `/home/aapuser1/.local/share/containers/storage/`
+- Container images stored in: `/home/<aap-user>/.local/share/containers/storage/`
 
 ### Database Backups
 
 ```bash
 # Backup database
-sudo -u aapuser1 podman exec postgresql pg_dump -U postgres compliance \
+sudo -u <aap-user> podman exec postgresql pg_dump -U postgres compliance \
   > /tmp/compliance_backup_$(date +%Y%m%d).sql
 
 # Restore database
-sudo -u aapuser1 podman exec -i postgresql psql -U postgres compliance \
+sudo -u <aap-user> podman exec -i postgresql psql -U postgres compliance \
   < /tmp/compliance_backup_20251103.sql
 ```
 
@@ -450,11 +448,11 @@ Run this quick health check:
 cd /tmp
 
 echo "=== Container Status ==="
-sudo -u aapuser1 podman ps
+sudo -u <aap-user> podman ps
 
 echo ""
 echo "=== PostgreSQL Health ==="
-sudo -u aapuser1 podman exec postgresql psql -U postgres -c "SELECT version();" | head -3
+sudo -u <aap-user> podman exec postgresql psql -U postgres -c "SELECT version();" | head -3
 
 echo ""
 echo "=== OPA Health ==="
@@ -462,7 +460,7 @@ curl -s http://localhost:8181/health | jq '.'
 
 echo ""
 echo "=== Facts Count ==="
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance \
+sudo -u <aap-user> podman exec postgresql psql -U postgres -d compliance \
   -tAc "SELECT COUNT(*) || ' facts records' FROM compliance_facts;"
 
 echo ""
@@ -484,14 +482,14 @@ echo "=== System Ready ==="
 ansible-playbook -i inventory_AAP_HOST collect_and_store_cis_facts_rhel.yml
 
 # Run evaluation
-python3 /tmp/opa_eval_from_db.py ocptesttc cis_rhel9
+python3 /tmp/opa_eval_from_db.py <target-host> cis_rhel9
 
 # Query results
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance \
+sudo -u <aap-user> podman exec postgresql psql -U postgres -d compliance \
   -c "SELECT * FROM compliance_results ORDER BY evaluation_timestamp DESC LIMIT 5;"
 
 # Check containers
-sudo -u aapuser1 podman ps
+sudo -u <aap-user> podman ps
 
 # View policies
 curl -s http://AAP_HOST:8181/v1/data/cis_rhel9 | jq 'keys'

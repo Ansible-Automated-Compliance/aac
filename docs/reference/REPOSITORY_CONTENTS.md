@@ -1,125 +1,135 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: MASTER-BRANCHx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Repository Contents Summary
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
 
 ## 📁 Complete Repository Structure (What's Actually in Git)
 
-This document provides a complete overview of what's actually committed to the git repository at `ansible-automated-compliance/aac`.
+This document provides an overview of what is committed to the git repository at `Ansible-Automated-Compliance/aac`. Every count below was measured on 2026-12-15 (AAC 2.8.0) and will drift; the commands in *Repository Verification Commands* reproduce them.
 
 ## ✅ Confirmed Contents in Git Repository
 
-### CIS Benchmark Policies (22 files)
-```
-policies/cis_benchmarks/
-├── aws/cis_aws_foundations.rego                    # AWS Foundation Benchmark
-├── azure/cis_azure_foundations.rego               # Azure Foundation Benchmark  
-├── gcp/cis_gcp_foundations.rego                   # Google Cloud Platform Benchmark
-├── docker/cis_docker_benchmark.rego               # Docker Benchmark
-├── kubernetes/cis_kubernetes_benchmark.rego       # Kubernetes Benchmark
-├── rhel_8/cis_rhel_8.rego                        # Red Hat Enterprise Linux 8
-├── rhel_9/cis_rhel_9.rego                        # Red Hat Enterprise Linux 9
-├── rhel_10/cis_rhel_10.rego                      # Red Hat Enterprise Linux 10
-├── ubuntu_20_04_lts/cis_ubuntu_20_04.rego        # Ubuntu 20.04 LTS
-├── centos_8/cis_centos_8.rego                    # CentOS 8 (NEW)
-├── windows_server_2016/cis_windows_server_2016.rego # Windows Server 2016
-├── windows_server_2019/cis_windows_server_2019.rego # Windows Server 2019
-├── windows_server_2022/cis_windows_server_2022.rego # Windows Server 2022
-├── windows_10/cis_windows_10.rego                # Windows 10 Enterprise (NEW)
-├── windows_11/cis_windows_11.rego                # Windows 11 Enterprise (NEW)
-├── mysql/cis_mysql_8.rego                        # MySQL 8.0 Database (NEW)
-├── apache/cis_apache_2_4.rego                    # Apache HTTP Server 2.4 (NEW)
-└── network_devices/                               # Network Device Benchmarks
-    ├── arista/cis_arista_eos.rego                # Arista EOS
-    ├── cisco/cis_cisco_ios.rego                 # Cisco IOS
-    ├── fortinet/cis_fortinet_fortigate.rego     # Fortinet FortiGate
-    ├── juniper/cis_juniper_junos.rego           # Juniper JunOS
-    └── palo_alto/cis_palo_alto_panos.rego       # Palo Alto PAN-OS
-```
+### Policy Library (`policies/` — git submodule)
 
-### Other Policy Categories (56+ files)
+The Rego policies are not stored in this repository. `policies/` is a git submodule pointing at [ynotbhatc/rego_policy_libraries](https://github.com/ynotbhatc/rego_policy_libraries); this repository records which commit of the library it uses. At the pinned commit the library holds 1,236 policy files (3,073 `.rego` files including tests).
+
 ```
 policies/
-├── cloud_providers/         # Multi-cloud policies
-├── corporate/              # Corporate security policies
-├── desktop_software/       # Desktop application policies
-├── devsecops_tools/        # DevSecOps tool policies
-├── fisma/                  # FISMA compliance policies
-├── iso27001/               # ISO 27001 policies
-├── mobile_devices/         # Mobile device policies
-├── nerc_cip/              # NERC CIP policies
-├── network_devices/        # Network device policies
-├── nist/                   # NIST framework policies
-├── operating_systems/      # Operating system policies
-├── pci_dss/               # PCI DSS policies
-├── server_software/        # Server software policies
-├── soc2/                  # SOC 2 policies
-└── sox/                   # SOX compliance policies
+├── benchmarks/
+│   ├── cis/                 # CIS Benchmarks (449 policy files): Linux, Windows, cloud,
+│   │                        #   containers, databases, web servers, network devices, SaaS
+│   ├── stig/                # DISA STIGs (285 policy files)
+│   └── nsa_cisa/ pss/ sap/ scuba/ supply_chain/
+├── frameworks/
+│   ├── federal/             # NIST, FISMA, FedRAMP, CMMC, PQC, ...
+│   ├── management/          # ISO 27001, SOC 2, corporate policies, ...
+│   ├── financial/           # PCI DSS, SOX, DORA, ...
+│   ├── privacy/             # GDPR, HIPAA, ...
+│   ├── critical_infrastructure/   # NERC CIP, IEC 62443, AMI, NIST 800-82, ...
+│   ├── compliance/ regional/ regulatory/
+│   └── sovereignty/         # Digital sovereignty
+├── enforcement/             # Gates for Ansible, Terraform, Dockerfile, Kubernetes, Git, ...
+├── governance/              # AI governance, MCP tool-call enforcement, ...
+└── threat_detection/        # Crypto miner detection
 ```
+
+CIS benchmark policies sit directly under `policies/benchmarks/cis/<platform>/`, for example:
+
+```
+policies/benchmarks/cis/
+├── rhel_8/  rhel_9/  rhel_10/                 # Red Hat Enterprise Linux
+├── rocky_linux_8/  rocky_linux_9/
+├── ubuntu_20_04/  ubuntu_22_04/  ubuntu_24_04/
+├── debian_11/  debian_12/  amazon_linux_2023/
+├── windows_server_2016_modular/ ... windows_server_2025_modular/
+├── windows_10_modular/  windows_11_modular/
+├── aws/  azure/  gcp/  oci/
+├── docker/  kubernetes/  openshift/  eks/  aks/  gke/
+├── mysql/  oracle/  postgresql/  sql_server_2022/
+├── apache/  nginx/
+└── network_devices/                           # Arista, Cisco, Fortinet, Juniper, Palo Alto,
+                                               #   pfSense, OPNsense, VyOS
+```
+
+Which bundles an install can load, and which OPA service each goes to, is defined in `ansible/vars/framework_catalog.yml` (102 entries).
 
 ### Documentation Files
 ```
-├── README.md                                      # Main project documentation
-├── CIS_DIRECTORY_STRUCTURE.md                    # CIS benchmark organization
-├── NIST_DIRECTORY_STRUCTURE.md                   # NIST framework organization
-├── ANSIBLE_INTEGRATION.md                        # Ansible Automation Platform guide
-├── NIST_INTEGRATION.md                           # NIST integration guide
-└── docs/
-    ├── CIS_BENCHMARK_IMPLEMENTATION_TIMELINE.md  # 12-week implementation plan
-    ├── COMPLIANCE_REPORTING.md                   # Reporting documentation
-    ├── COMPLIANCE_FRAMEWORKS.md                  # Framework overview
-    └── [additional documentation files]
+├── README.md                # Main project documentation
+├── CHANGELOG.md             # What changed, by release
+├── CONTRIBUTING.md          # How to contribute
+├── RELEASING.md             # How a release is cut
+├── SECURITY.md              # Reporting a vulnerability
+├── CLAUDE.md                # Contributor contract (rules that keep the product consistent)
+├── VERSION                  # The version
+└── docs/                    # 129 Markdown documents, by audience
+    ├── README.md            # Index of the documentation
+    ├── architecture/        # Architecture, ADRs, database architecture
+    ├── frameworks/          # Framework and benchmark coverage
+    ├── install/             # Platform set-up guides
+    ├── integration/         # AAP, EDA and third-party integration
+    ├── operations/          # Reporting, waivers, validation, governance
+    ├── reference/           # Reference pages (this file, database dictionary, coverage)
+    ├── security/            # Audit-artifact verification and signing key
+    ├── strategy/            # Certifiable audit artifact spec and status
+    ├── runbooks/  m365/  marketing/  updates/
+    └── CHANGE_GOVERNANCE.md # How a change reaches main
 ```
 
 ### Implementation Components
 ```
-├── ansible/                # Ansible Automation Platform playbooks and roles
-├── examples/               # Sample configurations and reports
-├── scripts/                # Utility scripts
-├── tests/                  # Test files
-├── aap-integration/        # Ansible Automation Platform integration
-├── compliance-validation/  # Validation architecture
-└── technology-mapping/     # Technology debt assessment
+├── ansible/
+│   ├── playbooks/               # 204 playbooks: job-template entry points (assess, store, report, seed, deploy)
+│   ├── roles/                   # 12 roles (see ansible/roles/README.md)
+│   ├── tasks/                   # 24 reusable task files, including resolve_opa_url.yml
+│   ├── vars/                    # framework_catalog.yml, example site config and vault, profiles/
+│   ├── execution-environments/  # 8 execution environment definitions
+│   ├── files/  templates/  inventory/  opa-routing/  ao/  config_as_code/  eda/
+├── collections/                 # aac.host_facts, aac.m365, aac.pqc
+├── extensions/eda/rulebooks/    # 12 Event-Driven Ansible rulebook files
+├── services/                    # aac_portal_bridge, mcp-server
+├── install/                     # Install paths: standard, existing-aap, config-as-code, rhpds, openshift-local
+├── integrations/                # Consumer integrations
+├── grafana/dashboards/          # 8 Grafana dashboards
+├── customer_profiles/           # Customer profile template and examples
+├── decision-environments/       # EDA decision environment definitions
+├── opa_bridges/                 # OPA bridge components
+├── examples/                    # Sample inputs, reports and simulators
+├── scripts/                     # CI gates and tooling (check_*.py, validate_*.py, report generators)
+├── tests/                       # Test files and fixtures
+└── Makefile                     # Test, validation and report targets (make help)
 ```
+
+Demo environments and runbooks are not in this repository; they live in the separate aac-demos repository.
 
 ## 🎯 Total Policy Coverage
 
-- **78 policy files** committed to git repository
-- **22 CIS benchmark policies** across multiple platforms
-- **56+ additional compliance policies** for various frameworks
-- **Complete documentation** for implementation and usage
-
-## 🆕 Recent Additions (October 2025)
-
-### New CIS Benchmark Implementations
-- **CentOS 8** - Enterprise Linux distribution (234 controls)
-- **Windows 10 Enterprise** - Workstation security (254 controls)
-- **Windows 11 Enterprise** - Modern workstation security (267 controls)
-- **MySQL 8.0** - Database server security (156 controls)
-- **Apache HTTP Server 2.4** - Web server security (142 controls)
-
-### Total New Security Controls Added
-- **1,053 new security controls** across 5 critical platforms
-- **Comprehensive coverage** for enterprise workstations and servers
-- **Database and web server security** benchmarks implemented
+- **1,236 policy files** in the policy library at the pinned commit (3,073 `.rego` files including tests)
+- **449 CIS benchmark policy files** and **285 DISA STIG policy files**
+- **102 loadable policy bundles** in the framework catalogue
+- Measured control coverage per framework: [FRAMEWORK_COVERAGE.md](FRAMEWORK_COVERAGE.md)
 
 ## 🔍 Repository Verification Commands
 
-To verify contents yourself:
+To verify contents yourself (after `make submodules`, which initialises `policies/`):
 
 ```bash
-# Count all policy files
-git ls-tree -r HEAD | grep "policies/" | wc -l
+# Count policy files (excluding tests), then all .rego files
+find policies -name '*.rego' ! -name 'test_*' ! -name '*_test.rego' ! -path '*/tests/*' | wc -l
+find policies -name '*.rego' | wc -l
 
-# List all CIS benchmark files
-git ls-tree -r HEAD | grep "cis_benchmarks"
+# Which commit of the policy library is pinned
+git submodule status policies
+
+# List the CIS benchmark directories
+ls policies/benchmarks/cis
+
+# Count playbooks, roles and catalogue entries
+ls ansible/playbooks/*.yml | wc -l
+ls -d ansible/roles/*/ | wc -l
+grep -c 'loader_key:' ansible/vars/framework_catalog.yml
 
 # Check recent commits
 git log --oneline -10
@@ -128,22 +138,13 @@ git log --oneline -10
 git remote -v
 ```
 
-## 📊 Recent Major Commits
-
-- `beea6aa` - Documentation clarification for implementation status
-- `5873db0` - Enterprise implementation timeline and 20K system report
-- `556ce13` - Windows Server 2016/2022 CIS benchmarks
-- `fa6fd27` - RHEL 9/10 CIS benchmarks  
-- `fa4ae7f` - Network device CIS benchmarks
-
 ## 🌐 Repository Access
 
-- **Repository**: https://github.com/ansible-automated-compliance/aac
-- **Branch**: master
-- **Status**: All policies and documentation committed and pushed
+- **Repository**: https://github.com/Ansible-Automated-Compliance/aac
+- **Policy library**: https://github.com/ynotbhatc/rego_policy_libraries
+- **Branch**: main
 
 ---
 
 **Last Updated**: October 7, 2025  
-**Verified By**: Repository content audit  
-**Total Files**: 100+ files including policies, documentation, and automation components
+**Verified By**: Repository content audit (re-measured 2026-12-15)

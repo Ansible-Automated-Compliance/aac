@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: HOST:8181x22, RETIRED-HOSTx11, AAP-2.5/2.6x5, SPLIT-PORTSx2.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** The original AAP 2.6 + OPA integration write-up: one OPA binary run as a systemd service on the controller, with an `opa_compliance` callback plugin that sends gathered facts to it. It stopped being current by April 2026 (see its own architecture note below), when AAC moved to three OPA services (security, compliance, OT) deployed by the `aac_opa_containers` role and reached through `ansible/tasks/resolve_opa_url.yml`; no callback plugin ships in this repository, and the `policies/cis_rhel9` and `playbooks/` paths it uses do not exist here. The job-template numbers in the architecture note were those of the maintainer's controller. `AAP_HOST` stands for that controller.
+> Current replacement: [Adding AAC to an existing AAP](../../install/existing-aap/README.md).
 
 # AAP 2.6 + OPA Integration Deployment
 ## Server: AAP_HOST

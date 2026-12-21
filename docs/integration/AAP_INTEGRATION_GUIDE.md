@@ -1,22 +1,20 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx34, HOST:8181x4.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Not re-verified (2026-12-15):** every AAP web UI step (menu paths, field names, the Visualizer, schedules, project webhooks in Part 10), and the controller-host commands in Part 11 and Part 13 that name AAP's own containers, project directory and `awx-manage` — these depend on a running AAP installation and cannot be checked from this repository. Everything else was checked against the tree on that date.
 
 # AAP Integration Guide - Compliance System
 ## Ansible Automation Platform Configuration
 
 **Last Updated**: April 2026
-**AAP Version**: 2.6 (Containerized)
-**AAP Host**: AAP_HOST
+**Last reviewed:** 2026-12-15
+**AAP Version**: 2.6 or later (2.7 is the reference; see `install/SUPPORT_MATRIX.md`)
+**AAP Host**: `<controller-host>`
 **Repository**: github.com:ansible-automated-compliance/aac
 
 ---
 
 ## Overview
 
-This guide provides step-by-step instructions to integrate AAP with the OPA compliance automation system, including:
+This guide provides step-by-step instructions to configure AAP by hand for the OPA compliance automation system. The install paths under [`install/`](../../install/README.md) and the seed playbooks (`ansible/playbooks/seed_*.yml`, `scripts/configure_aap.sh`) create the same objects for you; use this guide to understand them or to set up a controller manually. It covers:
 1. GitHub repository integration
 2. Project creation
 3. Inventory configuration
@@ -29,20 +27,23 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
 ## Prerequisites
 
 ### 1. AAP Access
-- **URL**: https://AAP_HOST
-- **Admin User**: admin
-- **Password**: (from `/tmp/aap_inventory` file)
+- **URL**: `https://<controller-host>`
+- **User**: an AAP account that may create projects, credentials and templates
+- **Password**: from your AAP installation; keep it in a vault, never in a file under `/tmp`
 
 ### 2. GitHub Repository
 - **Repository**: github.com:ansible-automated-compliance/aac
 - **Branch**: main
-- **Playbooks Path**: `/playbooks/`
+- **Playbooks Path**: `ansible/playbooks/`
+- **Submodule**: `policies/` (the Rego policy library)
 - **Access**: Public or private (with credentials)
 
 ### 3. System Requirements
-- Passwordless sudo configured for `tcoulter`
-- PostgreSQL database operational (containerized)
-- OPA server running (port 8181)
+- Passwordless sudo configured for the SSH user on the hosts to assess (`scripts/setup_passwordless_sudo.sh`)
+- PostgreSQL compliance database operational (`ansible/playbooks/postgres_database_init.yml`)
+- The three OPA services running and loaded (`opa-security`, `opa-compliance`, `opa-ot`; `ansible/playbooks/deploy_opa_containers.yml`, `load_opa_policies.yml`)
+- The `AAC Compliance EE` execution environment available to the controller
+- `ansible/vars/site_config.yml` (from `site_config.yml.example`) or an environment profile from `ansible/vars/profiles/` in place: playbooks read the OPA and database addresses from it
 
 ---
 
@@ -54,9 +55,9 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
 
 1. **Log into AAP**:
    ```
-   https://AAP_HOST
-   Username: admin
-   Password: <from aap_inventory>
+   https://<controller-host>
+   Username: <aap-user>
+   Password: <from your vault>
    ```
 
 2. **Navigate to Credentials**:
@@ -91,21 +92,21 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
    - **SCM Private Key**:
      ```bash
      # Generate SSH key on AAP server
-     ssh AAP_HOST
-     sudo -u aapuser1 ssh-keygen -t ed25519 -C "aap@AAP_HOST" -f ~/.ssh/id_aap_github
+     ssh <controller-host>
+     sudo -u <aap-user> ssh-keygen -t ed25519 -C "aap@<controller-host>" -f ~/.ssh/id_aap_github
 
      # Display public key (add to GitHub)
-     sudo -u aapuser1 cat ~/.ssh/id_aap_github.pub
+     sudo -u <aap-user> cat ~/.ssh/id_aap_github.pub
 
      # Display private key (paste into AAP credential)
-     sudo -u aapuser1 cat ~/.ssh/id_aap_github
+     sudo -u <aap-user> cat ~/.ssh/id_aap_github
      ```
 
    Then add public key to GitHub:
    ```
    1. Go to: https://github.com/settings/keys
    2. Click "New SSH key"
-   3. Title: "AAP Server AAP_HOST"
+   3. Title: "AAP Server <controller-host>"
    4. Paste public key
    5. Click "Add SSH key"
    ```
@@ -126,7 +127,7 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
    - **Name**: `Compliance Automation`
    - **Description**: `OPA-based compliance automation playbooks and policies`
    - **Organization**: Default
-   - **Execution Environment**: `Default execution environment`
+   - **Execution Environment**: `AAC Compliance EE`
    - **Source Control Type**: `Git`
 
 3. **Source Control Details**:
@@ -141,8 +142,7 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
    **For Private Repository**:
    ```
    Source Control URL: https://github.com/ansible-automated-compliance/aac.git
-   # OR
-   Source Control URL: https://github.com/ansible-automated-compliance/aac.git
+   # OR your fork or mirror
 
    Source Control Branch/Tag/Commit: main
    Source Control Credential: GitHub Compliance Repo
@@ -152,6 +152,7 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
    - ✅ **Clean**: Delete any local modifications prior to performing an update
    - ✅ **Delete**: Delete the local repository before performing an update
    - ✅ **Update Revision on Launch**: Update the revision before running any job
+   - ✅ **Track submodules**: the Rego library is the `policies/` submodule (the config-as-code definitions set `scm_track_submodules: true`)
 
 5. **Click Save**
 
@@ -164,14 +165,14 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
 
 ## Part 3: Configure Inventory
 
-### Step 3: Create Compliance Hosts Inventory
+### Step 3: Create the Compliance Inventory
 
 1. **Navigate to Inventories**:
    - Left menu → **Resources** → **Inventories**
    - Click **Add** → **Add inventory**
 
 2. **Configure Inventory**:
-   - **Name**: `Compliance Hosts`
+   - **Name**: `Compliance Infrastructure` (the default `aap_inventory_name`; the seed playbooks look the inventory up by this name)
    - **Description**: `RHEL systems for CIS compliance scanning`
    - **Organization**: Default
    - **Instance Groups**: (leave default)
@@ -181,18 +182,18 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
 
 ### Step 4: Add Host to Inventory
 
-1. **Within the Compliance Hosts inventory**:
+1. **Within the Compliance Infrastructure inventory**:
    - Click **Hosts** tab
    - Click **Add** button
 
 2. **Configure Host**:
-   - **Name**: `AAP_HOST`
-   - **Description**: `Primary RHEL 9 system (ocptesttc)`
+   - **Name**: `<target-host>`
+   - **Description**: `RHEL 9 system to assess`
    - **Variables** (YAML format):
      ```yaml
      ---
-     ansible_host: AAP_HOST
-     ansible_user: tcoulter
+     ansible_host: <target-host>
+     ansible_user: <ssh-user>
      ansible_python_interpreter: /usr/bin/python3
      platform_type: rhel
      ```
@@ -205,8 +206,8 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
    - Click **Add** button
 
 2. **Create RHEL Hosts Group**:
-   - **Name**: `rhel_hosts`
-   - **Description**: `All RHEL systems`
+   - **Name**: `os_rhel9` (the group `ansible/playbooks/seed_inventory_groups.yml` creates and uses as the limit of the CIS RHEL 9 template)
+   - **Description**: `RHEL 9 CIS/STIG targets`
    - **Variables**:
      ```yaml
      ---
@@ -217,10 +218,10 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
 3. **Click Save**
 
 4. **Add Host to Group**:
-   - Select the `rhel_hosts` group
+   - Select the `os_rhel9` group
    - Click **Hosts** tab
    - Click **Add** → **Add existing host**
-   - Select `AAP_HOST`
+   - Select `<target-host>`
    - Click **Save**
 
 ---
@@ -234,13 +235,13 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
    - Click **Add** button
 
 2. **Configure SSH Credential**:
-   - **Name**: `tcoulter SSH - AAP_HOST`
+   - **Name**: `Compliance SSH Credential` (the default `aap_ssh_credential_name`)
    - **Description**: `SSH access with passwordless sudo for compliance scanning`
    - **Organization**: Default
    - **Credential Type**: `Machine`
 
 3. **Type Details**:
-   - **Username**: `tcoulter`
+   - **Username**: `<ssh-user>`
    - **Password**: (leave empty - using SSH keys)
    - **SSH Private Key**:
      ```bash
@@ -249,8 +250,7 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
      # OR
      cat ~/.ssh/id_ed25519
 
-     # Copy the entire private key content (stored in Ansible Vault)
-     # Key is stored in vault_secrets.yml via: ansible-vault encrypt_string
+     # Paste the private key into the credential. AAP stores it encrypted.
      ```
    - **Private Key Passphrase**: (if your SSH key has a passphrase)
    - **Privilege Escalation Method**: `sudo`
@@ -259,22 +259,25 @@ This guide provides step-by-step instructions to integrate AAP with the OPA comp
 
 4. **Click Save**
 
+5. **Create the vault credential**: the playbooks read secrets such as `compliance_db_password` from `ansible/vars/vault_secrets.yml`. Add a credential of type `Vault` named `Ansible Vault` (the default `aap_vault_credential_name`) that holds the vault password, and attach it to every template below. Credentials are attached per template, not per project.
+
 ### Step 7: Test Credential (Manual Test)
 
 ```bash
 # From your local machine
-ssh -i ~/.ssh/id_rsa tcoulter@AAP_HOST "sudo -n whoami"
+ssh -i ~/.ssh/id_rsa <ssh-user>@<target-host> "sudo -n whoami"
 # Should return: root
 
 # If this fails, passwordless sudo is not configured correctly
-# Re-run the setup script:
-ssh AAP_HOST
-sudo bash /tmp/setup_passwordless_sudo.sh
+# Re-run the setup script from the repository on the target host:
+sudo bash scripts/setup_passwordless_sudo.sh
 ```
 
 ---
 
 ## Part 5: Create Job Templates
+
+`ansible/playbooks/seed_phase2_templates.yml` creates both templates below, with their surveys and credentials, through the controller API. The manual steps show what it creates.
 
 ### Step 8: Create Facts Collection Job Template
 
@@ -283,24 +286,21 @@ sudo bash /tmp/setup_passwordless_sudo.sh
    - Click **Add** → **Add job template**
 
 2. **Configure Job Template**:
-   - **Name**: `CIS Facts Collection - RHEL`
-   - **Description**: `Collect CIS benchmark facts and store in PostgreSQL database`
+   - **Name**: `AAC - Collect Facts`
+   - **Description**: `Collect a complete fact snapshot and store it in compliance_facts (PostgreSQL). No OPA evaluation`
    - **Job Type**: `Run`
-   - **Inventory**: `Compliance Hosts`
+   - **Inventory**: `Compliance Infrastructure`
    - **Project**: `Compliance Automation`
-   - **Execution Environment**: `Default execution environment`
-   - **Playbook**: `playbooks/collect_and_store_cis_facts_rhel.yml`
+   - **Execution Environment**: `AAC Compliance EE`
+   - **Playbook**: `ansible/playbooks/collect_all_facts.yml`
    - **Credentials**:
-     - Click **Select** → Choose `tcoulter SSH - AAP_HOST`
-   - **Variables** (YAML format):
+     - Click **Select** → Choose `Compliance SSH Credential` and `Ansible Vault`
+   - **Survey / Variables** (YAML format):
      ```yaml
      ---
-     postgres_host: localhost
-     postgres_port: 5432
-     postgres_db: compliance
-     postgres_user: compliance_writer
-     postgres_password: "{{ vault_pg_password }}"  # Required: set via Ansible Vault
+     target_hosts: linux      # inventory group to collect from
      ```
+     The database address (`pg_host`, `pg_port`, `pg_db`) comes from `site_config.yml` or the environment profile, and the password from the vault. Do not put them in the template.
 
 3. **Options** (check these):
    - ✅ **Privilege Escalation**: Enabled
@@ -314,28 +314,26 @@ sudo bash /tmp/setup_passwordless_sudo.sh
    - Click **Add** → **Add job template**
 
 2. **Configure**:
-   - **Name**: `OPA Compliance Evaluation`
-   - **Description**: `Run OPA evaluation on collected facts`
+   - **Name**: `AAC - Evaluate Stored Facts`
+   - **Description**: `Read fact snapshots from compliance_facts, evaluate them in OPA, store results in compliance_results`
    - **Job Type**: `Run`
-   - **Inventory**: `Compliance Hosts`
+   - **Inventory**: `Compliance Infrastructure`
    - **Project**: `Compliance Automation`
-   - **Execution Environment**: `Default execution environment`
-   - **Playbook**: `playbooks/opa_evaluation.yml`
-
-   **Note**: You'll need to create this playbook (see below)
-
-   - **Credentials**: `tcoulter SSH - AAP_HOST`
-   - **Variables**:
+   - **Execution Environment**: `AAC Compliance EE`
+   - **Playbook**: `ansible/playbooks/evaluate_stored_facts.yml`
+   - **Credentials**: `Ansible Vault` (no SSH credential: this job does not connect to the hosts)
+   - **Survey / Variables**:
      ```yaml
      ---
-     opa_url: http://localhost:8181
-     postgres_host: localhost
-     postgres_db: compliance
-     policy_name: cis_rhel9
+     target_hostname: all          # a hostname, or all stored hosts
+     target_policy: all            # all, CIS RHEL 9, CIS Ubuntu 22.04, CIS Amazon Linux 2023, CIS Windows Server 2022
+     facts_snapshot: latest        # latest, or a date YYYY-MM-DD
+     cis_rhel9_profile: level1_server
      ```
+     The OPA address is not a template variable. The playbook takes it from the environment profile (`opa_security_url`, `opa_compliance_url`, `opa_ot_url`).
 
 3. **Options**:
-   - ✅ **Privilege Escalation**: Enabled
+   - Privilege escalation is not needed: the job runs on the controller side only
 
 4. **Click Save**
 
@@ -353,12 +351,12 @@ sudo bash /tmp/setup_passwordless_sudo.sh
    - **Name**: `Complete Compliance Scan - CIS RHEL 9`
    - **Description**: `Collect facts → Evaluate with OPA → Generate report`
    - **Organization**: Default
-   - **Inventory**: `Compliance Hosts`
+   - **Inventory**: `Compliance Infrastructure`
    - **Variables**:
      ```yaml
      ---
-     target_hostname: AAP_HOST
-     policy_name: cis_rhel9
+     target_hostname: all
+     target_policy: "CIS RHEL 9"
      ```
 
 3. **Click Save**
@@ -370,90 +368,39 @@ sudo bash /tmp/setup_passwordless_sudo.sh
    **Node 1: Facts Collection**
    - Click **+** on Start
    - **Node Type**: Job Template
-   - **Job Template**: `CIS Facts Collection - RHEL`
+   - **Job Template**: `AAC - Collect Facts`
    - **Convergence**: Any
    - Click **Save**
 
    **Node 2: OPA Evaluation**
-   - Click **+** on "CIS Facts Collection - RHEL" node
+   - Click **+** on "AAC - Collect Facts" node
    - **Run**: On Success
    - **Node Type**: Job Template
-   - **Job Template**: `OPA Compliance Evaluation`
+   - **Job Template**: `AAC - Evaluate Stored Facts`
    - Click **Save**
 
    **Node 3: Notification (Optional)**
-   - Click **+** on "OPA Compliance Evaluation" node
+   - Click **+** on "AAC - Evaluate Stored Facts" node
    - **Run**: Always
    - **Node Type**: Job Template
-   - **Job Template**: (notification job if you have one)
+   - **Job Template**: (a notification job, for example one on `ansible/playbooks/notify_servicenow_violations.yml`)
    - Click **Save**
 
 5. **Save Workflow**
 
 ---
 
-## Part 7: Additional Playbooks Needed
+## Part 7: The Playbooks Behind the Templates
 
-### Create OPA Evaluation Playbook
+No additional playbooks need to be written. Earlier editions of this guide asked you to create `playbooks/opa_evaluation.yml` around a helper script in `/tmp`; neither is part of this repository, and the playbooks below replace them.
 
-You need to create this playbook in your GitHub repo:
+| Playbook | What it does |
+|---|---|
+| `ansible/playbooks/collect_all_facts.yml` | Connects to the managed Linux hosts, scans them with Ansible fact gathering (`ansible/tasks/collect_linux_compliance_facts.yml`) and stores the snapshot in `compliance_facts`. No OPA call |
+| `ansible/playbooks/evaluate_stored_facts.yml` | Reads snapshots from `compliance_facts`, evaluates them in OPA, stores results in `compliance_results` and updates `remediation_status`. No connection to the hosts |
+| `ansible/playbooks/cis_rhel9_assessment.yml` | The direct path: collect, evaluate and store in one job. Stores through the role `aac_store_results` |
 
-**File**: `playbooks/opa_evaluation.yml`
-
-```yaml
----
-# OPA Compliance Evaluation Playbook
-# Runs OPA evaluation on facts stored in PostgreSQL
-
-- name: Run OPA Compliance Evaluation
-  hosts: AAP_HOST
-  gather_facts: no
-  become: yes
-
-  vars:
-    opa_url: "{{ opa_url | default('http://localhost:8181') }}"
-    postgres_host: "{{ postgres_host | default('localhost') }}"
-    postgres_db: "{{ postgres_db | default('compliance') }}"
-    policy_name: "{{ policy_name | default('cis_rhel9') }}"
-    target_hostname: "{{ ansible_hostname | default('ocptesttc') }}"
-
-  tasks:
-    - name: Display evaluation parameters
-      debug:
-        msg:
-          - "Running OPA evaluation for: {{ target_hostname }}"
-          - "Policy: {{ policy_name }}"
-          - "OPA URL: {{ opa_url }}"
-
-    - name: Check if OPA is running
-      uri:
-        url: "{{ opa_url }}/health"
-        method: GET
-        status_code: 200
-      register: opa_health
-
-    - name: Run OPA evaluation script
-      command: python3 /tmp/opa_eval_from_db.py {{ target_hostname }} {{ policy_name }}
-      register: opa_result
-      changed_when: false
-
-    - name: Display evaluation results
-      debug:
-        msg: "{{ opa_result.stdout_lines }}"
-
-    - name: Check for evaluation errors
-      fail:
-        msg: "OPA evaluation failed"
-      when: opa_result.rc != 0
-```
-
-**Commit and push to GitHub**:
-```bash
-cd /path/to/compliance/repo
-git add playbooks/opa_evaluation.yml
-git commit -m "Add OPA evaluation playbook for AAP integration"
-git push origin main
-```
+Playbooks do not carry a literal OPA address. The three OPA URLs come from the environment profile, and a playbook that serves several frameworks sets `framework` and includes `ansible/tasks/resolve_opa_url.yml` to obtain `opa_server_url`. See the [AAP + OPA Integration Guide](AAP_OPA_INTEGRATION_GUIDE.md).
 
 ---
 
@@ -462,29 +409,30 @@ git push origin main
 ### Step 11: Test Facts Collection Job
 
 1. **Navigate to Templates**:
-   - Select `CIS Facts Collection - RHEL`
+   - Select `AAC - Collect Facts`
    - Click **Launch** button (rocket icon)
 
 2. **Verify Job Execution**:
    - Watch the job output in real-time
    - Should show:
-     - ✅ Ansible connecting to AAP_HOST
+     - ✅ Ansible connecting to `<target-host>`
      - ✅ Gathering facts
      - ✅ Storing facts in PostgreSQL
      - ✅ Play recap showing success
 
 3. **Verify in Database**:
    ```bash
-   ssh AAP_HOST
-   cd /tmp
-   sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c \
-     "SELECT id, hostname, collection_timestamp FROM compliance_facts ORDER BY collection_timestamp DESC LIMIT 5;"
+   # On the host that runs the compliance database container.
+   # <db-container> is the container name: `postgresql` by default in the role
+   # aac_compliance_db, `aac-postgresql` in install/existing-aap.
+   podman exec <db-container> psql -U postgres -d compliance -c \
+     "SELECT id, hostname, framework, collected_at FROM compliance_facts ORDER BY collected_at DESC LIMIT 5;"
    ```
 
 ### Step 12: Test OPA Evaluation Job
 
 1. **Launch OPA Evaluation Job**:
-   - Select `OPA Compliance Evaluation`
+   - Select `AAC - Evaluate Stored Facts`
    - Click **Launch**
 
 2. **Verify Execution**:
@@ -494,19 +442,16 @@ git push origin main
 
 3. **Verify Results in Database**:
    ```bash
-   ssh AAP_HOST
-   cd /tmp
-   sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance << 'EOF'
+   podman exec -i <db-container> psql -U postgres -d compliance << 'EOF'
    SELECT
-     cf.hostname,
-     cr.policy_name,
-     cr.compliance_percentage,
-     cr.passed_controls,
-     cr.failed_controls,
-     cr.evaluation_timestamp
-   FROM compliance_results cr
-   JOIN compliance_facts cf ON cr.facts_id = cf.id
-   ORDER BY cr.evaluation_timestamp DESC
+     hostname,
+     policy_name,
+     compliance_percentage,
+     passed_controls,
+     failed_controls,
+     evaluation_timestamp
+   FROM compliance_results
+   ORDER BY evaluation_timestamp DESC
    LIMIT 5;
    EOF
    ```
@@ -519,8 +464,8 @@ git push origin main
 
 2. **Watch Workflow Progress**:
    - Visualizer shows each step executing
-   - Facts Collection → Success (green)
-   - OPA Evaluation → Success (green)
+   - AAC - Collect Facts → Success (green)
+   - AAC - Evaluate Stored Facts → Success (green)
 
 3. **Review Output**:
    - Click on each completed job in workflow
@@ -600,18 +545,18 @@ Now, when you push to GitHub, AAP will automatically sync the project.
 **Solutions**:
 ```bash
 # Check if AAP can reach GitHub
-ssh AAP_HOST
-sudo -u aapuser1 curl -I https://github.com
+ssh <controller-host>
+sudo -u <aap-user> curl -I https://github.com
 
 # Check DNS resolution
-sudo -u aapuser1 nslookup github.com
+sudo -u <aap-user> nslookup github.com
 
 # Check if credential is correct
 # Re-create credential with correct token/key
 
 # Check AAP logs
-ssh AAP_HOST
-sudo -u aapuser1 podman logs awx_task 2>&1 | grep -i error
+ssh <controller-host>
+sudo -u <aap-user> podman logs awx_task 2>&1 | grep -i error
 ```
 
 #### Issue 2: Job Fails - SSH Connection
@@ -621,11 +566,11 @@ sudo -u aapuser1 podman logs awx_task 2>&1 | grep -i error
 **Solutions**:
 ```bash
 # Test SSH connection manually
-ssh -i ~/.ssh/id_rsa tcoulter@AAP_HOST
+ssh -i ~/.ssh/id_rsa <ssh-user>@<target-host>
 
 # Verify SSH key in AAP credential matches
 # Check /var/log/secure on target for SSH errors
-ssh AAP_HOST
+ssh <target-host>
 sudo tail -f /var/log/secure
 
 # Verify ansible_host variable in inventory
@@ -639,14 +584,14 @@ sudo tail -f /var/log/secure
 **Solutions**:
 ```bash
 # Re-verify passwordless sudo
-ssh AAP_HOST "sudo -n whoami"
+ssh <target-host> "sudo -n whoami"
 
 # Check sudoers file
-ssh AAP_HOST
-sudo cat /etc/sudoers.d/tcoulter
+ssh <target-host>
+sudo cat /etc/sudoers.d/<ssh-user>
 
-# Re-run setup if needed
-sudo bash /tmp/setup_passwordless_sudo.sh
+# Re-run setup if needed (from the repository)
+sudo bash scripts/setup_passwordless_sudo.sh
 ```
 
 #### Issue 4: Playbook Not Found
@@ -659,9 +604,12 @@ sudo bash /tmp/setup_passwordless_sudo.sh
 # Check path in job template matches repo structure
 # Sync project again (click sync button)
 
+# Playbook paths are relative to the repository root, for example
+#   ansible/playbooks/collect_all_facts.yml
+
 # Check AAP project directory
-ssh AAP_HOST
-sudo -u aapuser1 ls -la /var/lib/awx/projects/
+ssh <controller-host>
+sudo -u <aap-user> ls -la /var/lib/awx/projects/
 ```
 
 #### Issue 5: Database Connection Fails
@@ -670,15 +618,15 @@ sudo -u aapuser1 ls -la /var/lib/awx/projects/
 
 **Solutions**:
 ```bash
-# Verify PostgreSQL container is running
-ssh AAP_HOST
-sudo -u aapuser1 podman ps | grep postgresql
+# Verify PostgreSQL container is running (on the database host)
+podman ps | grep postgresql
 
 # Verify database is accessible
-sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c "SELECT 1;"
+podman exec <db-container> psql -U postgres -d compliance -c "SELECT 1;"
 
-# Check variables in job template
-# Ensure postgres_host: localhost (not AAP_HOST)
+# Check pg_host in site_config.yml or the environment profile: it must be an
+# address the execution environment can reach. Check that the vault credential
+# is attached to the template (it supplies compliance_db_password).
 ```
 
 ---
@@ -687,14 +635,8 @@ sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c "SELEC
 
 ### Security Best Practices
 
-1. **Change Default Passwords**:
-   ```bash
-   # On AAP_HOST
-   sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance << 'EOF'
-   ALTER USER compliance_writer WITH PASSWORD 'new_secure_password';
-   ALTER USER compliance_reader WITH PASSWORD 'new_secure_password';
-   EOF
-   ```
+1. **Rotate Database Passwords**:
+   Database passwords live in the vault (`ansible/vars/vault_secrets.yml`), never in a command line or a document. Rotate them with the credential rotation workflow `AAC - Rotate Credentials` (`ansible/playbooks/seed_rotation_workflow.yml`, step `rotation_postgres.yml`), which generates a new password, applies it, validates the connection and updates the vault.
 
 2. **Use AAP Credentials for Secrets**:
    - Store DB passwords in AAP credentials, not in plain text
@@ -728,6 +670,7 @@ sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c "SELEC
    # Export AAP configuration
    awx-manage export --all > /tmp/aap_backup.json
    ```
+   Back up the compliance database and the vault with `ansible/playbooks/backup_compliance_db.yml`.
 
 ---
 
@@ -737,35 +680,35 @@ sudo -u aapuser1 podman exec postgresql psql -U postgres -d compliance -c "SELEC
 
 | Service | URL | Credentials |
 |---------|-----|-------------|
-| AAP Web UI | https://AAP_HOST | admin / (from aap_inventory) |
+| AAP Web UI | `https://<controller-host>` | your AAP account (password in your vault) |
 | GitHub Repo | https://github.com/ansible-automated-compliance/aac | (your GitHub account) |
-| OPA Server | http://AAP_HOST:8181 | (no auth) |
-| PostgreSQL | localhost:5432 | postgres / (local only) |
+| OPA services | `opa_security_url`, `opa_compliance_url`, `opa_ot_url` from the environment profile | (no auth) |
+| PostgreSQL | `pg_host`:`pg_port` from the environment profile, database `compliance` | from the vault |
 
 ### Key AAP Commands (CLI)
 
 ```bash
 # SSH to AAP server
-ssh AAP_HOST
+ssh <controller-host>
 
 # Check AAP containers
-sudo -u aapuser1 podman ps
+sudo -u <aap-user> podman ps
 
 # View AAP logs
-sudo -u aapuser1 podman logs awx_task
-sudo -u aapuser1 podman logs awx_web
+sudo -u <aap-user> podman logs awx_task
+sudo -u <aap-user> podman logs awx_web
 
 # Restart AAP (if needed)
-sudo -u aapuser1 podman restart awx_task awx_web
+sudo -u <aap-user> podman restart awx_task awx_web
 
 # Backup AAP database
-sudo -u aapuser1 podman exec postgresql pg_dump -U awx awx > /tmp/aap_backup.sql
+sudo -u <aap-user> podman exec postgresql pg_dump -U awx awx > /tmp/aap_backup.sql
 ```
 
 ### Common Workflow
 
 **Daily Operations**:
-1. Log into AAP: https://AAP_HOST
+1. Log into AAP: `https://<controller-host>`
 2. Check dashboard for job status
 3. Review any failed jobs
 4. Launch manual scans if needed
@@ -800,8 +743,8 @@ sudo -u aapuser1 podman exec postgresql pg_dump -U awx awx > /tmp/aap_backup.sql
    - SOC 2
 
 3. **✅ Create Dashboards**:
-   - Grafana dashboard for compliance trends
-   - Query PostgreSQL compliance_trends view
+   - Grafana dashboard for compliance trends (`ansible/playbooks/deploy_grafana_dashboard.yml`)
+   - Query the `compliance_results` table
    - Visualize compliance over time
 
 4. **✅ Automated Remediation**:
@@ -819,14 +762,15 @@ sudo -u aapuser1 podman exec postgresql pg_dump -U awx awx > /tmp/aap_backup.sql
 ## Support
 
 **Documentation References**:
-- Main README: `<aac-repo>/COMPLIANCE_SYSTEM_README.md`
-- OPA Scaling Guide: `<docs-dir>/OPA_SCALING_GUIDE.md`
-- This Guide: `<aac-repo>/AAP_INTEGRATION_GUIDE.md`
+- Main README: [`README.md`](../../README.md)
+- Compliance system overview: [`docs/operations/COMPLIANCE_SYSTEM_README.md`](../archive/COMPLIANCE_SYSTEM_README.md)
+- OPA Scaling Guide: [`docs/operations/OPA_SCALING_GUIDE.md`](../operations/OPA_SCALING_GUIDE.md)
+- This Guide: `docs/integration/AAP_INTEGRATION_GUIDE.md`
 
 **Troubleshooting**:
-- Check AAP logs: `sudo -u aapuser1 podman logs awx_task`
-- Check PostgreSQL: `sudo -u aapuser1 podman logs postgresql`
-- Check OPA: `curl http://AAP_HOST:8181/health`
+- Check AAP logs: `sudo -u <aap-user> podman logs awx_task`
+- Check PostgreSQL: `podman logs <db-container>`
+- Check OPA: `curl <opa-security-url>/health` (the URL is `opa_security_url` in the environment profile)
 
 **Repository**: github.com:ansible-automated-compliance/aac
 

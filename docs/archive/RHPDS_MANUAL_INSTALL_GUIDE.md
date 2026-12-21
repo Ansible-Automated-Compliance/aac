@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx19, RETIRED-HOSTx9, CONTAINERS-INTERNALx1, AAP-2.5/2.6x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** The manual guide (v1.3, 2026-04-28) for building the RHPDS demo environment: an AWS EC2 demo host, the AAP on an RHPDS OpenShift cluster, and the Golden Image demo run order. It stopped being current when the RHPDS provisioning stack moved to the aac-demos repository (CHANGELOG, "the demos split"): `provision_rhpds_demo_host.yml`, `deploy_rhpds_stack.yml`, `configure_rhpds_aap.yml`, `bootstrap_rhpds_environment.yml` and the playbook behind "AAC - Verify RHPDS Install" are not in this repository (`ansible/config_as_code/rhpds/` and `scripts/check_rhpds_demo.sh` remain). `AAP_HOST` in the text stands for the maintainer's former local controller.
+> Current replacement: [RHPDS — demo environment provisioning](../../install/rhpds/README.md), which points to `demos/rhpds/provisioning/INSTALL.md` in aac-demos.
 
 # RHPDS Demo Environment — Manual Installation Guide
 
@@ -55,7 +53,7 @@ and also validates golden image baselines and EDA configuration.
 Before starting, confirm you have:
 
 - [ ] RHPDS OCP cluster provisioned. Collect:
-  - [ ] Cluster name (e.g. `cluster-abc123.dynamic.redhatworkshops.io`)
+  - [ ] Cluster name (e.g. `cluster-<id>.dynamic.redhatworkshops.io`)
   - [ ] AAP gateway admin password
   - [ ] AAP controller admin password
 - [ ] Local AAP (AAP_HOST) running with:
@@ -214,7 +212,7 @@ EIP=$(aws ec2 describe-addresses \
 echo "Elastic IP (permanent): $EIP"
 ```
 
-> **Expected result:** The final `echo` prints a stable public IP like `54.123.45.67`.
+> **Expected result:** The final `echo` prints a stable public IP like `203.0.113.10`.
 > This IP **does not change** when the EC2 instance is stopped and started — it is associated
 > with your AWS account, not the instance lifecycle.
 >
@@ -233,7 +231,7 @@ echo "Elastic IP (permanent): $EIP"
 ssh -i rhpds-demo-host-key.pem ec2-user@$EIP "echo 'SSH OK' && hostname"
 ```
 
-> **Expected result:** `SSH OK` followed by the EC2 hostname (e.g. `ip-172-31-10-5.ec2.internal`).
+> **Expected result:** `SSH OK` followed by the EC2 hostname (e.g. `ip-<private-address>.ec2.internal`).
 > If connection hangs, the security group rule for port 22 may not have propagated yet — wait
 > 30 seconds and retry.
 
@@ -288,7 +286,7 @@ sudo systemctl enable --now postgresql-15
 
 # Create compliance user and database
 sudo -u postgres psql <<EOF
-CREATE USER postgres WITH SUPERUSER PASSWORD 'compliance';
+CREATE USER postgres WITH SUPERUSER PASSWORD '<password>';
 CREATE DATABASE compliance OWNER postgres;
 EOF
 ```
@@ -526,7 +524,7 @@ ansible-playbook ansible/config_as_code/rhpds/rhpds_bootstrap.yml \
   --vault-password-file ~/.vault_pass
 ```
 
-Replace `<cluster>` with your full cluster hostname (e.g. `cluster-abc123.dynamic.redhatworkshops.io`)
+Replace `<cluster>` with your full cluster hostname (e.g. `cluster-<id>.dynamic.redhatworkshops.io`)
 and both passwords with the RHPDS AAP admin credentials.
 
 The playbook connects directly to the RHPDS AAP controller over HTTPS — no need to log into
@@ -753,7 +751,7 @@ This AAP job checks 25+ items in order and prints a GO/NO-GO report:
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-RHPDS Install Verification — cluster-abc123...
+RHPDS Install Verification — cluster-<id>...
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 [✅ PASS]  OPA Security (:8181)
 [✅ PASS]  OPA Compliance (:8182)
@@ -1066,7 +1064,7 @@ The `check_rhpds_demo.sh` script handles this automatically for all SSH commands
 | OPA Compliance | `http://<EC2_IP>:8182` |
 | OPA OT | `http://<EC2_IP>:8183` |
 | Grafana | `http://<EC2_IP>:3000` (admin / $GRAFANA_PASSWORD) |
-| PostgreSQL | `<EC2_IP>:5432` (postgres / compliance) |
+| PostgreSQL | `<EC2_IP>:5432` (postgres / `<password>`) |
 | Smart Meters | `http://<EC2_IP>:8085` (electric), `:8086` (gas), `:8087` (water) |
 | EDA Golden Image webhook (OCP-internal only) | `http://golden-image-enforcement.aap.svc.cluster.local:5004/endpoint` |
 
@@ -1152,8 +1150,8 @@ ansible-galaxy collection install -r ansible/config_as_code/rhpds/requirements.y
 | `aws_access_key` | AWS IAM → your user → Security credentials |
 | `aws_secret_key` | Same |
 | `vault_github_pat` | GitHub → Settings → Developer settings → Personal access tokens |
-| `compliance_db_password` | Set to any password (e.g. `compliance`) |
-| `grafana_admin_password` | Set to any password (e.g. `$GRAFANA_PASSWORD`) |
+| `compliance_db_password` | Set to a password of your choice |
+| `grafana_admin_password` | Set to a password of your choice |
 | `vault_redhat_offline_token` | [access.redhat.com](https://access.redhat.com/management/api) → Generate token |
 | `vault_redhat_username` | Your Red Hat account email |
 

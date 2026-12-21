@@ -1,8 +1,6 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
+> [!NOTE]
+> **Archived 2026-12-15.** An October 2025 plan for how often each framework's policies would be updated, with a Q1 2024 tracking table, 2024 and 2025 roadmaps and sample pipeline scripts. It is a dated plan, not the process in use: the scripts it names (`scripts/check-framework-updates.sh`, `scripts/update-policies.sh`, `scripts/validate-compliance.sh` and the others in its workflow sample) are not in this repository, and the versioning scheme it describes (`MAJOR.MINOR.PATCH-FRAMEWORK` tags) is not the one in `RELEASING.md`.
+> Current replacement: none as a single document. Upstream standards are watched by `ansible/playbooks/standards_update_sweep.yml` (watch list `ansible/vars/standards_watch.yml`, registry `STANDARDS_UPDATE_REGISTRY.md` in the policy library); releases follow [RELEASING.md](../../RELEASING.md).
 
 # Compliance Library Update Schedule
 

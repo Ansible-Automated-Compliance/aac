@@ -1,17 +1,23 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: SPLIT-PORTSx2, HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # ADR-002: Policy Engine — AAC Standardizes on Open Policy Agent (OPA)
 
 **Status:** Accepted
-**Version:** v1.1
+**Version:** v1.2
 **Date:** 2026-07-29
+**Last reviewed:** 2026-12-15
 **Deciders:** Tim Coulter (architect / maintainer)
 **Authors:** Tim Coulter; Claude (Anthropic) — co-author
 **Supersedes / relates to:** ADR-001 (Core Facts & Sidecar Architecture)
+
+> [!NOTE]
+> **Not re-verified (2026-12-15):** §4 (the Apple / Styra change), §5 and §9 (EnforceAuth enterprise support), the engine comparison in §3 (including the Cedar speed figure) and the OPA project figures in §6 — these are facts about other organisations and products and cannot be checked from this repository. Everything else was checked against the tree on that date.
+
+> **Review note, 2026-12-15 (v1.2).** The decision is unchanged. Facts corrected in this pass:
+> the evaluation endpoint is now written as the playbooks call it
+> (`{{ opa_server_url }}/v1/data/<framework key>/main/compliance_report`, resolved by
+> `ansible/tasks/resolve_opa_url.yml`); the three OPA services are told apart by name, and the
+> ports 8181/8182/8183 apply only to a single-host container deployment; the library size is given
+> as it was at the decision date and as measured on the review date; the name of the 2022
+> proof-of-concept customer and a reference to private working notes were removed.
 
 ---
 
@@ -27,13 +33,16 @@ Managed systems → Ansible (fact collection) → OPA (policy evaluation) → Po
 Concretely, AAC posts a JSON document of collected facts to an OPA data endpoint and
 receives a **structured compliance report** back:
 
-- `POST http://<host>:8181/v1/data/cis_rhel9/compliance_assessment` → per-control results, score, violations
-- Three purpose-specific OPA containers: **:8181 security** (CIS, NIST, STIG), **:8182 compliance**
-  (ISO, SOC2, PCI, SOX, FISMA, sovereignty, …), **:8183 OT** (NERC-CIP, AMI, IEC 62443)
-- A **shared Rego policy library of 510 policy files** (587 including tests) spanning 50+ frameworks, versioned as a git submodule
+- `POST {{ opa_server_url }}/v1/data/cis_rhel9/main/compliance_report` → per-control results, score, violations
+  (playbooks set `framework` and include `ansible/tasks/resolve_opa_url.yml`; they never carry a literal OPA URL)
+- Three purpose-specific OPA services, told apart by name: **security** (CIS, NIST, STIG), **compliance**
+  (ISO, SOC2, PCI, SOX, FISMA, sovereignty, …), **OT** (NERC-CIP, AMI, IEC 62443). On a single-host
+  container deployment they bind host ports 8181, 8182 and 8183; on OpenShift all three listen on 8181.
+- A **shared Rego policy library** versioned as a git submodule: 510 policy files (587 including tests)
+  at the decision date; 1,236 policy files (3,073 including tests) at the commit pinned on 2026-12-15
 
 **Origin (2022).** AAC's policy-as-code opportunity began with a proof-of-concept comparison at a
-large enterprise (PepsiCo): **HashiCorp Sentinel satisfied 3 of 5 proof points; AAP + OPA satisfied
+large enterprise: **HashiCorp Sentinel satisfied 3 of 5 proof points; AAP + OPA satisfied
 all 5** — OPA additionally validated *any* IaC (Ansible, ARM, Terraform), whereas Sentinel was
 Terraform-only, required Terraform Cloud/Enterprise, and used a proprietary language. The customer
 raised exactly two objections to OPA, both of which this ADR shows are now resolved (see §6):
@@ -51,7 +60,7 @@ reasonably raise the question "should AAC reconsider its policy engine?":
 
 - **Fit for purpose:** AAC needs *batch evaluation of arbitrary fact JSON into scored, per-control
   reports* — not Kubernetes admission control and not application authorization.
-- **Sunk investment / moat:** 510 Rego policies across 50+ frameworks are a strategic asset. A
+- **Sunk investment / moat:** the Rego policy library is a strategic asset. A
   wholesale engine change means rewriting all of them.
 - **Project health & governance:** longevity of the open-source engine AAC depends on.
 - **Enterprise supportability:** regulated customers (NERC-CIP, FedRAMP) ask "who supports your
@@ -63,9 +72,9 @@ reasonably raise the question "should AAC reconsider its policy engine?":
 | Engine | What it is | Fit for AAC's assessment model | Verdict |
 |---|---|---|---|
 | **OPA (open source, CNCF)** | General-purpose Rego decision engine; REST eval API | Native — already the whole platform; JSON in → structured report out | **Keep (incumbent)** |
-| **Enterprise OPA (EOPA)** | Styra's faster OPA runtime + data integrations; moving to open source | Drop-in — **same Rego**, keeps all 510 policies | **Upgrade path for scale** |
+| **Enterprise OPA (EOPA)** | Styra's faster OPA runtime + data integrations; moving to open source | Drop-in — **same Rego**, keeps every policy in the library | **Upgrade path for scale** |
 | **kyverno-json** | CNCF; YAML policies that validate **any JSON** (not just K8s) | Closest general-purpose alternative; no Rego, but YAML is weaker for scored multi-control reports | **Complementary** (no-Rego subset) |
-| **CEL** (Common Expression Language) | Embeddable expression language; native in Kubernetes | Great for single boolean checks; not a framework for 338-control benchmarks | **Complementary** (embedded checks) |
+| **CEL** (Common Expression Language) | Embeddable expression language; native in Kubernetes | Great for single boolean checks; not a framework for benchmarks with hundreds of controls | **Complementary** (embedded checks) |
 | **AWS Cedar** + Verified Permissions | Rust, formally verified, ~42–60× faster than Rego | Built for **authorization** (principal/action/resource), not compliance reports | Wrong problem shape |
 | **Gatekeeper / Kubewarden / jsPolicy** | Kubernetes admission engines (Gatekeeper *is* OPA) | Admission control for manifests, not host-fact assessment | Wrong layer |
 | **Apache Casbin** | Access-control library (RBAC/ABAC) | Authorization only | Not applicable |
@@ -98,7 +107,7 @@ For AAC this is doubly significant because **EnforceAuth is already an AAC integ
 (Compliance-State API; AAC enforces on *state*, EnforceAuth enforces at *runtime*). The result is a
 single, coherent **OPA-native backbone**:
 
-- **AAC** — compliance **state / assessment** on OPA (510 Rego policies, three domain containers)
+- **AAC** — compliance **state / assessment** on OPA (the Rego policy library, three domain services)
 - **EnforceAuth** — **runtime authorization** *and* **enterprise OPA support** on the same engine
 
 > Note: the EnforceAuth enterprise-support arrangement is current partner intelligence and was not
@@ -113,7 +122,7 @@ directly onto what AAC (and the AAC ↔ EnforceAuth partnership) delivers today:
 | 2022 objection | Status in 2026 |
 |---|---|
 | "How viable is the vendor / how do we ensure a supported solution?" | **Resolved.** OPA is a CNCF-graduated, community-governed project (100M+ downloads); enterprise support is now available through **EnforceAuth** (ex-Styra leadership) — see §4–§5. |
-| "Are there libraries so we don't have to write every rule?" | **Resolved.** AAC ships a **510-policy Rego library across 50+ frameworks** (CIS, NIST, STIG, ISO, SOC 2, PCI, NERC-CIP, AMI, sovereignty, …). Reusable OPA/Rego libraries such as **Regula** further extend it. |
+| "Are there libraries so we don't have to write every rule?" | **Resolved.** AAC ships a **Rego policy library across the frameworks listed in `ansible/vars/framework_catalog.yml`** (CIS, NIST, STIG, ISO, SOC 2, PCI, NERC-CIP, AMI, sovereignty, …). Reusable OPA/Rego libraries such as **Regula** further extend it. |
 
 The risks that were open questions three years ago are precisely the value the platform now provides.
 
@@ -132,7 +141,7 @@ replacement:
 ## 8. Consequences
 
 **Positive**
-- Preserves the 510-policy Rego library — AAC's principal technical moat.
+- Preserves the Rego policy library — AAC's principal technical moat.
 - Engine remains open-source and CNCF-governed; no license or lock-in exposure.
 - Enterprise support is available through an existing partner (EnforceAuth), giving a concrete
   answer to regulated-buyer due-diligence.
@@ -163,4 +172,3 @@ replacement:
 - Oso — "OPA vs Cedar vs Zanzibar" (2025 policy-engine guide)
 - AWS — "Migrating from Open Policy Agent to Amazon Verified Permissions"
 - Spacelift — "Top Policy-as-Code tools" (2026)
-- AAC memory: `enforceauth_integration`, `demo_tour_2026_07_28`

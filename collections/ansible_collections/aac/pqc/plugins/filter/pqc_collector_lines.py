@@ -5,6 +5,8 @@
     {{ raw | aac.pqc.pqc_collector_lines('windows') }}  raw = list of collector lines
     {{ raw | aac.pqc.pqc_collector_lines('aap') }}      raw = {plan, reads, ssh_client}
     {{ api_results | aac.pqc.pqc_aap_plan(settings) }}  the endpoints of an AAP deployment
+    {{ raw | aac.pqc.pqc_collector_lines('bigip') }}    raw = {iControl REST endpoint: JSON reply or None}
+    {{ raw | aac.pqc.pqc_collector_lines('panos') }}    raw = {XML API show command: reply text or None}
 
 Each parser returns lines in the protocol ansible/tasks/pqc_build_opa_input.yml
 already maps (the Linux collector, collect_pqc_crypto_facts.yml, speaks it
@@ -187,7 +189,7 @@ def _suite_rows(out, asset, name, tag, skip_ecdhe=False):
     rows carry it with its size."""
     p = split_tls_suite(name)
     if not p["cipher"]:
-        out.note("unparsed", tag, name)
+        out.note("unrenamed", tag, name)
         out.alg(asset, "symmetric", name, tag)
         return
     if p["kex"] and p["kex"] not in ("PSK", "SRP"):
@@ -402,7 +404,7 @@ def _ios_isakmp(text, out):
                 alg = "DES"
             else:
                 alg = value
-                out.note("unparsed", "show crypto isakmp policy", value)
+                out.note("unrenamed", "show crypto isakmp policy", value)
             out.alg(asset, "symmetric", alg, "ikev1")
         elif field == "hash algorithm":
             bits = re.search(r"\((\d+) bit\)", value)
@@ -414,7 +416,7 @@ def _ios_isakmp(text, out):
                 alg = "MD5"
             else:
                 alg = value
-                out.note("unparsed", "show crypto isakmp policy", value)
+                out.note("unrenamed", "show crypto isakmp policy", value)
             out.alg(asset, "hashing", alg, "ikev1")
         elif field == "authentication method":
             if "rivest-shamir-adleman" in low or low.startswith("rsa"):
@@ -426,7 +428,7 @@ def _ios_isakmp(text, out):
                 out.add("info|%s|pre-shared key" % out.nm(asset + ":authentication", "ikev1"))
             else:
                 out.alg(asset, "signature", value, "ikev1")
-                out.note("unparsed", "show crypto isakmp policy", value)
+                out.note("unrenamed", "show crypto isakmp policy", value)
         else:
             g = re.search(r"#?\s*(\d+)", value)
             if g:
@@ -483,7 +485,7 @@ def _ios_transform_sets(text, out):
             else:
                 # esp-null, esp-seal, anything newer: as printed, the policy reports it
                 out.alg(asset, "symmetric", printed, "ipsec")
-                out.note("unparsed", "show crypto ipsec transform-set", t)
+                out.note("unrenamed", "show crypto ipsec transform-set", t)
             if t in ("esp-aes", "esp-gcm", "esp-gmac") and not size and not IOS_ESP_DEFAULT_AES_BITS:
                 out.note("unsized", "show crypto ipsec transform-set", m.group(1), t + " printed with no key size")
 
@@ -566,6 +568,39 @@ _IOS_SECTIONS = (
     ("show ip http server secure status", _ios_https),
 )
 
+# What IOS / IOS-XE prints INSTEAD of a show command's output when it does not run the command.
+# A reply that holds one of these is a refusal (missing_cmd), never an empty answer: parsed as
+# output it would give no row, and the class would look read and empty.
+#   the CLI parser     "% Invalid input detected at '^' marker.", "% Incomplete command.",
+#                      "% Ambiguous command: ...", "% Unknown command or computer name, ..."
+#   AAA (TACACS+ command authorization, or a parser view without the command)
+#                      "Command authorization failed." (no "%"), "% Authorization failed.",
+#                      "Command rejected: ...", "% Permission denied", "% Access denied"
+#   other errors       "% Error ...", "%<FACILITY> Error: ...", "ERROR: ..."
+# The list is the error replies the cisco.ios terminal plugin treats as a failed command
+# (plugins/terminal/ios.py, terminal_stderr_re: "% ?Error", "ERROR:", "invalid input",
+# "(?:incomplete|ambiguous) command", "Command authorization failed", "Command Rejected:",
+# "% Invalid", "% ?(\S+) ?Error:"), plus the AAA and parser forms above that it does not name.
+# Matched at the start of a line only: `show crypto key mypubkey all` prints data lines that
+# begin with "%" ("% Key pair was generated at: ..."), and they are output, not a refusal.
+_IOS_REFUSAL = re.compile(
+    r"^[ \t]*(?:"
+    r"% ?(?:Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)\b"
+    r"|%?[ \t]*(?:Command )?authorization failed"
+    r"|%?[ \t]*Command rejected"
+    r"|%?[ \t]*(?:Permission|Access) denied"
+    r"|%?[ \t]*Not authorized"
+    r"|% ?Error\b"
+    r"|% ?\S+ ?Error:"
+    r"|ERROR:"
+    r")",
+    re.I | re.M)
+
+
+def _ios_refused(text):
+    """True when the reply is not the command's output: nothing came back, or IOS refused it."""
+    return not isinstance(text, str) or bool(_IOS_REFUSAL.search(text))
+
 
 def _parse_ios(raw):
     """raw: {command: output text, or None when the device refused the command}."""
@@ -578,7 +613,7 @@ def _parse_ios(raw):
     answered = 0
     for command, parser in _IOS_SECTIONS:
         text = raw.get(command)
-        if not isinstance(text, str) or re.search(r"^\s*% ?(Invalid|Incomplete|Ambiguous|Unknown)", text, re.M):
+        if _ios_refused(text):
             out.note("missing_cmd", command)
             continue
         answered += 1
@@ -685,7 +720,7 @@ def _cipher_string_rows(out, asset, text, where, tag="tls", skip_ecdhe=False):
         is13 = bool(re.match(r"^TLS(13|_?1_?3)?[-_]", name.upper())) and not p["kex"]
         if not (_SUITE_CIPHER.match(p["cipher"]) and (p["hash"] or is13)) or "+" in name:
             out.alg(asset, "symmetric", name, tag)
-            out.note("unparsed", where, name, "keyword, members not named in the configuration")
+            out.note("unrenamed", where, name, "keyword, members not named in the configuration")
             continue
         if is13:
             tls13 = True
@@ -714,7 +749,7 @@ def _list_rows(out, asset, text, usage, where, tag="tls"):
             continue
         out.alg(asset, usage, tok, tag)
         if tok.upper() == "DEFAULT":
-            out.note("unparsed", where, tok, "keyword, members not named in the configuration")
+            out.note("unrenamed", where, tok, "keyword, members not named in the configuration")
 
 
 def _bigip_version(raw):
@@ -970,7 +1005,7 @@ def _bigip_ipsec(raw, out):
             out.alg(asset, "signature", "ECDSA-P" + m.group(1), "ike")
         elif auth:
             out.alg(asset, "signature", peer["phase1AuthMethod"], "ike")
-            out.note("unparsed", where, peer["phase1AuthMethod"])
+            out.note("unrenamed", where, peer["phase1AuthMethod"])
         for field in ("phase1EncryptAlgorithm", "phase1HashAlgorithm", "phase1PerfectForwardSecrecy", "phase1AuthMethod"):
             if not peer.get(field):
                 out.note("not_printed", where, _path(peer), field)
@@ -1419,7 +1454,7 @@ def _parse_panos(raw):
 WINDOWS_TLS13_MIN_BUILD = 20348
 
 _PASS_THROUGH = ("cert", "sshkey", "kex", "missing_cmd", "truncated", "unsafe_name",
-                 "sshd_t_unavailable", "untrusted_path", "section_error", "info")
+                 "sshd_t_unavailable", "untrusted_path", "section_error", "not_read", "info")
 _SSHCFG = {"ciphers": ("ssh:encryption", "symmetric"), "macs": ("ssh:mac", "hashing"),
            "hostkeyalgorithms": ("ssh:hostkey_algorithms", "signature")}
 
@@ -1494,7 +1529,7 @@ def _linux_suite_rows(out, asset, protocol, name):
     """
     p = split_tls_suite(name)
     if not p["cipher"]:
-        out.note("unparsed", "tlssuite", name)
+        out.note("unrenamed", "tlssuite", name)
         out.alg(asset, "symmetric", name, "tlssuite")
         return
     # OpenSSL spells triple DES in CBC mode DES-CBC3
@@ -1522,7 +1557,11 @@ def _parse_linux(raw):
       tlssuite|<port>|<protocol>|<suite>                    the suite a local listener negotiated
     A line of either kind that is not in that shape becomes a malformed| note, never a row.
     One rename on a copied line: tls|<port>|unknown|... becomes tls|<port>|RSA|... when the suite
-    negotiated on that port is RSA key transport, because that is what established the key.
+    negotiated on that port is RSA key transport, because that is what established the key. The
+    collector now prints tls_unprobed|<port>|<protocol> where it printed the group "unknown"; with
+    an RSA key-transport suite on that port it becomes tls|<port>|RSA|<protocol>|no for the same
+    reason (such a handshake has no group to read, and the key establishment was read). Every
+    other tls_unprobed line, and every other incompleteness marker, is copied unchanged.
     """
     out = _Out()
     lines = [str(x) for x in raw] if isinstance(raw, (list, tuple)) else []
@@ -1536,6 +1575,8 @@ def _parse_linux(raw):
         tag = p[0]
         if tag == "tls" and len(p) >= 3 and p[2] == "unknown" and p[1] in rsa_ports:
             out.lines.append("|".join(p[:2] + ["RSA"] + p[3:]))
+        elif tag == "tls_unprobed" and len(p) == 3 and p[1] in rsa_ports:
+            out.lines.append("|".join(["tls", p[1], "RSA", p[2], "no"]))
         elif tag == "sshcfg":
             if len(p) == 3 and p[1] in _SSHCFG and p[2]:
                 asset, usage = _SSHCFG[p[1]]
@@ -1995,7 +2036,7 @@ def pqc_aap_plan(api_results, settings):
     # automation mesh: one receptor listener per instance that has a listener_port
     instances = _aap_rows(api, "controller_instances", out)
     if instances is not None:
-        kinds, listeners = {}, 0
+        kinds, listeners, mesh_skipped = {}, 0, 0
         for i in instances:
             kind = _aap_role(i.get("node_type"), "node")
             kinds[kind] = kinds.get(kind, 0) + 1
@@ -2003,10 +2044,14 @@ def pqc_aap_plan(api_results, settings):
                 continue
             listeners += 1
             if not settings.get("read_mesh", True):
+                mesh_skipped += 1
                 continue
             add("mesh-" + kind, i.get("hostname") or i.get("ip_address"), i["listener_port"], plaintext=(
                 "recorded by the controller with protocol ws. The connection itself was not observed"
                 if str(i.get("protocol") or "") == "ws" else ""))
+        if mesh_skipped:
+            # a site choice, but evidence not read all the same: accepted only through pqc_accepted_gaps (aap|mesh)
+            out.note("not_read", "aap", "mesh", "%d mesh listeners not read: pqc_aap_read_mesh is false" % mesh_skipped)
         out.add("info|aap_instances|%s, of which %d with a mesh listener%s" % (
             ", ".join("%d %s" % (kinds[k], k) for k in sorted(kinds)) or "none", listeners,
             "" if settings.get("read_mesh", True) else ", not read because pqc_aap_read_mesh is false"))
@@ -2034,7 +2079,8 @@ def pqc_aap_plan(api_results, settings):
             for label in has or ["no key, certificate or password"]:
                 held[label] = held.get(label, 0) + 1
             if "private key" in has or "signed certificate" in has:
-                out.note("not_read", "aap", "credential:%s" % out.nm(c.get("id", "unknown"), "aap"),
+                # not a read that failed: the key is read where it is used (read_elsewhere, a note)
+                out.note("read_elsewhere", "aap", "credential:%s" % out.nm(c.get("id", "unknown"), "aap"),
                          "holds a %s. The API returns it encrypted, so its algorithm is read on the managed "
                          "node from authorized_keys by the Linux collector, not here" % " and a ".join(
                              x for x in has if x != "password"))
@@ -2119,6 +2165,10 @@ def _parse_aap(raw):
                 out.add(l)
             elif tag == "info" or l.startswith("end:"):
                 continue
+            elif tag == "tls_unprobed" and len(p) >= 2 and p[1] in roles:
+                # the port accepted a connection and gave no group: not seen, so it ends below
+                # as an `unreadable` row beside a not_read note, like every port that was not read
+                continue
             else:
                 # nothing else is expected from a TLS-only read: on record, not a row
                 out.note("unparsed", "aap", "a line of kind %s from the endpoint reader" % (tag if re.fullmatch(r"[a-z0-9_]{1,32}", tag) else "unknown"))
@@ -2182,6 +2232,7 @@ def _parse_aap(raw):
 PARSERS = {
     # raw = {"plan", "reads", "ssh_client"}: see _parse_aap
     "aap": _parse_aap,
+    "bigip": _parse_bigip,
     # an endpoint read over the network emits the same kinds of line as the Linux collector
     "endpoint": _parse_linux,
     "ios": _parse_ios,
@@ -2287,5 +2338,6 @@ class FilterModule(object):
         return {"pqc_collector_lines": pqc_collector_lines,
                 "pqc_aap_plan": pqc_aap_plan,
                 "pqc_aap_token_target": pqc_aap_token_target,
+                "pqc_api_replies": pqc_api_replies,
                 "pqc_keystore_send": pqc_keystore_send,
                 "pqc_keystore_merge": pqc_keystore_merge}
