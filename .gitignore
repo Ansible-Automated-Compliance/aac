@@ -136,3 +136,6 @@ internal/
 
 # Added by ggshield
 .cache_ggshield
+
+# pytest-cov data file
+.coverage
