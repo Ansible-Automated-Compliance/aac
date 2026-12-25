@@ -383,7 +383,7 @@ jobs:
           ansible-galaxy collection install -p "$RUNNER_TEMP/collections" \
             community.postgresql community.general ansible.posix ansible.utils \
             ansible.windows community.windows amazon.aws kubernetes.core \
-            ansible.eda infra.aap_configuration
+            ansible.eda infra.aap_configuration servicenow.itsm
 
       - name: ansible-lint (profile min)
         if: steps.detect.outputs.changed == 'true'
