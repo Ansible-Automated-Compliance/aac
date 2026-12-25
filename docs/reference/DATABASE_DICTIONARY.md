@@ -10,7 +10,7 @@ This page lists every table the compliance database can hold: its columns, their
 | Item | Count |
 |---|---:|
 | PostgreSQL tables | 44 |
-| Columns in those tables | 528 |
+| Columns in those tables | 535 |
 | Views | 15 |
 | Files that define a table or add a column | 20 |
 | Tables in another store | 3 |
@@ -19,8 +19,8 @@ This page lists every table the compliance database can hold: its columns, their
 
 | Type | Columns |
 |---|---:|
-| `VARCHAR(255)` | 61 |
-| `TIMESTAMPTZ` | 53 |
+| `VARCHAR(255)` | 63 |
+| `TIMESTAMPTZ` | 54 |
 | `TEXT` | 49 |
 | `INTEGER` | 48 |
 | `VARCHAR(100)` | 42 |
@@ -31,14 +31,14 @@ This page lists every table the compliance database can hold: its columns, their
 | `BOOLEAN` | 20 |
 | `NUMERIC` | 13 |
 | `TIMESTAMP WITH TIME ZONE` | 12 |
+| `BIGINT` | 10 |
 | `DATE` | 9 |
 | `SERIAL` | 9 |
 | `VARCHAR(32)` | 9 |
-| `BIGINT` | 8 |
 | `VARCHAR(200)` | 8 |
 | `VARCHAR(64)` | 8 |
+| `VARCHAR(40)` | 7 |
 | `DECIMAL(8,1)` | 6 |
-| `VARCHAR(40)` | 6 |
 | `TEXT[]` | 4 |
 | `TIMESTAMP` | 4 |
 | `UUID` | 4 |
@@ -51,6 +51,7 @@ This page lists every table the compliance database can hold: its columns, their
 | `DECIMAL(8,2)` | 2 |
 | `VARCHAR(120)` | 2 |
 | `VARCHAR(30)` | 2 |
+| `BIGINT[]` | 1 |
 | `BYTEA` | 1 |
 | `DECIMAL(10,1)` | 1 |
 | `DECIMAL(10,2)` | 1 |
@@ -270,7 +271,7 @@ Table rules: `UNIQUE (framework, control_id, subject, finding_type)`.
 
 ### `compliance_results`
 
-Defined in [`evidence_append_only.sql`](../../ansible/files/evidence_append_only.sql), [`evidence_provenance.sql`](../../ansible/files/evidence_provenance.sql), [`schema.yml`](../../ansible/roles/aac_compliance_db/tasks/schema.yml), [`install_postgres.sh`](../../scripts/install_postgres.sh). Used by 46 other files.
+Defined in [`evidence_append_only.sql`](../../ansible/files/evidence_append_only.sql), [`evidence_provenance.sql`](../../ansible/files/evidence_provenance.sql), [`schema.yml`](../../ansible/roles/aac_compliance_db/tasks/schema.yml), [`install_postgres.sh`](../../scripts/install_postgres.sh). Used by 47 other files.
 
 | Column | Type | Rules and default |
 |---|---|---|
@@ -470,6 +471,13 @@ Defined in [`golden_image_schema.sql`](../../ansible/files/golden_image_schema.s
 | `external_ref` | `VARCHAR(100)` |   |
 | `phase` | `VARCHAR(40)` |   |
 | `outcome` | `VARCHAR(40)` |   |
+| `approved_by` | `VARCHAR(255)` |   |
+| `approved_at` | `TIMESTAMPTZ` |   |
+| `approval_source` | `VARCHAR(40)` |   |
+| `approval_ref` | `VARCHAR(255)` |   |
+| `approval_ids` | `BIGINT[]` |   |
+| `workflow_job_id` | `BIGINT` |   |
+| `opened_by_job_id` | `BIGINT` |   |
 
 ### `host_facts`
 
