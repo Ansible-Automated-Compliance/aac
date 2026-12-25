@@ -3,7 +3,7 @@
 **Version:** v1.9
 **Date:** 2026-12-25
 **Authors:** Tim Coulter and Claude (Anthropic)
-**Status:** Sections 1 to 3 describe the database as it is in this repository. Sections 4 to 12 are proposals, section 13 records decisions, and nothing in sections 4 to 12 is built. v1.6 takes in an outside review of v1.5 (section 10); each of its findings was checked against the code before it was accepted. v1.9 corrects the statements about sealed facts: versions up to v1.8 said the facts were not sealed, and did not count the certification record, which hashes and signs the facts the policy judged.
+**Status:** Sections 1 to 3 describe the database as it is in this repository. Sections 4 to 12 are proposals, section 13 records decisions, and nothing in sections 4 to 12 is built. v1.6 takes in an outside review of v1.5 (section 10); each of its findings was checked against the code before it was accepted. v1.9 corrects three statements in the goals table (sealed facts, passed controls, and a renamed host) that described a gap in coverage as if the capability were missing. On sealed facts: versions up to v1.8 said the facts were not sealed, and did not count the certification record, which hashes and signs the facts the policy judged.
 
 The column-by-column reference is the [database dictionary](../reference/DATABASE_DICTIONARY.md), which is generated from the code. This page explains the structure, answers whether types and sizes are consistent, and lists what the database would need to hold to cover everything AAC can collect.
 
@@ -29,11 +29,11 @@ For a result to count as evidence, the database has to be able to show all of th
 
 | An auditor asks | The database must hold | Today |
 |---|---|---|
-| What was examined? | The subject, identified so that it is the same thing over time | Host name text. A renamed host loses its history |
+| What was examined? | The subject, identified so that it is the same thing over time | Host name text. After a rename the earlier history stays in the database under the old name, and nothing links the two names yet |
 | What was seen? | The facts collected, unaltered since collection | Stored. Sealed where the assessment writes a certification record: the exact facts given to the policy are hashed with SHA-256, the hash is signed, and the row is append-only (`compliance_certifications.input_hash`). Nine playbooks write one (10.1). The snapshot tables themselves are not yet insert-only |
 | How was it gathered? | The collector, its version, and what it could not read | Job number only |
 | Against what was it judged? | The standard, its version and profile, and the exact policy | Policy commit recorded. No standard version or profile (10.3) |
-| What was the result, control by control? | Every control's result, passes included | Failures only (10.2) |
+| What was the result, control by control? | Every control's result, passes included | The policy returns a result for every control (`control_results`: pass, fail, evidence missing, not attested, not applicable). Every run stores the count of passes and each failed control. The passed controls are stored by id where the assessment records the evaluated controls (`metadata.evaluated_control_ids`), which the Microsoft 365 assessment does. A row per control for every benchmark is 10.2 |
 | Was a person's judgement involved? | Attestations and exceptions, with who and until when | A status value only |
 | Has anything been changed since? | A chain that fails if a row, its facts or its control results are altered, and an anchor outside the database | Result rows are chained. The facts judged are fixed by the signed hash in the certification record where one is written; they are not yet in the result chain. Passes are not. The anchor is an AAP artifact (10.5) |
 | Can it be reproduced? | The same facts, policy and standard version give the same result later | Yes where a certification record is written: it carries the input hash, the policy commit and the result, so a verifier can run the same policy on the same input. Not once a snapshot has moved to nearline, until the hash is carried in the result row (10.1) |
