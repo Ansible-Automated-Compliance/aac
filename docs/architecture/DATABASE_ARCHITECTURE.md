@@ -1,9 +1,9 @@
 # AAC database architecture
 
-**Version:** v1.8
-**Date:** 2026-11-26
+**Version:** v1.9
+**Date:** 2026-12-25
 **Authors:** Tim Coulter and Claude (Anthropic)
-**Status:** Sections 1 to 3 describe the database as it is in this repository. Sections 4 to 12 are proposals, section 13 records decisions, and nothing in sections 4 to 12 is built. v1.6 takes in an outside review of v1.5 (section 10); each of its findings was checked against the code before it was accepted.
+**Status:** Sections 1 to 3 describe the database as it is in this repository. Sections 4 to 12 are proposals, section 13 records decisions, and nothing in sections 4 to 12 is built. v1.6 takes in an outside review of v1.5 (section 10); each of its findings was checked against the code before it was accepted. v1.9 corrects three statements in the goals table (sealed facts, passed controls, and a renamed host) that described a gap in coverage as if the capability were missing. On sealed facts: versions up to v1.8 said the facts were not sealed, and did not count the certification record, which hashes and signs the facts the policy judged.
 
 The column-by-column reference is the [database dictionary](../reference/DATABASE_DICTIONARY.md), which is generated from the code. This page explains the structure, answers whether types and sizes are consistent, and lists what the database would need to hold to cover everything AAC can collect.
 
@@ -29,14 +29,14 @@ For a result to count as evidence, the database has to be able to show all of th
 
 | An auditor asks | The database must hold | Today |
 |---|---|---|
-| What was examined? | The subject, identified so that it is the same thing over time | Host name text. A renamed host loses its history |
-| What was seen? | The facts collected, unaltered since collection | Stored, but not sealed and editable (10.1) |
+| What was examined? | The subject, identified so that it is the same thing over time | Host name text. After a rename the earlier history stays in the database under the old name, and nothing links the two names yet |
+| What was seen? | The facts collected, unaltered since collection | Stored. Sealed where the assessment writes a certification record: the exact facts given to the policy are hashed with SHA-256, the hash is signed, and the row is append-only (`compliance_certifications.input_hash`). Nine playbooks write one (10.1). The snapshot tables themselves are not yet insert-only |
 | How was it gathered? | The collector, its version, and what it could not read | Job number only |
 | Against what was it judged? | The standard, its version and profile, and the exact policy | Policy commit recorded. No standard version or profile (10.3) |
-| What was the result, control by control? | Every control's result, passes included | Failures only (10.2) |
+| What was the result, control by control? | Every control's result, passes included | Yes. The policy returns a result for every control (`control_results`: pass, fail, evidence missing, not attested, not applicable), and the benchmark comparison job writes one row per control with its verdict and the reason from the evidence store (`cis_benchmark_comparison.yml`, `aac_control_verdicts-<framework>-<date>.csv`). In the tables, a run holds the count of passes and each failed control; a stored row per control with its own history is 10.2 |
 | Was a person's judgement involved? | Attestations and exceptions, with who and until when | A status value only |
-| Has anything been changed since? | A chain that fails if a row, its facts or its control results are altered, and an anchor outside the database | Result rows are chained. Facts and passes are not. The anchor is an AAP artifact (10.5) |
-| Can it be reproduced? | The same facts, policy and standard version give the same result later | Possible in principle. Not once a snapshot has moved to nearline, until the hash is carried (10.1) |
+| Has anything been changed since? | A chain that fails if a row, its facts or its control results are altered, and an anchor outside the database | Result rows are chained. The facts judged are fixed by the signed hash in the certification record where one is written; they are not yet in the result chain. Passes are not. The anchor is an AAP artifact (10.5) |
+| Can it be reproduced? | The same facts, policy and standard version give the same result later | Yes where a certification record is written: it carries the input hash, the policy commit and the result, so a verifier can run the same policy on the same input. Not once a snapshot has moved to nearline, until the hash is carried in the result row (10.1) |
 | Is it still there when asked for? | Retention that matches the standard, and a hold that stops removal | Not defined for evidence |
 
 ## 1. Summary
@@ -49,7 +49,7 @@ For a result to count as evidence, the database has to be able to show all of th
 | Are the tables related to each other? | Weakly. There are 12 foreign keys across 44 tables. Most tables are joined by matching the text of `hostname` |
 | Where are the collected facts? | In two JSON columns, `host_facts.facts` and `compliance_facts.facts`. Only installed packages have typed columns |
 | Can every job run on a database built from this repository? | No. Nine tables are read or written by jobs and never created |
-| Is the evidence sealed end to end? | No. The result rows are hash-chained and append-only. The facts they were judged on are not hashed into the chain and can be edited, and the table can be emptied with `TRUNCATE` by its owner (section 10) |
+| Is the evidence sealed end to end? | The capability is there and in use; the coverage is not complete. The result rows are hash-chained and append-only. The facts a result was judged on are hashed, signed and stored append-only by the certification record, which nine playbooks write today (10.1). Not yet done: the other assessments do not write one, the facts are not hashed into the result chain, the snapshot tables can be edited, and the evidence table can be emptied with `TRUNCATE` by its owner (section 10) |
 | Is there a retention rule? | Decided: fact snapshots are kept 13 months, then moved to nearline storage. Not implemented yet |
 
 ## 2. Structure today
@@ -81,6 +81,7 @@ Three more tables (`audit_schedule`, `executive_summaries`, `framework_metrics`)
 ### 2.3 What is sound
 
 - **Evidence is protected.** `compliance_results` is append-only, each row carries the hash of the previous one, and a function verifies the chain.
+- **The facts judged can be sealed, and on the main assessments they are.** The certification record (`compliance_certifications`) carries `input_hash`, a SHA-256 of the canonical policy input, with a signature made with a key from the vault. The table is append-only.
 - **The host name is one type everywhere.** `hostname` is `VARCHAR(255)` in all 21 tables that have it.
 - **Framework keys are one type.** `framework` and `loader_key` are `VARCHAR(100)` in every PostgreSQL table.
 - **Facts are stored before they are evaluated.** A stored snapshot can be evaluated again against a new policy without reaching the host.
@@ -281,7 +282,7 @@ An outside review (`AAC_Database_Architecture_v1.5_Review.docx`, 2026-11-25) gra
 
 | # | Finding | Checked against | Result |
 |---|---|---|---|
-| 1 | Facts are not sealed. A result points at its snapshot by id only, and the fact tables can be edited | `evidence_row_canonical()` hashes `facts_id`, an integer. No trigger or grant protects `host_facts` or `compliance_facts` | Holds |
+| 1 | Facts are not sealed. A result points at its snapshot by id only, and the fact tables can be edited | `evidence_row_canonical()` hashes `facts_id`, an integer. No trigger or grant protects `host_facts` or `compliance_facts` | Holds for the result chain and the snapshot tables. Too broad as worded: the certification record already seals the facts judged, where it is written (10.1, corrected in v1.9) |
 | 2 | The proposed per-control results sat in an editable "current" table outside the chain | Section 4.2 of v1.5 | Holds. It was a flaw in this document's proposal |
 | 3 | Standards have no version, profile or level, and no record of which version replaces which | `framework_catalog` has one key and no version column. `policy_version` on a result is free text | Holds |
 | 4 | The planned timestamp change would break every existing evidence hash | The hash input includes `to_char(evaluation_timestamp, ...)` on a column with no time zone | Holds |
@@ -291,7 +292,13 @@ What the review found sound, and which stays as it is: the evidence table refuse
 
 ### 10.1 Seal the facts
 
-Today someone with write access can change a stored snapshot and every result that was judged on it still verifies.
+**What is sealed today (corrected in v1.9).** When an assessment sets `aac_caa_enabled: true`, the role `aac_store_certification` writes one `compliance_certifications` row for the run. The row carries `input_hash`, the SHA-256 of the canonical policy input (the facts as the policy saw them), the policy library commit, the result, and a signature over those fields. The table has the same append-only guard as the results. Nine playbooks do this: the CIS assessments for RHEL 8, RHEL 9, Amazon Linux 2023 and Ubuntu 22.04, the STIG assessments for Linux and Oracle Database 19c, the NERC CIP report, the digital sovereignty assessment and the PQC readiness assessment. For those runs, what the policy judged is fixed and signed.
+
+**What is not sealed yet.** Three things, and the rest of this section is about them.
+
+- Assessments that do not set the switch write no certification record. The CIS assessments for Windows Server 2022, pfSense and VyOS and the IEC 62443 assessment build a policy input and could pass it today.
+- The result chain does not cover the facts. Someone with write access can change a stored snapshot and the chain of result rows still verifies.
+- The snapshot tables have no guard. Proving that a stored snapshot is the input that was hashed means rebuilding the policy input from it, and no shipped job does that.
 
 - Each snapshot gets a SHA-256 of its canonical content, computed by the database on insert. `host_facts` has a `checksum` column today, but the collector computes it from Jinja `to_json`, which is not a canonical form, and `compliance_facts` has none.
 - The review proposes hashing `facts::text`. That is stable within one PostgreSQL major version, as the review says. To stay verifiable across an upgrade, either define the canonical form independently of the server (sorted keys, fixed number and string rendering) or record the server version beside the hash and re-prove on upgrade. This needs deciding before the column is added.
