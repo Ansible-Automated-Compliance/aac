@@ -6,6 +6,12 @@ on:
     branches:
       - main
 
+# Least privilege: the token can read the repository and nothing else. A job
+# that needs more (a pull-request comment) asks for it in its own
+# `permissions:` block, which replaces this one for that job.
+permissions:
+  contents: read
+
 jobs:
   approval-check:
     name: Validate Approvals
@@ -38,11 +44,7 @@ jobs:
 
       - name: Install OPA
         run: |
-          curl -L -o opa https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64_static
-          chmod +x opa
-          mkdir -p "$RUNNER_TEMP/bin" && mv opa "$RUNNER_TEMP/bin/"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/bin/opa" version
+          scripts/ci/install_opa.sh 1.10.0 "$RUNNER_TEMP/bin"
 
       - name: Check approval policy syntax
         run: |
@@ -175,10 +177,7 @@ jobs:
 
       - name: Install OPA
         run: |
-          curl -L -o opa https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64_static
-          chmod +x opa
-          mkdir -p "$RUNNER_TEMP/bin" && mv opa "$RUNNER_TEMP/bin/"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          scripts/ci/install_opa.sh 1.10.0 "$RUNNER_TEMP/bin"
 
       - name: Validate Rego syntax
         run: |

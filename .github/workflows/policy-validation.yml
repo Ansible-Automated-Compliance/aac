@@ -21,6 +21,12 @@ on:
     # Run daily at 6 AM UTC
     - cron: '0 6 * * *'
 
+# Least privilege: the token can read the repository and nothing else. A job
+# that needs more (a pull-request comment) asks for it in its own
+# `permissions:` block, which replaces this one for that job.
+permissions:
+  contents: read
+
 env:
   OPA_VERSION: '1.10.0'
   PYTHON_VERSION: '3.11'
@@ -61,10 +67,7 @@ jobs:
 
       - name: Install OPA
         run: |
-          curl -L -o "$RUNNER_TEMP/opa" https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/opa_linux_amd64_static
-          chmod +x "$RUNNER_TEMP/opa"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/opa" version
+          scripts/ci/install_opa.sh "${{ env.OPA_VERSION }}" "$RUNNER_TEMP/bin"
 
       - name: Validate Rego syntax
         env:
@@ -109,9 +112,7 @@ jobs:
 
       - name: Install OPA
         run: |
-          curl -L -o "$RUNNER_TEMP/opa" https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/opa_linux_amd64_static
-          chmod +x "$RUNNER_TEMP/opa"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          scripts/ci/install_opa.sh "${{ env.OPA_VERSION }}" "$RUNNER_TEMP/bin"
 
       - name: Run test suite
         env:
@@ -170,9 +171,7 @@ jobs:
 
       - name: Install OPA
         run: |
-          curl -L -o "$RUNNER_TEMP/opa" https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/opa_linux_amd64_static
-          chmod +x "$RUNNER_TEMP/opa"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          scripts/ci/install_opa.sh "${{ env.OPA_VERSION }}" "$RUNNER_TEMP/bin"
 
       - name: Install Python dependencies
         run: |
@@ -211,9 +210,7 @@ jobs:
 
       - name: Install OPA
         run: |
-          curl -L -o "$RUNNER_TEMP/opa" https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/opa_linux_amd64_static
-          chmod +x "$RUNNER_TEMP/opa"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          scripts/ci/install_opa.sh "${{ env.OPA_VERSION }}" "$RUNNER_TEMP/bin"
 
       - name: Check for security anti-patterns
         continue-on-error: true
@@ -400,10 +397,7 @@ jobs:
 
       - name: Install OPA
         run: |
-          curl -L -o "$RUNNER_TEMP/opa" https://github.com/open-policy-agent/opa/releases/download/v${{ env.OPA_VERSION }}/opa_linux_amd64_static
-          chmod +x "$RUNNER_TEMP/opa"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/opa" version
+          scripts/ci/install_opa.sh "${{ env.OPA_VERSION }}" "$RUNNER_TEMP/bin"
 
       - name: Check + test the opa-routing policies
         run: |

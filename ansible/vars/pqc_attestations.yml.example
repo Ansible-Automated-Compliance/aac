@@ -18,7 +18,10 @@ pqc_attested_by: ""                     # e.g. "J. Smith, Crypto program lead, 2
 
 # Which obligations apply. general = inventory, algorithm and agility checks
 # only; federal = + EO 14412 / OMB M-26-15 timeline; nss = + CNSA 2.0.
-# The profile is required: a missing or misspelt value is itself a violation.
+# REQUIRED by the policy: there is no default. State it here or as pqc_profile
+# (the job template's survey asks for it); the playbook refuses to run when it
+# is stated in neither place, or in both with different values. A misspelt
+# value is itself a violation.
 pqc_attestations:
   profile: general
 
@@ -37,7 +40,12 @@ pqc_attestations:
     key_establishment_migration_on_track: false   # ML-KEM on high-value systems by 2030-12-31
     signature_migration_on_track: false           # ML-DSA / SLH-DSA by 2031-12-31
     tls_endpoints_support_pqc_kem: false          # hybrid ML-KEM groups acceptable
-    tls_1_3_supported: false                      # TLS 1.3 or a successor on every endpoint (by 2030-01-02)
+    tls_1_3_supported: false                      # OMB M-26-15 section 4: every endpoint supports TLS 1.3 or a
+                                                  # successor (not later than 2030-01-02). A programme-wide fact.
+                                                  # Where a collector measures an endpoint WITHOUT TLS 1.3 (Linux
+                                                  # listener probe, Windows Schannel, IOS HTTPS server) the result
+                                                  # for that target is false whatever is attested here; a measured
+                                                  # "supported" is recorded as evidence and does not replace this.
     contractor_fips_pqc_required: false           # FIPS PQC flowed down to covered contractors
 
   nss:                                  # profile nss only
@@ -45,6 +53,20 @@ pqc_attestations:
     acquisitions_require_cnsa: false    # CNSA 2.0 in new procurements (from 2027-01-01)
     network_equipment_on_track: false   # VPN / router exclusive-use by 2030
     symmetric_cnsa_compliant: false     # AES-256 and SHA-384/512 only
+
+  cswp39:                               # NIST CSWP 39 crypto-agility practices: the report's separate
+                                        # crypto_agility_cswp39 section (it does not change the PQC verdict).
+                                        # Absent, every applicable practice is reported unattested.
+    develops_cryptographic_implementations: false   # the organisation designs or implements protocols,
+                                                    # applications, libraries, kernels, embedded or hardware
+                                                    # cryptography. Must be stated true or false
+    self_manages_cloud_cryptography: false          # own HSMs or cryptographic applications in IaaS, or cloud
+                                                    # services integrated with on-premises cryptography.
+                                                    # Must be stated true or false
+    practices: {}                       # "<practice id>": true for each practice a named person has verified,
+                                        # e.g. "3.2": true, "3.4.1-a": true. The ids and their texts are the
+                                        # `practices` table of policies/frameworks/federal/pqc/cswp39_crypto_agility.rego;
+                                        # an id that table does not hold is itself a violation
 
 # System context for the hosts being assessed (policy module v1.1). Set these
 # per host or group in the inventory when systems differ. Under the federal and

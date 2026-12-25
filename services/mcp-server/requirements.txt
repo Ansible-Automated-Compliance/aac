@@ -1,10 +1,10 @@
-fastapi>=0.165.1
-uvicorn>=0.55.0
+fastapi>=0.168.3
+uvicorn>=0.58.0
 httpx>=0.29.0
 pydantic>=2.14.4
 python-dotenv>=1.2.4
-sse-starlette>=3.7.1
-psycopg[binary]>=3.3.9
+sse-starlette>=4.0.1
+psycopg[binary]>=3.3.10
 mcp==2.3.0
 # ansible_mcp_tools is NOT on PyPI (verified 2026-09-21) — it ships from the
 # Ansible Lightspeed MCP tools source and is installed by the EE/image build

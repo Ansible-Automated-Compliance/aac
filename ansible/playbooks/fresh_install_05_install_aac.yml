@@ -99,10 +99,12 @@
       changed_when: true
       ansible.builtin.shell: |
         cd {{ repo_dir }}
-        ./scripts/install.sh \
-          --pg-password "$(ansible-vault view ansible/vars/vault_secrets.yml \
+        # The password reaches install.sh in its environment, never as an
+        # argument (an argument is visible in the process list).
+        AAC_PG_PASSWORD="$(ansible-vault view ansible/vars/vault_secrets.yml \
             --vault-password-file ~/.vault_pass 2>/dev/null | \
             grep compliance_db_password | awk '{print $2}')" \
+        ./scripts/install.sh \
           --init-schema \
           2>&1
       delegate_to: "{{ target_host }}"

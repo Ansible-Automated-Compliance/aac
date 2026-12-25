@@ -16,7 +16,12 @@ description: >
   policies/frameworks/federal/pqc. Parsers rename to the policy's
   spellings; they never classify. The role issue_certificate replaces a TLS
   certificate with one issued by the site's CA (ACME, HashiCorp Vault PKI or
-  a local CA); the key is generated on the managed host.
+  a local CA); the key is generated on the managed host. Two remediation
+  roles (system-wide crypto-policy, nginx TLS) apply what they are asked
+  to, with rollback.
+  Also exports the inventory as a CycloneDX 1.6 CBOM and imports one.
+  AAC is an independent open-source project: not a Red Hat product, and
+  not supported by Red Hat or by the Ansible project.
 
 license:
   - Apache-2.0

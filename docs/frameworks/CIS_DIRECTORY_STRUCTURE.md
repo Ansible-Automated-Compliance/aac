@@ -1,232 +1,220 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: none specific — unreviewed for 293 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # CIS Benchmark Complete Directory Structure
 
-This document outlines the comprehensive directory structure for all CIS (Center for Internet Security) benchmark technologies and platforms.
+**Last reviewed:** 2026-12-15
+
+This document outlines the directory structure for the CIS (Center for Internet Security) benchmark policies. They live in the shared Rego library, the `policies/` git submodule, under `policies/benchmarks/cis/`. The layout below is the one at the pinned submodule commit; list it yourself with `ls policies/benchmarks/cis` after `git submodule update --init policies`.
+
+Benchmark versions and recommendation counts change with the library. They are not repeated here: the library's own list is `policies/docs/FRAMEWORKS.md`, and the validation status of each framework key is in `policies/COVERAGE.md`.
 
 ## Root Structure
 
 ```
 policies/
-├── cloud_providers/           # Cloud platform benchmarks
-├── desktop_software/          # Desktop application benchmarks  
-├── devsecops_tools/           # DevSecOps and container benchmarks
-├── disa_stig/                 # DISA STIG compliance benchmarks
-├── mobile_devices/            # Mobile device benchmarks
-├── network_devices/           # Network infrastructure benchmarks
-├── operating_systems/         # Operating system benchmarks
-└── server_software/           # Server application benchmarks
+├── benchmarks/
+│   ├── cis/            # CIS benchmarks (this document)
+│   ├── stig/           # DISA STIG benchmarks (see STIG_IMPLEMENTATION.md)
+│   ├── nsa_cisa/       # NSA/CISA Kubernetes hardening
+│   ├── pss/            # Kubernetes Pod Security Standards
+│   ├── sap/            # SAP ABAP baseline
+│   ├── scuba/          # CISA SCuBA for Microsoft 365
+│   └── supply_chain/   # SLSA, SSDF, S2C2F, SP 800-161
+├── frameworks/         # Regulatory and management frameworks (ISO 27001, NIST, PCI DSS, …)
+├── crosswalk/          # Mappings between frameworks
+├── examples/           # Sample inputs with expected results
+└── docs/               # The library's own documentation
 ```
 
 ## Detailed Structure by Category
 
-### 1. Cloud Providers (`cloud_providers/`)
+Everything below is relative to `policies/benchmarks/cis/`.
+
+### 1. Operating Systems: Linux
 
 ```
-cloud_providers/
-├── aws/
-│   ├── 01_identity_access_management/
-│   ├── 02_storage/
-│   ├── 03_logging/
-│   ├── 04_monitoring/
-│   ├── 05_networking/
-│   └── 06_compute/
-├── azure/
-│   ├── 01_identity_access_management/
-│   ├── 02_security_center/
-│   ├── 03_storage_accounts/
-│   ├── 04_database_services/
-│   ├── 05_logging_monitoring/
-│   ├── 06_networking/
-│   ├── 07_virtual_machines/
-│   ├── 08_key_vault/
-│   └── 09_app_service/
-├── google_cloud/
-├── oracle_cloud/
-└── alibaba_cloud/
+rhel_8/  rhel_9/  rhel_10/
+rocky_linux_8/  rocky_linux_9/
+amazon_linux_2023/
+debian_11/  debian_12/  debian_13/
+ubuntu_20_04/  ubuntu_22_04/  ubuntu_24_04/  ubuntu_26_04/
+suse_16/
 ```
 
-### 2. Desktop Software (`desktop_software/`)
+A Linux benchmark directory holds one module per area, a roll-up module and a `main` bridge, with unit tests in `tests/`. For RHEL 9:
 
 ```
-desktop_software/
-├── microsoft_office/
-├── windows_10/
-├── windows_11/
-└── macos/
+rhel_9/
+├── cis_rhel9_main.rego              # package cis_rhel9.main (compliance_report entrypoint)
+├── cis_rhel9_complete.rego          # roll-up of the section packages
+├── filesystem_validation.rego       # 1.1
+├── initial_setup_validation.rego    # 1.2, 1.7, 1.8
+├── boot_security_validation.rego    # 1.3 - 1.5
+├── selinux_validation.rego          # 1.6
+├── service_validation.rego          # 2
+├── network_validation.rego          # 3
+├── auditd_validation.rego           # 4.1
+├── logging_validation.rego          # 4.2
+├── cron_validation.rego             # 5.1
+├── ssh_validation.rego              # 5.2
+├── sudo_validation.rego             # 5.3
+├── pam_validation.rego              # 5.4, 5.5
+├── file_permissions_validation.rego # 6.1
+├── user_group_validation.rego       # 6.2
+├── l2_validation.rego
+├── authorized_keys_validation.rego      # extension, not a benchmark recommendation
+├── certificate_validation.rego          # extension
+├── storage_encryption_validation.rego   # extension
+└── tests/
 ```
 
-### 3. DevSecOps Tools (`devsecops_tools/`)
+The section keys are the v2.0.0 ones; each now holds the v3.0.0 recommendations mapped to it (see the header of `cis_rhel9_complete.rego`).
+
+### 2. Operating Systems: Windows
 
 ```
-devsecops_tools/
-├── docker/
-│   ├── 01_host_configuration/
-│   ├── 02_docker_daemon_configuration/
-│   ├── 03_docker_daemon_files/
-│   ├── 04_container_images/
-│   ├── 05_container_runtime/
-│   └── 06_docker_security_operations/
-├── kubernetes/
-│   ├── 01_master_node_security/
-│   ├── 02_etcd/
-│   ├── 03_control_plane/
-│   ├── 04_worker_nodes/
-│   └── 05_policies/
-├── jenkins/
-├── terraform/
-└── ansible/
+windows_server_2016_modular/
+windows_server_2019_modular/
+windows_server_2022_modular/
+windows_server_2025_modular/
+windows_10_modular/
+windows_11_modular/
+windows_server_2022/          # legacy single-file version
 ```
 
-### 4. DISA STIG (`disa_stig/`)
+### 3. Cloud Providers
 
 ```
-disa_stig/
-└── [DISA Security Technical Implementation Guides]
+aws/      # CIS Amazon Web Services Foundations
+azure/    # CIS Microsoft Azure Foundations
+gcp/      # CIS Google Cloud Platform Foundations
+oci/      # CIS Oracle Cloud Infrastructure Foundations
 ```
 
-### 5. Mobile Devices (`mobile_devices/`)
+### 4. Containers and Kubernetes
 
 ```
-mobile_devices/
-├── ios/
-└── android/
+docker/
+kubernetes/
+openshift/
+aks/  aks_automatic/  eks/  gke/
 ```
 
-### 6. Network Devices (`network_devices/`)
+### 5. Network Devices (`network_devices/`)
 
 ```
 network_devices/
+├── arista/
 ├── cisco/
+├── cisco_ios_xe_17/
+├── fortinet/
 ├── juniper/
+├── opnsense/
 ├── palo_alto/
-└── fortinet/
+├── pfsense/
+└── vyos/
 ```
 
-### 7. Operating Systems (`operating_systems/`)
+### 6. Databases and Server Software
 
 ```
-operating_systems/
-├── linux/
-│   ├── redhat/
-│   │   ├── 01_initial_setup/
-│   │   ├── 02_services/
-│   │   ├── 03_network_configuration/
-│   │   ├── 04_logging_auditing/
-│   │   ├── 05_access_authentication/
-│   │   └── 06_system_maintenance/
-│   ├── ubuntu/
-│   │   ├── 01_initial_setup/
-│   │   ├── 02_services/
-│   │   ├── 03_network_configuration/
-│   │   ├── 04_logging_auditing/
-│   │   ├── 05_access_authentication/
-│   │   └── 06_system_maintenance/
-│   ├── centos/
-│   ├── debian/
-│   ├── suse/
-│   └── amazon_linux/
-├── windows/
-│   ├── server_2019/
-│   ├── server_2022/
-│   ├── windows_10/
-│   └── windows_11/
-└── unix/
-    ├── solaris/
-    └── aix/
+postgresql/  postgresql_16/  postgresql_18/
+mysql/
+oracle/
+sql_server_2022/  sql_server_2025/
+apache/
+nginx/
 ```
 
-### 8. Server Software (`server_software/`)
+### 7. SaaS, Virtualisation, Mobile and Other
 
 ```
-server_software/
-├── apache/
-├── nginx/
-├── mysql/
-├── postgresql/
-├── oracle/
-├── mongodb/
-├── redis/
-└── elasticsearch/
+saas/
+├── m365/
+└── m365_v7/
+vmware/
+├── esxi/
+├── esxi_9/
+└── vcenter/
+mobile_devices/
+├── android/
+└── ios/
+intune_defender_antivirus/
+mcp_server/
+```
+
+### 8. Earlier-Generation Directories
+
+These hold earlier, smaller policy sets kept beside the per-platform directories above. None of them has an OPA key in `ansible/vars/framework_catalog.yml`.
+
+```
+os/                 # linux/{redhat,rhel_9_legacy,rhel_9_simple,ubuntu}, windows/server_2022
+cloud/              # aws, azure
+containers/         # 01_host_configuration, kubernetes
+databases/          # oracle_legacy
+network/            # cisco
+web_servers/        # mysql
+_framework_key_tests/
 ```
 
 ## CIS Benchmark Section Standards
 
-### Linux Operating Systems (Sections 1-6)
+Each benchmark keeps the section numbering of the CIS document it implements. The sections of a given benchmark version are listed in the `README.md` of its directory where one exists (for example `aws/README.md`, `azure/README.md`, `docker/README.md`, `kubernetes/README.md`).
+
+### Linux Operating Systems (RHEL 9, section keys in the library)
 
 1. **Initial Setup**
-   - 1.1 Filesystem Configuration
-   - 1.2 Configure Software Updates
-   - 1.3 FileSystem Integrity Check
-   - 1.4 Secure Boot Settings
-   - 1.5 Additional Processing Hardening
-   - 1.6 Mandatory Access Control
-   - 1.7 Warning Banners
+   - 1.1 Filesystem
+   - 1.2, 1.7, 1.8 Initial setup (software updates, banners, display manager)
+   - 1.3 - 1.5 Boot security and process hardening
+   - 1.6 SELinux
 
 2. **Services**
-   - 2.1 Inetd Services
-   - 2.2 Special Purpose Services
-   - 2.3 Service Clients
 
-3. **Network Configuration**
-   - 3.1 Network Parameter (Host-Only)
-   - 3.2 Network Parameter (Host and Router)
-   - 3.3 IPv6
-   - 3.4 TCP Wrappers
-   - 3.5 Uncommon Network Protocols
-   - 3.6 Firewall Configuration
+3. **Network**
 
 4. **Logging and Auditing**
-   - 4.1 Configure System Accounting
-   - 4.2 Configure Logging
+   - 4.1 auditd
+   - 4.2 Logging
 
 5. **Access, Authentication and Authorization**
-   - 5.1 Configure Cron
-   - 5.2 SSH Server Configuration
-   - 5.3 Configure PAM
-   - 5.4 User Accounts and Environment
+   - 5.1 Cron
+   - 5.2 SSH
+   - 5.3 sudo
+   - 5.4, 5.5 PAM
 
 6. **System Maintenance**
-   - 6.1 System File Permissions
-   - 6.2 User and Group Settings
+   - 6.1 File permissions
+   - 6.2 Users and groups
 
 ### Cloud Providers
 
-#### AWS Foundations
-1. Identity and Access Management
-2. Storage
-3. Logging
-4. Monitoring
-5. Networking
-6. Compute
-
-#### Azure Foundations
-1. Identity and Access Management
-2. Microsoft Defender for Cloud
-3. Storage Accounts
-4. Database Services
-5. Logging and Monitoring
+#### AWS Foundations (`aws/README.md`)
+2. Identity and Access Management
+3. Storage
+4. Logging
+5. Monitoring
 6. Networking
-7. Virtual Machines
-8. Key Vault
-9. AppService
+7. Generative AI (Amazon Bedrock)
+
+#### Azure Foundations (`azure/README.md`)
+5. Identity Services
+6. Logging and Monitoring
+7. Networking Services
+8. Security Services
+9. Storage Services
 
 ### Container Technologies
 
-#### Docker
+#### Docker (`docker/README.md`)
 1. Host Configuration
 2. Docker Daemon Configuration
 3. Docker Daemon Configuration Files
-4. Container Images and Build File
+4. Container Images and Build Files
 5. Container Runtime
 6. Docker Security Operations
+7. Docker Swarm
 
-#### Kubernetes
-1. Master Node Security Configuration
+#### Kubernetes (`kubernetes/README.md`)
+1. Control Plane Components
 2. etcd
 3. Control Plane Configuration
 4. Worker Nodes
@@ -235,71 +223,42 @@ server_software/
 ## Usage Patterns
 
 ### File Naming Convention
-- Use descriptive names matching CIS control sections
-- Include section numbers where applicable
+- Use descriptive names for the area a module covers
 - Use snake_case for file names
-- Example: `01_filesystem_configuration.rego`
+- Examples: `filesystem_validation.rego` (RHEL 9), `ssh.rego` (Ubuntu 22.04), `cis_<platform>_main.rego` for the entrypoint bridge
 
 ### Package Naming Convention
-- Follow hierarchical structure: `cis.{category}.{technology}.{section}`
+- Current benchmarks use one top-level package per framework key: `cis_<platform>`, with section packages beneath it and the bridge in `cis_<platform>.main`
 - Examples:
-  - `cis.linux.redhat.filesystem`
-  - `cis.aws.iam`
-  - `cis.docker.host`
+  - `cis_rhel9`, `cis_rhel9.main`
+  - `cis_ubuntu_22_04.user_group`
+  - `cis_aws.main`, `cis_docker.main`
+- Some single-module benchmarks use the earlier dotted form `cis.<technology>` (for example `cis.postgresql_16`, `cis.sql_server_2022`, `cis.rhel_10`)
+- Every loadable framework is evaluated at `data.<key>.main.compliance_report`
 
 ### Directory Organization
-- Each technology has numbered sections matching official CIS benchmarks
-- Policies are grouped by functional area
-- Test files mirror the policy structure
-- Example configurations provided for each technology
+- One directory per benchmark and platform version
+- Test files sit in a `tests/` directory inside the benchmark directory
+- Sample inputs with expected results are in `policies/examples/` (for example `rhel9/`, `cis_windows_2022/`, `cis_aws/`, `cis_kubernetes/`, `cis_m365_v7/`)
 
-## Implementation Status
+## How AAC Loads These Policies
 
-### ✅ Implemented (CIS Benchmarks)
-- **Linux Operating Systems**: RHEL 8, RHEL 9, RHEL 10, Ubuntu 20.04 LTS
-- **Windows Operating Systems**: Windows Server 2016, Windows Server 2019, Windows Server 2022
-- **Cloud Platforms**: AWS, Azure, Google Cloud Platform
-- **Container Technologies**: Docker, Kubernetes
-- **Network Devices**: Cisco IOS, Juniper JunOS, Palo Alto PAN-OS, Fortinet FortiOS
+`ansible/vars/framework_catalog.yml` has one entry per loadable directory: `loader_key`, `policy_dir` (relative to `policies/`), the OPA service (`opa_container`: all CIS benchmarks go to `security`) and the `opa_keys` that can be queried. `ansible/playbooks/load_opa_policies.yml` loads the selected entries. Only `cis_rhel9` among the CIS entries is enabled by default; the others are enabled per customer or by discovery.
 
-### 🚧 In Progress
-- Complete Linux distributions (CentOS, Debian, SUSE, Amazon Linux)
-- Additional cloud platform sections
+A directory with no `opa_keys` in the catalog (for example `apache/`, `nginx/`, `mysql/`, `oracle/`, `mobile_devices/`) holds policies but has no `data.<key>.main.compliance_report` entrypoint registered with AAC yet.
 
-### 📋 Planned (Not Yet Implemented)
-- **Desktop Software CIS Benchmarks**: 
-  - Browser security (Chrome, Firefox, Safari, Edge)
-  - Microsoft Office applications
-  - Windows 10/11 workstation benchmarks
-  - macOS workstation benchmarks
-- **Mobile Device CIS Benchmarks**: iOS, Android
-- **Server Software CIS Benchmarks**: Apache, NGINX, MySQL, PostgreSQL
-- **DISA STIG Integration**: Mapping CIS controls to STIG requirements
-
-### 📁 Current Implementation Structure
-```
-policies/
-├── cis_benchmarks/          # ✅ IMPLEMENTED CIS Benchmarks
-│   ├── rhel_8/rhel_9/rhel_10/ubuntu_20_04_lts/  # Linux OS
-│   ├── windows_server_2016/2019/2022/           # Windows Server
-│   ├── aws/azure/gcp/                           # Cloud Platforms
-│   ├── docker/kubernetes/                       # Containers
-│   └── network_devices/                         # Network Equipment
-├── desktop_software/        # 📋 PLACEHOLDER (Not Implemented)
-├── mobile_devices/         # 📋 PLACEHOLDER (Not Implemented)  
-├── server_software/        # 📋 PLACEHOLDER (Not Implemented)
-└── disa_stig/             # 📋 PLACEHOLDER (Not Implemented)
-```
+Assessment playbooks that ship for CIS benchmarks are in `ansible/playbooks/` (`cis_rhel8_assessment.yml`, `cis_rhel9_assessment.yml`, `cis_rocky_linux_8_assessment.yml`, `cis_amazon_linux_2023_assessment.yml`, `cis_debian_11_assessment.yml`, `cis_ubuntu_20_04_assessment.yml`, `cis_ubuntu_22_04_assessment.yml`, `cis_windows_server_2019_assessment.yml`, `cis_windows_server_2022_assessment.yml`, `cis_pfsense_assessment.yml`, `cis_vyos_assessment.yml`). For a benchmark with policies but no playbook yet, the facts come from the Ansible facts and info modules of the collection for that platform.
 
 ## Contributing
 
-When adding new CIS benchmarks:
+When adding new CIS benchmarks (in the Rego library repository, then bump the submodule pointer here):
 
 1. Follow the established directory structure
 2. Use consistent package naming
 3. Include comprehensive test coverage
 4. Document input data requirements
 5. Provide example configurations
+6. Add the framework key to `ansible/vars/framework_catalog.yml` and to `opa_framework_map`
 
 ## References
 

@@ -18,13 +18,21 @@
 #                                 each WinRM HTTPS listener certificate (winrm-https:<thumbprint>)
 #   kex|<algorithm>  sshcfg|<ciphers|macs|hostkeyalgorithms>|<algorithm>
 #   sshkey|<path>|<type>|<bits>   OpenSSH for Windows, when installed (sshd -T, ssh-keygen -lf)
-#   untrusted_path|sshd          sshd.exe is registered outside the system OpenSSH directories; it is not run
+#   untrusted_path|sshd          sshd.exe is registered outside the system OpenSSH directories; it is not
+#                                run, so the SSH class is not read and the collection is incomplete
+#   not_read|rdp_listener|...    the RDP listener setting could not be read (info|rdp_listener|disabled
+#                                instead when fDenyTSConnections = 1: RDP is off)
+#   not_read|winrm_listener|...  the WinRM listeners could not be read (info|winrm_listener|service not
+#                                running instead when the WinRM service is positively stopped)
 #
 # EVIDENCE INTEGRITY — the Linux collector's contract:
 #   * Nm replaces any value holding '|' or a non-printable character with
 #     unsafe:<hash> and reports unsafe_name|<tag>.
-#   * a missing cmdlet is reported as missing_cmd|<name>; a cap as truncated|<tag>;
-#     a section that threw as section_error|<section>.
+#   * a missing cmdlet is reported as missing_cmd|<name> and makes the collection
+#     incomplete (the playbook refuses the host); a cap as truncated|<tag>; a
+#     section that threw as section_error|<section>, which makes it incomplete too. OpenSSH that is not installed
+#     is said by a positive check (info|openssh_server|not installed), not by a
+#     missing command.
 #   * the script ends in end:ok only when it ran to the end AND the two Schannel
 #     reads and the certificate store read did not throw. Without end:ok the
 #     mapper emits NO crypto_inventory and the playbook refuses to store.
@@ -150,7 +158,12 @@
             else { $out.Add("cert|rdp-listener:$(Nm $t.SSLCertificateSHA1Hash cert)|unparsable|||") }
           }
         }
-      } catch { $out.Add('info|rdp_listener|not read') }
+      } catch {
+        # Not read, unless RDP is positively off (fDenyTSConnections = 1: no listener serves a certificate)
+        $deny = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction SilentlyContinue).fDenyTSConnections
+        if ($deny -eq 1) { $out.Add('info|rdp_listener|disabled') }
+        else { $out.Add('not_read|rdp_listener|Win32_TSGeneralSetting|the listener setting could not be read') }
+      }
 
       # ── WinRM HTTPS listener certificates ──
       try {
@@ -166,7 +179,12 @@
             }
           }
         }
-      } catch { $out.Add('info|winrm_listener|not read') }
+      } catch {
+        # Not read, unless the WinRM service is positively not running (no listener serves a certificate)
+        $svc = Get-Service -Name WinRM -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Running') { $out.Add('info|winrm_listener|service not running') }
+        else { $out.Add('not_read|winrm_listener|WSMan:\localhost\Listener|the listener configuration could not be read') }
+      }
 
       # ── OpenSSH for Windows, when installed ──
       try {

@@ -1,7 +1,7 @@
 ---
 # PQC Readiness assessment (EO 14412 / OMB M-26-15, NIST IR 8547, FIPS 203/204/205,
-# CNSA 2.0) for Linux hosts, Windows hosts, Cisco IOS / IOS-XE devices and any
-# endpoint that answers TLS or SSH (read over the network, no login), using
+# CNSA 2.0) for Linux hosts, Windows hosts, Cisco IOS / IOS-XE devices, F5 BIG-IP
+# load balancers, Palo Alto PAN-OS firewalls and any endpoint that answers TLS or SSH (read over the network, no login), using
 # the Rego library's frameworks/federal/pqc.
 #
 # Collect  — one collector per platform, all read-only, all emitting the same
@@ -16,6 +16,13 @@
 #                       listener certificates, OpenSSH for Windows
 #              IOS      ../tasks/collect_pqc_ios_facts.yml      show commands: SSH, key
 #                       pairs, IKEv2, IKEv1, IPsec transforms, PKI certificates, HTTPS
+#              BIG-IP   ../tasks/collect_pqc_bigip_facts.yml    iControl REST, GET only:
+#                       client-SSL and server-SSL profiles on virtual servers, cipher groups
+#                       and rules (key exchange groups, including a post-quantum hybrid
+#                       group), certificates and keys, management HTTPS and SSH, IKE / IPsec
+#              PAN-OS   ../tasks/collect_pqc_panos_facts.yml    XML API show commands:
+#                       SSL/TLS service profiles, decryption profiles, IKE and IPsec crypto
+#                       profiles, IKEv2 post-quantum settings, certificates, management SSH
 #              Endpoint ../tasks/collect_pqc_endpoint_facts.yml TLS, STARTTLS and SSH
 #                       handshakes from the execution environment to the inventory host:
 #                       group, suite, TLS 1.3, served certificate, the SSH lists the server
@@ -31,10 +38,12 @@
 #                       endpoint reader. Selected only by pqc_platform: aap, on one inventory
 #                       host that stands for the deployment
 #            The platform is taken from the inventory: ansible_network_os
-#            cisco.ios.ios selects IOS (no setup module is run on a network
-#            device); otherwise ansible_os_family from a minimal fact gather
-#            selects Windows or Linux. pqc_platform (linux | windows | ios |
-#            endpoint | aap) as a host or extra var overrides the detection.
+#            cisco.ios.ios selects IOS, f5networks.f5_bigip.bigip selects BIG-IP,
+#            paloaltonetworks.panos.panos selects PAN-OS (no setup module is run
+#            on a network device); otherwise ansible_os_family from a minimal
+#            fact gather selects Windows or Linux. pqc_platform (linux | windows |
+#            ios | bigip | panos | endpoint | aap | cbom | pqc_ansible_snapshot)
+#            as a host or extra var overrides the detection.
 # Map      — ../tasks/pqc_build_opa_input.yml: collector lines + the site's
 #            attestations (ansible/vars/pqc_attestations.yml) → input.pqc.*
 #            (never fabricates; absent attestations stay absent)
@@ -44,20 +53,72 @@
 #
 # AAP Job Template: "AAC - PQC Readiness Assessment"
 # Credentials: Ansible Vault, plus the machine credential of the platform in the
-#   LIMIT (SSH for Linux, WinRM for Windows, network for IOS). One job, one
+#   LIMIT (SSH for Linux, WinRM for Windows, network for IOS; for BIG-IP a
+#   credential that injects bigip_user / bigip_password, for PAN-OS one that
+#   injects panos_api_key: see the two task files). One job, one
 #   platform credential: launch once per platform, or keep the connection
 #   variables per group in the inventory.
 # Inventory: Windows hosts carry their WinRM connection variables; IOS devices carry
 #   ansible_connection: ansible.netcommon.network_cli and
-#   ansible_network_os: cisco.ios.ios.
+#   ansible_network_os: cisco.ios.ios. BIG-IP and PAN-OS devices carry
+#   ansible_network_os: f5networks.f5_bigip.bigip / paloaltonetworks.panos.panos
+#   (or pqc_platform: bigip / panos) and ansible_host; they are read over their
+#   management API from the execution environment, so no connection plugin is used.
 # Survey / extra_vars:
 #   pqc_profile           — REQUIRED: general | federal | nss. The policy requires
 #                           input.pqc.profile; there is no default. May instead be
 #                           stated as pqc_attestations.profile.
 #   pqc_tls_probe_ports   — Linux: local TLS ports to probe when listening (default
 #                           443 636 6443 8443 9443); integers only
-#   pqc_extra_cert_dirs   — directories of *.crt / *.pem to read in addition to
-#                           /etc/pki/tls/certs
+#   pqc_tls_discover_listeners — Linux: also offer one TLS handshake to every other
+#                           listening TCP port and read the ones that answer
+#                           (default true; at most 40 ports). false = listed ports only
+#   pqc_extra_cert_dirs   — Linux: directories of *.crt / *.pem to read in addition
+#                           to /etc/pki/tls/certs
+#   pqc_keystore_dirs     — Linux: directories searched for Java and PKCS#12 key stores
+#                           (default /etc /opt /srv /usr/local; [] = none)
+#   pqc_extra_nss_db_dirs — Linux: NSS database directories beyond the usual ones
+#   pqc_keystore_passwords — Linux, optional, from the vault only: a dict of key store
+#                           path (or "*" for any store) to its password, for the stores
+#                           that do not list without one. Set it in vault-encrypted host
+#                           or group variables, e.g.
+#                             pqc_keystore_passwords: "{{ vault_pqc_keystore_passwords }}"
+#                           Unset (the default), no password is sent to any host and a
+#                           protected store is recorded as not read. Set, a host is sent
+#                           only the passwords of the stores that stayed closed on it, on
+#                           the standard input of a second, no_log task (never on a
+#                           command line or in the environment)
+#   pqc_endpoint_host, pqc_endpoint_tls_ports, pqc_endpoint_ssh_port — endpoint platform:
+#                           the name or address to connect to (default ansible_host), the
+#                           TLS ports (default [443]; "25/smtp" = STARTTLS) and one SSH
+#                           port (default 0 = none). Host or group variables
+#   pqc_aap_url, aap_token, pqc_aap_database_host, pqc_aap_database_port,
+#   pqc_aap_extra_endpoints, pqc_aap_read_mesh, pqc_aap_gateway_api_path,
+#   pqc_aap_controller_api_path — aap platform: see ../tasks/collect_pqc_aap_facts.yml.
+#                           aap_token comes from the "AAP Token (extra_vars)" credential
+#   pqc_optional_commands — optional, host or group variables: {platform: [command, ...]}.
+#                           A command that did not run (missing_cmd) makes the collection
+#                           incomplete on every platform; a command named here for the
+#                           host's platform is a note instead. Only for a feature the
+#                           device does not have (an IOS image without IPsec). The defaults
+#                           and their reasons are in ../tasks/pqc_build_opa_input.yml
+#   pqc_accepted_gaps     — optional, host or group variables: {platform: [gap, ...]}, default
+#                           none. Evidence a collector says it did not read (not_read|<kind>|
+#                           <what>, untrusted_path|<what>) makes the collection incomplete; a
+#                           gap named here (<kind>, or <kind>|<what>) is accepted and stays a
+#                           note. For example {linux: ['keystore']} for a site that knowingly
+#                           supplies no key store passwords. See ../tasks/pqc_build_opa_input.yml
+#   pqc_export_cbom       — true: also write the collected inventory as a CycloneDX 1.6
+#                           CBOM beside the report file (../tasks/pqc_export_cbom.yml),
+#                           with the policy's classification of every row
+#   pqc_platform: cbom | pqc_ansible_snapshot, pqc_import_path or pqc_import_document
+#                           (the document itself, as an AAP workflow hands it on) — evaluate an inventory
+#                           another tool produced (a CycloneDX 1.6 CBOM, or the
+#                           pqc_crypto_report of pqc.ansible's crypto_posture_snapshot
+#                           role) instead of reading the target: an additional source
+#                           beside the collectors above (../tasks/collect_pqc_import_facts.yml).
+#                           pqc_import_max_age_days (default 30): an older, undated or
+#                           future-dated document is refused
 #   pqc_system_criticality, pqc_system_id, pqc_data_lifetime_years — the
 #                           system context for the hosts assessed (per host or
 #                           group); see ansible/vars/pqc_attestations.yml.example
@@ -74,7 +135,7 @@
 # quantum-vulnerable assets scores 0% on that control class rather than a
 # negative number; the asset counts themselves are stored in metadata.
 
-- name: PQC Readiness Assessment (Linux, Windows, Cisco IOS / IOS-XE)
+- name: PQC Readiness Assessment (Linux, Windows, Cisco IOS / IOS-XE, F5 BIG-IP, PAN-OS, endpoints)
   hosts: all
   # Facts are gathered below, per platform: a network device has no setup module.
   gather_facts: false
@@ -90,6 +151,8 @@
     pqc_keystore_dirs: ["/etc", "/opt", "/srv", "/usr/local"]
     pqc_extra_nss_db_dirs: []
     pqc_ios_network_os: ["cisco.ios.ios", "ios"]
+    pqc_bigip_network_os: ["f5networks.f5_bigip.bigip", "bigip"]
+    pqc_panos_network_os: ["paloaltonetworks.panos.panos", "panos"]
     # pg_* come from the profile / site_config.yml; the store role maps them.
     _severity_by_source:
       "PQC Crypto-Agility": medium
@@ -170,6 +233,40 @@
           pqc_extra_cert_dirs, pqc_keystore_dirs and pqc_extra_nss_db_dirs must be lists of absolute
           paths made of letters, digits and . _ / @ + - only (no spaces, no wildcards).
 
+    # A command named here stops deciding completeness, so the shape is checked exactly: a string
+    # where a list belongs would be searched as text ('openssl' contains 'ss').
+    - name: Refuse a pqc_optional_commands that is not a mapping of platform to a list of commands
+      ansible.builtin.assert:
+        that:
+          - pqc_optional_commands is mapping
+          - pqc_optional_commands.keys() | map('string') | reject('in', ['linux', 'windows', 'ios', 'bigip', 'panos', 'endpoint', 'aap', 'cbom', 'pqc_ansible_snapshot']) | list | length == 0
+          - pqc_optional_commands.values() | reject('sequence') | list | length == 0
+          - pqc_optional_commands.values() | select('string') | list | length == 0
+          - pqc_optional_commands.values() | select('mapping') | list | length == 0
+          - pqc_optional_commands.values() | flatten(levels=1) | reject('string') | list | length == 0
+        fail_msg: >-
+          pqc_optional_commands must map a platform (linux, windows, ios, bigip, panos, endpoint, aap,
+          cbom, pqc_ansible_snapshot) to a list of command names, as the collector prints them in
+          missing_cmd|<command> (for example {ios: ['show crypto ikev2 proposal']}).
+      when: pqc_optional_commands is defined
+
+    # A gap named here stops deciding completeness, so the shape is checked exactly (as above).
+    - name: Refuse a pqc_accepted_gaps that is not a mapping of platform to a list of gap names
+      ansible.builtin.assert:
+        that:
+          - pqc_accepted_gaps is mapping
+          - pqc_accepted_gaps.keys() | map('string') | reject('in', ['linux', 'windows', 'ios', 'bigip', 'panos', 'endpoint', 'aap', 'cbom', 'pqc_ansible_snapshot']) | list | length == 0
+          - pqc_accepted_gaps.values() | reject('sequence') | list | length == 0
+          - pqc_accepted_gaps.values() | select('string') | list | length == 0
+          - pqc_accepted_gaps.values() | select('mapping') | list | length == 0
+          - pqc_accepted_gaps.values() | flatten(levels=1) | reject('string') | list | length == 0
+        fail_msg: >-
+          pqc_accepted_gaps must map a platform (linux, windows, ios, bigip, panos, endpoint, aap,
+          cbom, pqc_ansible_snapshot) to a list of gap names: a kind of not_read evidence, alone or
+          with what was not read, as the collector notes print it (for example
+          {linux: ['keystore', 'nss'], cbom: ['cbom|ssh_kex']}).
+      when: pqc_accepted_gaps is defined
+
     - name: Refuse key store passwords in a shape the collector cannot pass on
       ansible.builtin.assert:
         that:
@@ -209,17 +306,19 @@
         pqc_platform_resolved: >-
           {{ pqc_platform if pqc_platform is defined
              else ('ios' if (ansible_network_os | default('', true)) in pqc_ios_network_os
+             else ('bigip' if (ansible_network_os | default('', true)) in pqc_bigip_network_os
+             else ('panos' if (ansible_network_os | default('', true)) in pqc_panos_network_os
              else ('unsupported_network_os' if (ansible_network_os | default('', true)) | length > 0
-             else ('windows' if (ansible_os_family | default('')) == 'Windows' else 'linux'))) }}
+             else ('windows' if (ansible_os_family | default('')) == 'Windows' else 'linux'))))) }}
 
     - name: Refuse a platform this playbook has no collector task for
       ansible.builtin.assert:
         that:
-          - pqc_platform_resolved in ['linux', 'windows', 'ios', 'endpoint', 'aap']
+          - pqc_platform_resolved in ['linux', 'windows', 'ios', 'bigip', 'panos', 'endpoint', 'aap', 'cbom', 'pqc_ansible_snapshot']
         fail_msg: >-
           {{ inventory_hostname }}: platform '{{ pqc_platform_resolved }}'
           (ansible_network_os='{{ ansible_network_os | default('') }}'). This playbook ships
-          collector tasks for Linux, Windows and cisco.ios.ios. Another network OS is read
+          collector tasks for Linux, Windows, cisco.ios.ios, F5 BIG-IP and PAN-OS. Another network OS is read
           with its own command module (cisco.nxos.nxos_command, cisco.asa.asa_command,
           junipernetworks.junos.junos_command) and a sibling parser registered in
           aac.pqc.pqc_collector_lines; the mapper and the policy do not change. What the
@@ -240,6 +339,14 @@
       ansible.builtin.include_tasks: ../tasks/collect_pqc_ios_facts.yml
       when: pqc_platform_resolved == 'ios'
 
+    - name: Collect the cryptographic inventory (F5 BIG-IP, iControl REST GET only)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_bigip_facts.yml
+      when: pqc_platform_resolved == 'bigip'
+
+    - name: Collect the cryptographic inventory (Palo Alto PAN-OS, XML API show commands only)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_panos_facts.yml
+      when: pqc_platform_resolved == 'panos'
+
     - name: Collect the cryptographic inventory (endpoint, TLS and SSH handshakes with no login)
       ansible.builtin.include_tasks: ../tasks/collect_pqc_endpoint_facts.yml
       when: pqc_platform_resolved == 'endpoint'
@@ -247,6 +354,10 @@
     - name: Collect the cryptographic inventory (Ansible Automation Platform control plane)
       ansible.builtin.include_tasks: ../tasks/collect_pqc_aap_facts.yml
       when: pqc_platform_resolved == 'aap'
+
+    - name: Read the cryptographic inventory from a document another tool produced (CBOM, pqc.ansible snapshot)
+      ansible.builtin.include_tasks: ../tasks/collect_pqc_import_facts.yml
+      when: pqc_platform_resolved in ['cbom', 'pqc_ansible_snapshot']
 
     - name: Build PQC OPA input from collected facts and attestations
       include_tasks: ../tasks/pqc_build_opa_input.yml
@@ -264,17 +375,36 @@
           - opa_input.system_info.collector_ended | bool
           - opa_input.system_info.collector_incomplete | length == 0
         fail_msg: >-
-          The cryptographic inventory of {{ inventory_hostname }} is not complete
+          The cryptographic inventory of {{ inventory_hostname }} ({{ pqc_platform_resolved }}) is not complete
           (ran to end:ok: {{ opa_input.system_info.collector_ended | default(false) }};
           not collected: {{ opa_input.system_info.collector_incomplete | default([]) | join(', ') or 'n/a' }};
           notes: {{ opa_input.system_info.collector_notes }}; rc={{ pqc_raw.rc | default('n/a') }}).
           Refusing to evaluate or store a result built on partial evidence.
-          missing_cmd: install the command (openssl, find, ssh-keygen, sshd, ss) or make it
+          Linux: missing_cmd: install the command (openssl, find, ssh-keygen, sshd, ss) or make it
           reachable on PATH for the become user. truncated|cert: more certificates than the
           collector's cap; narrow pqc_extra_cert_dirs. sshd_t_unavailable: `sshd -T` printed
           no key exchange. tls_unprobed|<port>: the listener's key-exchange group could not
-          be read from 127.0.0.1; fix the listener or remove the port from pqc_tls_probe_ports
+          be read; fix the listener or remove the port from pqc_tls_probe_ports
           and attest it. unparsable|sshkey: the host key file could not be read.
+          not_read|authorized_keys|<file>: that user's authorized_keys file could not be read as
+          the user, timed out or is over 1 MiB (too_large), or runuser is missing; fix the cause.
+          Every platform: missing_cmd|<command> is a command that did not run, and the class it
+          reads is missing; section_error|<section> is a part of the collector or its parser that
+          failed (the notes say which). Windows: install the cmdlet or tool named; did Get-TlsCipherSuite and
+          the certificate store read run? IOS: the credential was refused the show command named
+          (parser, AAA or view): give it privilege 15 or a view with the seven show commands.
+          BIG-IP: the account could not GET the endpoint named (401/403: give it the Auditor role).
+          PAN-OS: did the API key return the running configuration?
+          Endpoint: not_read|endpoint|<port> is a listed port that was not read; make it reachable
+          from the execution environment or remove it from pqc_endpoint_tls_ports / _ssh_port.
+          AAP: did any platform endpoint accept a connection from the execution environment?
+          Only a feature the device genuinely does not have (an IOS image without IPsec) is named
+          in pqc_optional_commands: {<platform>: [<command>]}.
+          not_read|<kind>|<what> / untrusted_path: evidence the collector did not read (a key store
+          that needs a password: set pqc_keystore_passwords). A gap the site knowingly accepts is
+          named in pqc_accepted_gaps: {<platform>: [<kind> or <kind>|<what>]}.
+          Import: is the file a CycloneDX 1.6 CBOM (or a pqc_crypto_report), dated, and not
+          older than pqc_import_max_age_days?
 
     - name: Save OPA input to local file
       copy:
@@ -343,7 +473,6 @@
     - name: Extract report fields
       set_fact:
         compliance_result: "{{ opa_response.json.result }}"
-        assessment_timestamp: "{{ ansible_date_time.iso8601 }}"
         is_compliant: "{{ opa_response.json.result.compliant | bool }}"
         total_controls: "{{ opa_response.json.result.controls_evaluated | int }}"
         failed_controls: "{{ [opa_response.json.result.violation_count | int, opa_response.json.result.controls_evaluated | int] | min }}"
@@ -385,6 +514,10 @@
       delegate_to: localhost
       become: false
 
+    - name: Write the collected inventory as a CycloneDX 1.6 CBOM (optional)
+      ansible.builtin.include_tasks: ../tasks/pqc_export_cbom.yml
+      when: pqc_export_cbom | default(false) | bool
+
     - name: Display compliance summary
       debug:
         msg: |
@@ -419,7 +552,7 @@
         aac_result_compliance_pct:  "{{ compliance_score | float }}"
         # the policy's own verdict; the role can only lower it (failed control, active violation)
         aac_result_compliant:       "{{ is_compliant | bool }}"
-        aac_result_metadata: "{{ {'hostname': inventory_hostname, 'distribution': ansible_distribution, 'distribution_version': ansible_distribution_version, 'assessment_time': assessment_timestamp, 'is_compliant': is_compliant, 'framework': framework, 'benchmark': pqc_policy_label, 'benchmark_version': compliance_result.version | default(''), 'profile': compliance_result.profile | default('general'), 'controls_evaluated': total_controls | int, 'violation_entries': pqc_violations | length, 'inventory_assets_total': compliance_result.inventory_assets_total | default(0), 'inventory_assets_pqc': compliance_result.inventory_assets_pqc | default(0), 'inventory_assets_quantum_vulnerable': compliance_result.inventory_assets_quantum_vulnerable | default(0), 'openssl_version': opa_input.system_info.openssl_version, 'mlkem_available': opa_input.system_info.mlkem_available, 'crypto_policy': opa_input.system_info.crypto_policy, 'fips_enabled': opa_input.system_info.fips_enabled, 'collector_notes': opa_input.system_info.collector_notes, 'attested_by': opa_input.system_info.attested_by, 'evaluation_endpoint': (opa_framework_path[framework] | default(framework)) ~ '/main/compliance_report'} }}"
+        aac_result_metadata: "{{ {'hostname': inventory_hostname, 'platform': pqc_platform_resolved, 'distribution': ansible_distribution | default(''), 'distribution_version': ansible_distribution_version | default(''), 'assessment_time': assessment_timestamp, 'is_compliant': is_compliant, 'framework': framework, 'benchmark': pqc_policy_label, 'benchmark_version': compliance_result.version | default(''), 'profile': compliance_result.profile | default('not stated'), 'controls_evaluated': total_controls | int, 'violation_entries': pqc_violations | length, 'inventory_assets_total': compliance_result.inventory_assets_total | default(0), 'inventory_assets_pqc': compliance_result.inventory_assets_pqc | default(0), 'inventory_assets_quantum_vulnerable': compliance_result.inventory_assets_quantum_vulnerable | default(0), 'openssl_version': opa_input.system_info.openssl_version, 'mlkem_available': opa_input.system_info.mlkem_available, 'crypto_policy': opa_input.system_info.crypto_policy, 'fips_enabled': opa_input.system_info.fips_enabled, 'collector_notes': opa_input.system_info.collector_notes, 'collector_info': opa_input.system_info.collector_info, 'tls_1_3_measured': opa_input.system_info.tls_1_3_measured, 'attested_by': opa_input.system_info.attested_by, 'evaluation_endpoint': (opa_framework_path[framework] | default(framework)) ~ '/main/compliance_report'} }}"
         aac_result_opa_server: "{{ opa_server_url }}"
         aac_result_require_policy_sha: true
         aac_caa_enabled: true

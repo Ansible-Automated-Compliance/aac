@@ -1,15 +1,12 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: none specific — unreviewed for 320 days.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_network_config
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
-Gathers comprehensive network and kernel parameter configuration for CIS RHEL 9 compliance validation.
+> **Not re-verified (2026-12-15):** the run time under "Performance Considerations" and the values in "Example Output" come from a live host and were not repeated (the layout of the output and the parameter count were matched to the role); "Security Checks Performed" and "Remediation Examples" describe kernel networking behaviour and attacks, not this role. Everything else was checked against the role on that date.
+
+Gathers comprehensive network and kernel parameter configuration for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection.
 
 ## Description
 
@@ -27,7 +24,8 @@ This role performs extensive network security configuration analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges
 
 ## Role Variables
@@ -55,12 +53,17 @@ expected_sysctl_parameters:
   net.ipv4.tcp_syncookies:
     value: 1
     description: "Enable SYN flood protection"
-  # ... (28 total parameters)
+  # ... (23 parameters in total; see defaults/main.yml)
 
-# IPv6 configuration
+# IPv6 configuration: set true when IPv6 is meant to be disabled. With false,
+# ipv6.compliant is always true; with true, it is true only when IPv6 is off.
 ipv6_disabled: false
 
-# Wireless interfaces (should not exist on servers)
+# Network interfaces to check (defined, not read by the tasks)
+network_interfaces_to_check: []
+
+# Wireless interfaces (should not exist on servers). Defined, not read by the
+# tasks: the wireless check matches interface names starting wlan, wlp or wifi.
 wireless_interface_prefixes:
   - wlan
   - wlp
@@ -78,7 +81,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_network_config
+    - aac.host_facts.gather_network_config
 
 - name: Display network configuration issues
   hosts: rhel9_servers
@@ -115,7 +118,7 @@ host_network_facts:
       - net.ipv4.ip_forward
       - net.ipv4.conf.all.send_redirects
       - net.ipv4.conf.all.accept_redirects
-      # ... (28 total)
+      # ... (23 total)
     analysis:
       - parameter: net.ipv4.ip_forward
         expected_value: "0"
@@ -129,13 +132,14 @@ host_network_facts:
         description: "Disable sending ICMP redirects"
         compliant: false
         severity: high
-    compliant_count: 26
+    compliant_count: 21
     non_compliant_count: 2
     all_compliant: false
     non_compliant_params:
       - parameter: net.ipv4.conf.all.send_redirects
-        current_value: "1"
+        current_value: "1"            # "not set" when sysctl -a does not report the parameter
         expected_value: "0"
+        # ... same keys as an analysis entry
 
   ip_forwarding:
     ipv4_forwarding: 0
@@ -145,7 +149,7 @@ host_network_facts:
     fully_compliant: true
 
   ipv6:
-    status: enabled
+    status: enabled                   # enabled | disabled | disabled_kernel (ipv6.disable=1 on the kernel command line)
     disabled: false
     address_count: 3
     compliant: true
@@ -191,7 +195,7 @@ host_network_facts:
     enabled: true
 
   firewall:
-    type: firewalld
+    type: firewalld                   # first active of firewalld, iptables, nftables; otherwise none
     active: true
     compliant: true
 
@@ -207,7 +211,7 @@ host_network_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the earlier edition of the benchmark the role was written against. The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where network configuration and the host-based firewall are sections 3 and 4 (`policies/benchmarks/cis/rhel_9/network_validation.rego`).
 
 **Section 3.1.x - Network Parameters (Host Only) (2 controls):**
 - **3.1.1**: the current and expected value of net.ipv4.ip_forward and net.ipv6.conf.all.forwarding
@@ -226,10 +230,10 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 
 **Section 3.3.x - IPv6 (3 controls):**
 - **3.3.1**: whether IPv6 is disabled on the host, and the IPv6 addresses present on each interface
-- **3.3.2**: interfaces whose names match wireless_interface_prefixes (informational)
+- **3.3.2**: interfaces whose names start with wlan, wlp or wifi (informational)
 - **3.3.3**: the current and expected value of net.ipv6.conf.all.forwarding
 
-**Additional Network Security (~6 controls):**
+**Additional Network Security (6 further items, not numbered controls):**
 - Persistent sysctl configuration validation
 - Network interface inventory
 - Routing table analysis
@@ -237,7 +241,7 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - Firewall presence check
 - Wireless interface detection
 
-**Total: ~20 controls**
+**Total: 14 numbered controls** (2 + 9 + 3), plus the six further items
 
 ## Security Checks Performed
 
@@ -560,8 +564,8 @@ ok: [server1] => {
         "Network Configuration Facts",
         "==========================================",
         "Sysctl Parameters:",
-        "  Total Checked: 28",
-        "  Compliant: 26",
+        "  Total Checked: 23",
+        "  Compliant: 21",
         "  Non-Compliant: 2",
         "",
         "IP Forwarding:",

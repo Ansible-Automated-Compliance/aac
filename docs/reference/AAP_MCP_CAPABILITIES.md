@@ -1,21 +1,27 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx1, AAP-2.5/2.6x1, OLD-AAC-VERx1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # AAP MCP Server Capabilities
 
 **Product:** Ansible Automated Compliance (AAC)
 **Component:** AAP MCP Server
-**Version:** 1.0
-**Endpoint:** `http://AAP_HOST:8004/sse`
+**Version:** 1.1
+**Last reviewed:** 2026-12-15
+**Endpoint:** `http://<mcp-host>:8004/mcp` (streamable HTTP; `/sse` returns 404)
+
+> [!NOTE]
+> **Not re-verified (2026-12-15):** the per-category rows of the two capability tables below — each tool is generated at start-up from the AAP Controller OpenAPI document mounted into the container (`/app/aap-controller-api.json`), which is not in this repository, so the exact tool list depends on the controller version it was taken from. The rules that decide which operations become tools, the blocked operations, the policy check and the endpoint were checked against `services/mcp-server/server_opa.py` and `ansible/roles/aac_mcp_server/`. Everything else was checked against the tree on that date.
 
 ---
 
 ## Overview
 
-The AAP MCP server exposes Ansible Automation Platform through the Model Context Protocol (MCP), giving Claude Code direct read and write access to AAP. Everything the AAP web UI can do is available through MCP tools — with the exception of editing existing resources.
+The AAP MCP server (`services/mcp-server/server_opa.py`, deployed by the `aac_mcp_server` role) exposes the Ansible Automation Platform Controller API through the Model Context Protocol (MCP), giving an MCP client such as Claude Code governed read and write access to AAP.
+
+Three layers decide what an agent can do:
+
+1. **Tool list.** Tools are generated from the Controller OpenAPI document. Only `GET` and `POST` operations become tools (`PUT`, `PATCH` and `DELETE` are never offered), and a fixed list of privileged `POST` operations is removed (see *What Is NOT Available*).
+2. **Policy check on every call.** Each tool call is sent to OPA (`/v1/data/ai_governance/mcp/response`, policy in `policies/governance/mcp/`) with the tool name, its arguments and the agent identity. A deny, a timeout or an unreachable OPA refuses the call. There is no setting that turns this off.
+3. **Decision log.** Every verdict, allow or deny, is written append-only to `ai_action_log` in the compliance database when `aac_mcp_decision_log_dsn` is set; with `aac_mcp_decision_log_required: true` a call that cannot be logged is refused.
+
+The tables below list what the Controller API offers through `GET` and `POST`; whether a given call is allowed is decided by the policy at call time.
 
 ---
 
@@ -31,7 +37,7 @@ The AAP MCP server exposes Ansible Automation Platform through the Model Context
 | **Hosts** | List, read, get ansible_facts, get groups, get job history |
 | **Groups** | List, read, get children groups and member hosts |
 | **Projects** | List, read, get available playbooks, get schedules |
-| **Credentials** | List, read, get owners and input sources |
+| **Credentials** | List, read, get owners and input sources (secret values are never returned by the Controller API) |
 | **Execution Environments** | List, read, get associated job templates |
 | **Schedules** | List, read, get jobs run from a schedule |
 | **Organizations / Teams / Users** | List, read, get role assignments and permissions |
@@ -49,7 +55,7 @@ The AAP MCP server exposes Ansible Automation Platform through the Model Context
 
 | Category | What You Can Do |
 |----------|----------------|
-| **Launch Jobs** | Launch any job template (with extra vars and survey answers), relaunch, cancel, create schedules from jobs |
+| **Launch Jobs** | Launch a job template (with extra vars and survey answers), relaunch, create schedules from jobs |
 | **Launch Workflows** | Launch workflow job templates, relaunch, approve or deny workflow approval nodes |
 | **Ad-hoc Commands** | Run ad-hoc Ansible modules on inventory hosts, cancel, relaunch |
 | **Sync Operations** | Trigger project sync (git pull), trigger inventory source sync |
@@ -57,9 +63,7 @@ The AAP MCP server exposes Ansible Automation Platform through the Model Context
 | **Create Workflow Templates** | Create workflow templates, add nodes, link nodes (success/failure/always), copy workflows |
 | **Create Inventories & Hosts** | Create inventories, add hosts and groups, bulk-create or bulk-delete hosts |
 | **Create Projects** | Create SCM-backed projects (GitHub, GitLab, etc.) |
-| **Create Credentials** | Create credentials of any type (SSH, vault, AWS, etc.), create custom credential types |
 | **Create Schedules** | Create recurring schedules for templates, workflows, projects, and inventory sources |
-| **Manage Orgs / Teams / Users** | Create organizations, teams, and users; assign roles; add users to teams |
 | **Create Instance Groups** | Create instance groups, add execution nodes |
 | **Create Notifications** | Create notification templates (email, Slack, webhook, PagerDuty), send test notifications |
 | **Bulk Operations** | Bulk-create hosts, bulk-delete hosts, bulk-launch multiple jobs simultaneously |
@@ -71,11 +75,18 @@ The AAP MCP server exposes Ansible Automation Platform through the Model Context
 
 | Limitation | Workaround |
 |-----------|-----------|
-| Cannot edit existing resources (no update/patch) | Delete and recreate, or use the AAP UI |
-| No direct SSH / shell access to managed hosts | Use ad-hoc commands via MCP |
+| Cannot edit existing resources (`PUT` and `PATCH` are not offered) | Use the AAP UI, the API or configuration as code |
+| Cannot delete resources (`DELETE` is not offered) | Use the AAP UI or the API |
+| Cannot create or change credentials, or test them | Use the AAP UI or configuration as code |
+| Cannot create or change users, organizations, organization admins or teams | Use the AAP UI or configuration as code |
+| Cannot create or change execution environments | Use the AAP UI or configuration as code |
+| Cannot change system settings or post to the `config` endpoint | Use the AAP UI |
+| Cannot cancel a job or a workflow job | Use the AAP UI |
+| No direct SSH / shell access to managed hosts | Use ad-hoc commands via MCP, where the policy allows them |
 | No direct PostgreSQL queries | Use AAC playbooks that query the database |
 | No file system access on the AAP controller | Use AAP job templates to write files |
-| Cannot delete most resources | Use the AAP UI or API directly |
+
+The blocked operations are the `BLOCKED_OPERATIONS` list in `services/mcp-server/server_opa.py`.
 
 ---
 
@@ -107,10 +118,12 @@ The AAP MCP server exposes Ansible Automation Platform through the Model Context
 
 ## Authentication
 
-All MCP tool calls are authenticated via a Bearer token passed in the MCP server's SSE connection header. The token maps to an AAP application token scoped to the `admin` user with `write` scope.
+All MCP tool calls are authenticated with a Bearer token passed in the `Authorization` header of the MCP connection. The server validates it against the AAP gateway as a gateway token or JWT, so the caller acts with the permissions of the AAP user the token belongs to. Use a token for a user with only the roles the agent needs.
 
-The current token is stored in `~/.claude.json` under the project's `mcpServers.aap.headers.Authorization` field.
+The server's own token is kept in `mcp.env` in the server's application directory on the MCP host (written by the role, never placed on the command line) and is rotated by `ansible/playbooks/rotate_mcp_token.yml`. An MCP client keeps its token in its own configuration (for Claude Code, the `headers.Authorization` field of the server entry).
+
+One deployed server serves one agent identity (`aac_mcp_agent_id`); that identity is what the policy sees as `input.agent` and what the decision log records.
 
 ---
 
-*Generated: 2026-03-18 | AAC v2.3.1 | AAP 2.6*
+*Generated: 2026-03-18 (AAC v2.3.1, AAP 2.6). Revised 2026-12-15 against AAC 2.8.0; AAP 2.6 and later are supported, 2.7 is the reference.*

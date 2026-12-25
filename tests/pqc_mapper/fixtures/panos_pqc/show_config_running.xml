@@ -1,0 +1,29 @@
+<!-- FIXTURE WRITTEN FROM PALO ALTO NETWORKS DOCUMENTATION (pan-os-codegen object specifications, PAN-OS 11.1 CLI Quick Start, Quantum Security administration guide) - NOT CAPTURED FROM A DEVICE. Synthetic names; no addresses; the secrets are placeholders. The IKEv2 pq-ppk, pq-kem and ake element names and the spelling of a KEM in an ake round are NOT confirmed by vendor documentation. -->
+<response status="success"><result><config version="11.2.0">
+<shared>
+ <certificate><entry name="mgmt-cert"><algorithm>EC</algorithm><not-valid-after>Dec  7 12:00:00 2027 GMT</not-valid-after><common-name>fixture-ec.example.net</common-name>
+  <public-key>-----BEGIN CERTIFICATE-----
+MIIB1DCCAVqgAwIBAgIUR/hrr59pWYNWnfB0BM23eO7D1uswCgYIKoZIzj0EAwMw
+ITEfMB0GA1UEAwwWZml4dHVyZS1lYy5leGFtcGxlLm5ldDAeFw0yNjEyMDcyMDQw
+NDFaFw0yNzEyMDcyMDQwNDFaMCExHzAdBgNVBAMMFmZpeHR1cmUtZWMuZXhhbXBs
+ZS5uZXQwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAARXbKhSNRqbb680vJHH6Xp1r795
+LI8b6vT7JvBn/QJfpA0Q8qSsGFXUUSQrX3qPkXbNhJmwl3re0+GEtbWV2WYTUjRC
+TJQ4vp+CsGA+0TtmJW4/8Swt00ZHUIu9d3z3tyujUzBRMB0GA1UdDgQWBBQDWF+C
+Ymp0VFF1hMeeXWqXJVUGHjAfBgNVHSMEGDAWgBQDWF+CYmp0VFF1hMeeXWqXJVUG
+HjAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMDA2gAMGUCMCw6H4/Vx9psNaAL
+DrNpufkJhUvG2vE2Kg3GP4Xq/MPO2D7JTX6vgIFE0+InHzvNvgIxAJjMCESPX4X0
+YsZbJOohfMeGR0Sr9pssmjCWRMibHYG1FO5qKmphs69YVsRdiYg3lQ==
+-----END CERTIFICATE-----</public-key><private-key>-AQ==PLACEHOLDER-NOT-A-KEY</private-key></entry></certificate>
+ <ssl-tls-service-profile><entry name="mgmt-tls"><certificate>mgmt-cert</certificate><protocol-settings><min-version>tls1-2</min-version><max-version>tls1-3</max-version><keyxchg-algo-rsa>no</keyxchg-algo-rsa><keyxchg-algo-dhe>no</keyxchg-algo-dhe><keyxchg-algo-ecdhe>yes</keyxchg-algo-ecdhe><enc-algo-3des>no</enc-algo-3des><enc-algo-rc4>no</enc-algo-rc4><enc-algo-aes-128-cbc>no</enc-algo-aes-128-cbc><enc-algo-aes-256-cbc>no</enc-algo-aes-256-cbc><enc-algo-aes-128-gcm>no</enc-algo-aes-128-gcm><enc-algo-aes-256-gcm>yes</enc-algo-aes-256-gcm><auth-algo-sha1>no</auth-algo-sha1><auth-algo-sha256>no</auth-algo-sha256><auth-algo-sha384>yes</auth-algo-sha384></protocol-settings></entry></ssl-tls-service-profile></shared>
+<devices><entry name="localhost.localdomain">
+<deviceconfig><system><hostname>fw-fixture</hostname><ssl-tls-service-profile>mgmt-tls</ssl-tls-service-profile>
+ <ssh><profiles><mgmt-profiles><server-profiles><entry name="mgmt-ssh"><ciphers><member>aes256-ctr</member><member>aes256-gcm</member></ciphers><kex><member>ecdh-sha2-nistp384</member></kex><mac><member>hmac-sha2-512</member></mac><default-hostkey><key-type><ECDSA>384</ECDSA></key-type></default-hostkey></entry></server-profiles></mgmt-profiles></profiles><mgmt><server-profile>mgmt-ssh</server-profile></mgmt></ssh></system></deviceconfig>
+<network><ike>
+ <crypto-profiles><ike-crypto-profiles><entry name="ike-pq"><encryption><member>aes-256-gcm</member></encryption><hash><member>sha384</member></hash><dh-group><member>group20</member></dh-group><ake><ake-1><member>ml-kem-1024</member></ake-1></ake></entry></ike-crypto-profiles>
+ <ipsec-crypto-profiles><entry name="ipsec-pq"><esp><encryption><member>aes-256-gcm</member></encryption><authentication><member>none</member></authentication></esp><dh-group>group20</dh-group><ake><ake-1>ml-kem-1024</ake-1></ake></entry></ipsec-crypto-profiles></crypto-profiles>
+ <gateway><entry name="gw-dc"><authentication><certificate><local-certificate><name>mgmt-cert</name></local-certificate></certificate></authentication>
+  <protocol><version>ikev2</version><ikev2><ike-crypto-profile>ike-pq</ike-crypto-profile><pq-ppk><enabled>yes</enabled><negotiation-mode>mandatory</negotiation-mode><keys><entry name="ppk-1"><secret>-AQ==PLACEHOLDER-NOT-A-KEY</secret><enabled>yes</enabled></entry></keys></pq-ppk><pq-kem><enable>yes</enable><block-vulnerable-cipher>yes</block-vulnerable-cipher></pq-kem></ikev2></protocol><peer-address><ip>192.0.2.60</ip></peer-address></entry></gateway></ike></network>
+<vsys><entry name="vsys1">
+ <profiles><decryption><entry name="decrypt-strict"><ssl-protocol-settings><min-version>tls1-2</min-version><max-version>tls1-3</max-version><keyxchg-algo-rsa>no</keyxchg-algo-rsa><keyxchg-algo-dhe>no</keyxchg-algo-dhe><keyxchg-algo-ecdhe>yes</keyxchg-algo-ecdhe><enc-algo-3des>no</enc-algo-3des><enc-algo-rc4>no</enc-algo-rc4><enc-algo-aes-128-cbc>no</enc-algo-aes-128-cbc><enc-algo-aes-256-cbc>no</enc-algo-aes-256-cbc><enc-algo-aes-128-gcm>no</enc-algo-aes-128-gcm><enc-algo-aes-256-gcm>yes</enc-algo-aes-256-gcm><auth-algo-sha1>no</auth-algo-sha1><auth-algo-sha256>no</auth-algo-sha256><auth-algo-sha384>yes</auth-algo-sha384><enc-algo-chacha20-poly1305>no</enc-algo-chacha20-poly1305><auth-algo-md5>no</auth-algo-md5></ssl-protocol-settings></entry></decryption></profiles></entry></vsys>
+</entry></devices>
+</config></result></response>

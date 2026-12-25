@@ -1,14 +1,9 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab, AAP 2.7). Findings to check: RETIRED-HOSTx3, SPLIT-PORTSx3.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Digital Sovereignty Controls Reference
 
-**70 controls across 7 domains**
-**OPA Container:** `opa-compliance` (port 8182)
-**Policy path:** `digital_sovereignty/`
+**142 control ids across 11 domains** (counted from the Rego at the pinned `policies/` commit; the per-control list is in [DIGITAL_SOVEREIGNTY.md](DIGITAL_SOVEREIGNTY.md))
+**OPA Service:** `opa-compliance` (framework key `digital_sovereignty`)
+**Policy path:** `policies/frameworks/sovereignty/digital_sovereignty/`
+**Last reviewed:** 2026-12-15
 
 ---
 
@@ -17,14 +12,16 @@
 Each control follows the same pattern:
 1. **Ansible** collects facts from the target system/cloud environment
 2. **OPA** evaluates the facts against Rego policy rules
-3. Violations are returned with `control_id`, `severity`, and `message`
+3. Violations are returned with `domain`, `control`, `severity`, `description`, and `remediation`
 
-Input data is passed as a JSON object to the OPA REST API:
+Input data is passed as a JSON object to the OPA REST API (`<opa-compliance-url>` is the compliance OPA service for your site, `opa_compliance_url`):
 ```bash
-POST http://AAP_HOST:8182/v1/data/digital_sovereignty/main/report
+POST <opa-compliance-url>/v1/data/digital_sovereignty/main/compliance_report
 Content-Type: application/json
 { "input": { ... } }
 ```
+
+A field that is absent or of the wrong type is reported as evidence missing and the control fails; it is never read as a pass.
 
 ---
 
@@ -73,6 +70,8 @@ Content-Type: application/json
 | `network_infrastructure` | `object` | `dns_provider.location_country`, `cdn.provider_hq_country`, `cdn.content_cached_in_approved_regions` |
 | `concentration_limits` | `object` | `max_single_provider_pct`, `max_foreign_provider_pct` |
 | `exit_strategy` | `object` | `documented`, `portability_tested`, `estimated_migration_days`, `data_portability_format_open` |
+| `surveillance_law_response` | `object` | `procedure_documented`, `legal_counsel_on_retainer`, `notification_to_data_owner_required`, `challenge_mechanism_available`, `cloud_act_specific_procedure`, `fisa_702_specific_procedure` |
+| `vendor_lock_in_assessment` | `object` | `conducted`, `exit_cost_acceptable`, `cost_reduction_plan_documented`, `proprietary_api_dependencies[]` (`service_id`, `mitigation_documented`) |
 
 **CSP access needed:** Provider account metadata, billing/usage breakdown by provider, hardware inventory system.
 
@@ -84,7 +83,7 @@ Content-Type: application/json
 |-------|------|-------------|
 | `sbom` | `object` | `maintained`, `format` (`spdx`/`cyclonedx`), `last_updated`, `coverage_pct`, `includes_transitive_dependencies` |
 | `software_components` | `[object]` | `vendor_country`, `source_available`, `audited`, `forced_update_mechanism`, `telemetry_to_vendor`, `telemetry_can_be_disabled`, `license_type`, `license_reviewed` |
-| `update_mechanisms` | `[object]` | `update_type` (`manual`/`automatic`), `requires_approval_before_update`, `update_source_in_jurisdiction` |
+| `update_mechanisms` | `[object]` | `update_type` (`manual`/`automatic`/`vendor_pushed`), `requires_approval_before_update`, `update_source_in_jurisdiction` |
 | `software_provenance` | `object` | `signing.all_artifacts_signed`, `signing.key_in_approved_jurisdiction`, `verification.integrity_checked_on_deploy`, `verification.hash_validation` |
 | `dependency_management` | `object` | `private_registry_used`, `registry_in_approved_jurisdiction`, `dependency_pinning_enforced`, `vulnerability_scanning.enabled`, `vulnerability_scanning.last_scan_date` |
 | `code_repositories` | `[object]` | `location_country`, `hosting_provider_jurisdiction`, `access_controls_adequate` |
@@ -133,8 +132,52 @@ Content-Type: application/json
 | `ml_models` | `[object]` | `origin`, `origin_country`, `audited_for_backdoors`, `model_weights_location_country`, `inference_in_jurisdiction` |
 | `ai_governance` | `object` | `policy_documented`, `approved_ai_services_list`, `shadow_ai_controls`, `data_handling_procedures`, `human_oversight_for_decisions` |
 | `ai_output_controls` | `object` | `outputs_reviewed_before_action`, `output_logging_enabled`, `output_jurisdiction` |
+| `ai_bias_fairness` | `object` | `bias_audit_policy_documented`, `audit_frequency_days`, `last_audit_date`, `audit_findings_documented`, `remediation_process_documented` |
+| `ai_fairness_controls` | `object` | `fairness_metrics_defined`, `fairness_thresholds_enforced`, `disparate_impact_tested`, `remediation_applied_when_breached`, `fairness_monitoring_ongoing` |
 
 **CSP access needed:** AI/ML service configs (SageMaker, Azure ML, Vertex AI), API gateway logs for AI calls, model registry metadata.
+
+---
+
+### Breach Notification Sovereignty
+**Required input fields:**
+| Field | Type | Description |
+|-------|------|-------------|
+| `breach_notification` | `object` | `policy_documented`, `procedure_tested_date`, `procedure_test_frequency_days`, `supervisory_authority_contact_in_jurisdiction`, `notification_timeline_hours`, `early_warning_timeline_hours`, `notification_channel_in_jurisdiction`, `notification_vendor_hq_country`, `data_processor_notification_procedure`, `breach_register_maintained`, `forensic_evidence_jurisdiction`, `breach_comms_encrypted`, `law_enforcement_disclosure_controlled` |
+| `approved_jurisdictions` | `[string]` | ISO country codes |
+
+**Source:** incident-response and GRC records.
+
+---
+
+### Geopolitical Event Triggers
+**Required input fields:**
+| Field | Type | Description |
+|-------|------|-------------|
+| `geopolitical_risk` | `object` | `risk_register_maintained`, `last_risk_review_date`, `review_frequency_days`, `designated_sovereign_risk_owner`, `geopolitical_event_triggers[]` (`trigger_id`, `event_type`, `response_procedure_documented`, `escalation_path_defined`, `activation_criteria_defined`), `country_exit_procedures[]` (`country`, `data_egress_procedure_documented`, `infrastructure_withdrawal_plan`, `personnel_relocation_plan`), `supply_chain_geopolitical_assessment`, `regulatory_change_monitoring` |
+
+**Source:** risk register and GRC records.
+
+---
+
+### DORA — Digital Operational Resilience
+**Required input fields:**
+| Field | Type | Description |
+|-------|------|-------------|
+| `dora` | `object` | ICT risk framework (`ict_risk_management_framework_documented`, `ict_risk_framework_reviewed_date`, `ict_risk_framework_review_frequency_days`), asset register (`ict_asset_register_maintained`, `ict_asset_register_reviewed_date`, `ict_asset_register_review_frequency_days`), `rto_defined`, `rpo_defined`, business continuity (`business_continuity_plan_documented`, `business_continuity_tested_date`, `business_continuity_test_frequency_days`), incidents (`major_incident_classification_defined`, `initial_notification_timeline_hours`, `intermediate_report_timeline_hours`), testing (`digital_resilience_testing_conducted`, `digital_resilience_test_date`, `tlpt_required`, `tlpt_conducted`, `tlpt_date`), providers (`critical_ict_providers_register_maintained`, `critical_ict_providers[]` with `pct_critical_functions`, `exit_strategy_documented`, `contractual_requirements_met`), `concentration_risk_threshold_pct` |
+
+**Source:** GRC, business-continuity and third-party-risk records.
+
+---
+
+### Cyber Resilience
+**Required input fields:**
+| Field | Type | Description |
+|-------|------|-------------|
+| `cyber_resilience` | `object` | `redundancy`, `backup_and_recovery`, `adversarial_testing`, `incident_response`, `threat_intelligence`, `supply_chain_resilience`, `metrics`, `governance`; the full schema is in the header of `cyber_resilience_sovereignty.rego` |
+| `approved_jurisdictions` | `[string]` | ISO country codes |
+
+**Source:** backup platform, incident-response and test records.
 
 ---
 
@@ -144,7 +187,7 @@ Content-Type: application/json
 |----------|---------|-----------------|
 | `critical` | Immediate sovereignty breach — data or keys outside jurisdiction, no mitigations | Forces `NON_SOVEREIGN` regardless of score |
 | `high` | Significant risk — controls missing but not yet a confirmed breach | Prevents `SOVEREIGN`; may prevent `HIGH_ASSURANCE` |
-| `medium` | Documentation or procedural gaps | Reduces score; does not block top levels |
+| `medium` | Documentation or procedural gaps | Counted in the violation summary. The score is the share of passing domains, and `SOVEREIGN` needs every domain to pass |
 
 ---
 
@@ -155,31 +198,31 @@ Content-Type: application/json
 | DR-002 | Sovereign data in public S3/Blob | Move to on-prem or sovereign cloud tier |
 | CS-002 | HYOK not enabled for sovereign workloads | Configure HYOK in your KMS (Thales, AWS XKS, Azure mHSM) |
 | CS-008 | Key escrow with foreign vendor | Remove escrow or ensure escrow provider is in-jurisdiction |
-| IS-002 | Unmitigated CLOUD Act exposure | Enable `encryption_before_upload: true` or use sovereign cloud |
+| IS-001 | Unmitigated CLOUD Act exposure | Enable `encryption_before_upload: true` or use sovereign cloud |
 | IS-009 | Exit strategy not tested | Run data portability drill, update `portability_tested: true` |
-| SS-004 | Automatic OS/package updates enabled | Require approval before updates (`requires_approval_before_update: true`) |
+| SS-005 | Automatic OS/package updates enabled | Require approval before updates (`requires_approval_before_update: true`) |
 | SS-007 | Artifacts not signed | Implement sigstore/cosign or GPG signing in CI pipeline |
 | OS-003 | Privileged user with foreign government connection | Review access, revoke if required |
 | NS-001 | Using 8.8.8.8 or 1.1.1.1 for DNS | Deploy in-jurisdiction recursive resolver |
 | AI-001 | Regulated data sent to ChatGPT/Gemini/Claude (SaaS) | Route through self-hosted or sovereign-cloud AI only |
-| AI-005 | ML training in foreign cloud | Use in-jurisdiction GPU infrastructure or federated learning |
+| AI-004 | ML training in foreign cloud | Use in-jurisdiction GPU infrastructure or federated learning |
 
 ---
 
 ## Example Assessment Commands
 
 ```bash
-# Full assessment (all 7 domains)
-curl -X POST http://AAP_HOST:8182/v1/data/digital_sovereignty/main/report \
+# Full assessment (all 11 domains); <opa-compliance-url> is the compliance OPA service for your site
+curl -X POST <opa-compliance-url>/v1/data/digital_sovereignty/main/compliance_report \
   -H 'Content-Type: application/json' \
   -d @examples/digital_sovereignty/compliant.json | jq '.result.sovereignty_level'
 
 # Single domain check
-curl -X POST http://AAP_HOST:8182/v1/data/digital_sovereignty/ai_sovereignty/report \
+curl -X POST <opa-compliance-url>/v1/data/digital_sovereignty/ai_sovereignty/report \
   -H 'Content-Type: application/json' \
   -d @examples/digital_sovereignty/compliant.json | jq '.result'
 
 # Via AAP workflow (recommended)
-# Resources → Templates → AAC - Digital Sovereignty Workflow
+# Templates → AAC - Digital Sovereignty Workflow (created by ansible/playbooks/seed_digital_sovereignty_workflow.yml)
 # Survey: select domains → provide input file path → Launch
 ```

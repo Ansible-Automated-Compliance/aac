@@ -1,15 +1,12 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_file_permissions
 
 **Authors:** Tim Coulter & Claude
 **Date:** October 15, 2025
+**Last reviewed:** 2026-12-15
 
-Gathers comprehensive system file permission information for CIS RHEL 9 compliance validation.
+> **Not re-verified (2026-12-15):** the run time under "Performance Considerations" and the values in "Example Output" come from a live host and were not repeated (the layout of the output and the file count were matched to the role); "Remediation Examples" and "Advanced SUID/SGID Analysis" describe a RHEL 9 host, not this role. Everything else was checked against the role on that date.
+
+Gathers comprehensive system file permission information for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection.
 
 ## Description
 
@@ -25,7 +22,8 @@ This role performs extensive file permission security analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges
 
 ## Role Variables
@@ -33,14 +31,14 @@ This role performs extensive file permission security analysis including:
 Available variables with defaults (see `defaults/main.yml`):
 
 ```yaml
-# Critical system files and their expected permissions
+# Critical system files and their expected permissions (17 entries; four shown)
 critical_file_permissions:
   /etc/passwd:
     mode: "0644"
     owner: root
     group: root
   /etc/shadow:
-    mode: "0000"  # Accepts 0000, 0400, 0600
+    mode: "0000"  # the reported mode must equal the expected mode
     owner: root
     group: root
   /etc/group:
@@ -51,14 +49,23 @@ critical_file_permissions:
     mode: "0000"
     owner: root
     group: root
+  # ... also /etc/passwd-, /etc/group-, /etc/shadow-, /etc/gshadow-,
+  # /etc/security/opasswd, /etc/shells, /etc/crontab, /etc/cron.hourly,
+  # /etc/cron.daily, /etc/cron.weekly, /etc/cron.monthly, /etc/cron.d,
+  # /etc/ssh/sshd_config
 
-# Known legitimate SUID binaries
+# Known legitimate SUID binaries (15 entries; five shown)
 known_suid_binaries:
   - /usr/bin/sudo
   - /usr/bin/su
   - /usr/bin/passwd
   - /usr/bin/mount
   - /usr/bin/umount
+  # ... see defaults/main.yml
+
+# Directories to search (defined, not read by the tasks: the searches cover
+# every local filesystem reported by `df --local`)
+search_paths: [/usr/bin, /usr/sbin, /usr/local/bin, /usr/local/sbin, /bin, /sbin]
 
 # Search result limits
 max_suid_sgid_results: 100
@@ -78,7 +85,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_file_permissions
+    - aac.host_facts.gather_file_permissions
 
 - name: Display permission issues
   hosts: rhel9_servers
@@ -130,10 +137,12 @@ host_file_permissions_facts:
         fully_compliant: true
       - file: /etc/shadow
         exists: true
-        actual_mode: "0400"
+        actual_mode: "0000"
         expected_mode: "0000"
-        mode_compliant: true  # 0400 acceptable for shadow files
+        mode_compliant: true
         fully_compliant: true
+      # a file that does not exist: file, exists: false, fully_compliant: false
+      # (true for /etc/security/opasswd, which may legitimately be absent)
     all_compliant: true
     non_compliant_count: 0
 
@@ -208,7 +217,7 @@ host_file_permissions_facts:
         fully_compliant: true
     all_compliant: true
 
-  unusual_etc_permissions:
+  unusual_etc_permissions:            # files under /etc whose mode is not 644, 755, 600, 400 or 640 (first 50)
     files:
       - /etc/some_app/config.dat
     count: 1
@@ -226,7 +235,7 @@ host_file_permissions_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the earlier edition of the benchmark the role was written against (system file permissions as section 6.1). The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where system file permissions are section 7.1 (`policies/benchmarks/cis/rhel_9/file_permissions_validation.rego`).
 
 **Section 6.1.x - Audit System File Permissions (14 controls):**
 - **6.1.1**: owner, group and mode of each file in critical_file_permissions, compared with the expected values in the role defaults
@@ -244,23 +253,25 @@ This role gathers facts for the following CIS RHEL 9 Benchmark controls:
 - **6.1.13**: regular files with the setuid bit set (find -perm -4000) on every local filesystem, capped at max_suid_sgid_results
 - **6.1.14**: regular files with the setgid bit set (find -perm -2000) on every local filesystem, capped at max_suid_sgid_results
 
-**Total: ~14 controls** (Note: Some CIS sections may have fewer numbered controls; this role provides comprehensive coverage)
+**Total: 14 controls**
 
 ## Usage with OPA
 
-The facts collected by this role can be fed directly into OPA for policy evaluation:
+The facts collected by this role can be posted to OPA for policy evaluation. Set `opa_url` to your OPA service and `file_permissions_policy_path` to a policy written for this dictionary; do not hard-code the address:
 
 ```yaml
-- name: Evaluate file permissions compliance with OPA
-  uri:
-    url: "http://localhost:8181/v1/data/cis/rhel9/section_6/file_permissions"
+- name: Evaluate file permission facts with OPA
+  ansible.builtin.uri:
+    url: "{{ opa_url }}/v1/data/{{ file_permissions_policy_path }}"
     method: POST
     body_format: json
     body:
       input: "{{ host_file_permissions_facts }}"
-    return_content: yes
+    return_content: true
   register: opa_file_permissions_result
 ```
+
+The matching CIS RHEL 9 module in the pinned Rego library (package `cis_rhel9.file_permissions`, `policies/benchmarks/cis/rhel_9/file_permissions_validation.rego`) reads a different input document (`input.world_writable`, `input.unowned_files`, `input.ungrouped_files`, `input.sticky_bit`, `input.services`, `input.packages`), so it does not evaluate this dictionary as posted above; map the facts into that document first, or evaluate them with a policy of your own.
 
 ## Security Checks Performed
 
@@ -272,7 +283,7 @@ The facts collected by this role can be fed directly into OPA for policy evaluat
 - Escalate privileges
 - Create backdoor accounts
 
-**Critical Files Checked:**
+**Critical Files Checked** (eleven of the seventeen default entries; `defaults/main.yml` also lists `/etc/security/opasswd`, `/etc/shells` and the `/etc/cron.hourly`, `cron.daily`, `cron.weekly` and `cron.monthly` directories. For the shadow and gshadow files the role's default expected mode is `0000`):
 
 | File | Expected Mode | Purpose | Security Risk if Wrong |
 |------|---------------|---------|------------------------|

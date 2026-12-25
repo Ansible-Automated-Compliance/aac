@@ -1,12 +1,10 @@
-> [!WARNING]
-> **STALE — flagged by the handover audit (2026-08-31).** Not verified against the current
-> architecture (post-CRC lab on OpenShift Services, AAP 2.7). Findings to check: HOST:8181x1.
-> Treat specifics as unreliable until reviewed — see
-> `docs/reports/HANDOVER_AUDIT_2026-08-31.md`. Remove this banner after review.
-
 # Ansible Role: gather_grub_security
 
-Gathers comprehensive GRUB bootloader security configuration for CIS RHEL 9 compliance validation.
+**Last reviewed:** 2026-12-15
+
+> **Not re-verified (2026-12-15):** the run time under "Performance Considerations" and the values in "Example Output" come from a live host and were not repeated (the layout of the output was matched to the summary task); the "Remediation Examples" and "Troubleshooting" sections describe GRUB and systemd behaviour on a RHEL 9 host, not this role. Everything else was checked against the role on that date.
+
+Gathers comprehensive GRUB bootloader security configuration for CIS RHEL 9 compliance validation. Part of the `aac.host_facts` collection.
 
 ## Description
 
@@ -23,7 +21,8 @@ This role performs extensive GRUB bootloader security analysis including:
 ## Requirements
 
 - RHEL 9 or compatible system
-- Ansible 2.9 or higher
+- ansible-core 2.15 or higher (`meta/main.yml`)
+- Fact gathering enabled in the play (the role reads `ansible_date_time`)
 - Root or sudo privileges
 - GRUB2 bootloader (standard on RHEL 9)
 
@@ -38,7 +37,9 @@ grub_user_config: "/boot/grub2/user.cfg"
 grub_defaults_file: "/etc/default/grub"
 uefi_grub_config: "/boot/efi/EFI/redhat/grub.cfg"
 
-# Expected permissions
+# Expected permissions. The owner and group are compared by the tasks; the two
+# mode variables are defined but not read (the mode limits are fixed in
+# tasks/main.yml)
 expected_grub_owner: "root"
 expected_grub_group: "root"
 expected_grub_mode: "0600"
@@ -61,7 +62,7 @@ None.
   hosts: rhel9_servers
   become: yes
   roles:
-    - gather_grub_security
+    - aac.host_facts.gather_grub_security
 
 - name: Display bootloader security issues
   hosts: rhel9_servers
@@ -92,8 +93,8 @@ host_grub_facts:
   boot_firmware:
     type: "UEFI"                    # or "BIOS"
     is_uefi: true
-    grub_config_path: "/boot/efi/EFI/redhat/grub.cfg"
-    secure_boot_status: "SecureBoot enabled"
+    grub_config_path: "/boot/efi/EFI/redhat/grub.cfg"   # uefi_grub_config on UEFI, grub_config_file on BIOS
+    secure_boot_status: "SecureBoot enabled"            # mokutil --sb-state; "N/A (BIOS)" on BIOS hosts
 
   bootloader_password:
     is_set: true                    # CIS 1.4.1
@@ -113,10 +114,10 @@ host_grub_facts:
     user_cfg:
       path: "/boot/grub2/user.cfg"
       exists: true
-      owner: "root"
+      owner: "root"                 # owner, group and mode are "N/A" when the file does not exist
       group: "root"
       mode: "0600"
-      is_secure: true
+      is_secure: true               # also true when the file does not exist
     defaults:
       path: "/etc/default/grub"
       exists: true
@@ -139,7 +140,7 @@ host_grub_facts:
   grub_configuration:
     timeout: "5"
     disable_recovery: "true"
-    kernel_parameters: "rhgb quiet audit=1"
+    kernel_parameters: "rhgb quiet audit=1"   # GRUB_CMDLINE_LINUX in /etc/default/grub
     audit_enabled: true
     audit_backlog_limit: "8192"
     menu_entries:
@@ -159,30 +160,32 @@ host_grub_facts:
 
 ## CIS Controls Covered
 
-This role gathers facts for the following CIS RHEL 9 Benchmark controls:
+This role gathers facts for the following CIS RHEL 9 Benchmark controls. The numbers follow the edition of the benchmark the role was written against. The Rego library pinned in this repository implements CIS RHEL 9 v3.0.0, where the bootloader is also section 1.4 (`policies/benchmarks/cis/rhel_9/boot_security_validation.rego`).
 
 **Section 1.4.x - Bootloader Security:**
 - **1.4.1**: whether a GRUB superuser password is defined, read from user.cfg, the main GRUB configuration and the GRUB defaults file
-- **1.4.2**: owner, group and mode of the GRUB configuration files and directories (including the EFI directory on UEFI hosts)
+- **1.4.2**: owner, group and mode of the GRUB configuration files (`grub.cfg`, `user.cfg`, `/etc/default/grub`). The role also stats the GRUB directory (`/boot/grub2`, or `/boot/efi/EFI/redhat` on UEFI hosts), but that result is not part of `host_grub_facts`
 - **1.4.3**: how rescue.service and emergency.service start (whether they go through sulogin) and whether the root account has a password set
 
 **Total: 3 controls**
 
 ## Usage with OPA
 
-The facts collected by this role can be fed directly into OPA for policy evaluation:
+The facts collected by this role can be posted to OPA for policy evaluation. Set `opa_url` to your OPA service and `bootloader_policy_path` to a policy written for this dictionary; do not hard-code the address:
 
 ```yaml
-- name: Evaluate GRUB security compliance with OPA
-  uri:
-    url: "http://localhost:8181/v1/data/cis/rhel9/section_1/bootloader"
+- name: Evaluate GRUB security facts with OPA
+  ansible.builtin.uri:
+    url: "{{ opa_url }}/v1/data/{{ bootloader_policy_path }}"
     method: POST
     body_format: json
     body:
       input: "{{ host_grub_facts }}"
-    return_content: yes
+    return_content: true
   register: opa_grub_result
 ```
+
+The matching CIS RHEL 9 module in the pinned Rego library (package `cis_rhel9.boot_security`, `policies/benchmarks/cis/rhel_9/boot_security_validation.rego`) reads a different input document (`input.boot_security`, `input.sysctl_parameters`, `input.packages`, `input.services`), so it does not evaluate this dictionary as posted above; map the facts into that document first, or evaluate them with a policy of your own.
 
 ## Security Checks Performed
 
@@ -256,7 +259,10 @@ The role provides a `compliance_checks` section with boolean flags:
 ```yaml
 compliance_checks:
   bootloader_password_set: true/false          # CIS 1.4.1
-  all_configs_secure: true/false               # CIS 1.4.2
+  grub_cfg_secure: true/false                  # CIS 1.4.2, per file
+  user_cfg_secure: true/false
+  defaults_secure: true/false
+  all_configs_secure: true/false               # CIS 1.4.2, all three
   single_user_auth_required: true/false        # CIS 1.4.3
 ```
 

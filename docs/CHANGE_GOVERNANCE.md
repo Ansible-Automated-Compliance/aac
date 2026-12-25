@@ -216,7 +216,9 @@ therefore has no unsupported tier to exempt; the only allowlisted lab file is
 `ansible/vars/profiles/lab.yml`, which is the lab's addresses by definition. See
 `install/SUPPORT_MATRIX.md`.
 
-**There is no `CODEOWNERS`.** Nothing routes a change to whoever knows that area.
+**`CODEOWNERS` names two people for every path.** `.github/CODEOWNERS` exists and branch
+protection requires a code-owner review, but both maintainers own every rule, so nothing yet
+routes a change to whoever knows that area best. Per-area owners are added as the team grows.
 
 **The delivery layer is thinly tested.** 221 playbooks, 9 tests. The CI gates
 check structure — that files parse, templates render, no credential ships. They
