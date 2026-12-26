@@ -6,7 +6,7 @@
 **Version:** v1.3
 **Date:** 2026-07-31
 **Last reviewed:** 2026-12-15
-**Audience:** a large investor-owned utility — currently collecting NERC-CIP evidence with home-grown scripts.
+**Audience:** utilities and other NERC CIP registered entities, including those collecting NERC-CIP evidence with home-grown scripts.
 **Scope:** Two layers of NERC-CIP coverage. **Part I** — the OpenShift cluster: what the Compliance Operator produces vs. what AAC generates as system-of-record. **Part II** — the full CIP-002→CIP-015 check index and how AAC/AAP gathers every underlying fact (the direct comparison to home-grown collection).
 **Grounding:** cluster attributes and the §6 per-standard coverage counts are measured from a live `ocp4-nerc-cip` scan (125 ComplianceCheckResults, Compliance Operator v1.9.1, 2026-07-31), read from each CCR's own `control.compliance.openshift.io/NERC-CIP` annotation + the AAC `compliance_results` row produced by `collate_ocp_nerc_cip.yml`; the CIP-002→015 index is from the `nerc_cip` Rego library data model — not illustrative.
 **Authors:** Tim Coulter; Claude (Anthropic).
@@ -152,8 +152,8 @@ mapping.
 
 # Part II — Full NERC-CIP Check Index & Fact-Gathering (CIP-002 → CIP-015)
 
-> **For a large investor-owned utility.** They currently collect NERC-CIP evidence with home-grown
-> scripts. This part indexes **every detail AAC checks** across all 14 CIP standards, the
+> **For registered entities that collect NERC-CIP evidence with home-grown
+> scripts.** This part indexes **every detail AAC checks** across all 14 CIP standards, the
 > **source system** each fact comes from, and the **AAC/AAP fact-gathering method** — so it can be
 > compared, control-by-control, to the home-grown collection in place today.
 
@@ -205,7 +205,7 @@ package.
 ## 9. Fact-gathering: AAC/AAP vs home-grown scripts
 
 AAC gathers each fact with a **named Ansible module** against the system of record — the
-same job the utility's scripts do today, but structured, idempotent, and centrally orchestrated by AAP.
+same job an entity's home-grown scripts do today, but structured, idempotent, and centrally orchestrated by AAP.
 
 | Source system | CIP standards it feeds | AAC/AAP collection module |
 |---|---|---|

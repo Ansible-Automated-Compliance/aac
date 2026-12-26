@@ -127,6 +127,10 @@ was asked to read is reported as incomplete and never as ready.
 What is collected on each platform, what is attested by the site, and what the policy decides are
 in [docs/frameworks/PQC_READINESS.md](docs/frameworks/PQC_READINESS.md).
 
+The collected inventory can be exported as a CycloneDX 1.6 CBOM (`pqc_export_cbom: true`), and a
+CBOM produced by another tool can be imported for evaluation (`pqc_platform: cbom`); see the CBOM
+section of that page.
+
 > This is community open-source work. It is not a Red Hat product and is not supported by Red Hat.
 > The standards are still moving; the page above states which versions are evaluated.
 
@@ -201,7 +205,7 @@ deploys the five core dashboards; the other three are deployed individually by p
 | **NCSC CAF 4.0 Compliance** (`ncsc_caf_dashboard`) | auto | Maps 23 of the 41 contributing outcomes in CAF 4.0 (the ones the policy module evaluates, in A3 and B2–D1) across Phase 1 technical and Phase 2 governance pillars. Single-pane view for UK CNI compliance. |
 | **AMI Compliance** (`ami_compliance_dashboard`) | auto | Advanced Metering Infrastructure controls — NIST IR 7628, IEC 62443, device and head-end posture. |
 | **NERC-CIP** (`nerc_cip_dashboard`) | auto | NERC-CIP critical infrastructure controls, CIP-002 through CIP-015. |
-| **Digital Sovereignty** (`digital_sovereignty_dashboard`) | auto | 7-domain, 70-control sovereignty framework — data residency, cryptographic controls, infrastructure independence, supply chain, operational, network, and AI/ML sovereignty. |
+| **Digital Sovereignty** (`digital_sovereignty_dashboard`) | auto | 140-control sovereignty framework across 11 domain modules — data residency, cryptographic controls, infrastructure independence, supply chain, operational, network, and AI/ML sovereignty. |
 | **Technical Debt Heatmap** (`technical_debt_heatmap`) | via `dashboard_file` | OPA-scored remediation backlog. Quantifies financial exposure and prioritises fixes by risk-weighted cost. |
 | **AMI Executive** (`ami_executive_dashboard`) | via `dashboard_file` | Executive-level rollup of the AMI compliance data. |
 | **NERC-CIP Unified** (`nerc_cip_unified_dashboard`) | via `dashboard_file` | Combined NERC-CIP view across hosts and CIP standards. |
@@ -241,7 +245,7 @@ Policy counts are `.rego` files, tests excluded, at the pinned library commit `8
 | Financial | `frameworks/financial/` | 33 | PCI-DSS, SOX |
 | Privacy | `frameworks/privacy/` | 41 | GDPR, HIPAA, **ISO 27701**, **CCPA/CPRA** |
 | Critical Infrastructure | `frameworks/critical_infrastructure/` | 59 | NERC-CIP (CIP-002–015), AMI/NIST IR 7628, IEC 62443 |
-| Digital Sovereignty | `frameworks/sovereignty/` | 12 | 7-domain, 70 controls |
+| Digital Sovereignty | `frameworks/sovereignty/` | 12 | 11 domain modules, 140 controls |
 | Enforcement | `enforcement/` | 22 | Ansible, Terraform, Dockerfile, Kubernetes, Git |
 | Governance | `governance/` | 28 | AI governance, MCP tool-call controls, **EU AI Act (2024/1689)** |
 | Threat Detection | `threat_detection/` | 2 | Crypto mining (xmrig, 20+ miners) |
@@ -306,15 +310,17 @@ Verify with **empty** input before trusting a new key:
 opa eval -d policies/<dir> -f pretty 'data.<key>.main.compliance_report'
 ```
 
-All 19 registered `cis_*` keys are verified in both directions — fail-closed on empty input,
-evaluating normally on real facts.
+The catalog lists 35 `cis_*` keys. CI (`scripts/framework_coverage.py --check`, run by
+`.github/workflows/framework-coverage.yml`) evaluates every catalog key against empty input and
+fails when a listed key does not resolve to a `compliance_report`; evaluation on real facts is
+covered by each benchmark's own assessment playbook and unit tests.
 
 ---
 
 ## Repository Structure
 
 ```bash
-compliance/
+aac/
 ├── policies/                    # ⚠ Git submodule → ynotbhatc/rego_policy_libraries
 │                                #   Rego v1 policies across 100+ frameworks
 │                                #   Clone with: git clone --recurse-submodules
@@ -337,7 +343,7 @@ compliance/
 ├── opa_bridges/                 # AAC-side alias modules mapping opa_framework_map keys
 │                                #   to the (vendor-neutral) policy library entrypoints
 │
-├── integrations/                # Customer-facing integration docs + code (7 integrations
+├── integrations/                # Customer-facing integration docs + code (10 integrations
 │                                #   incl. Terraform Enterprise, Vault, AWS SSM — see OVERVIEW.md)
 │
 ├── services/
@@ -408,8 +414,8 @@ NIST 800-53 Rev 5 covers all 20 control families. Each STIG module evaluates a s
 | **PCI-DSS** | Financial/Retail | 12 requirements, 250+ sub-controls |
 | **SOX** | Public Companies | ITGC — access, change, operations |
 | **FISMA** | US Government | NIST 800-53 baseline + continuous monitoring |
-| **FedRAMP** | US Government Cloud | High / Moderate / Low baselines |
-| **CMMC 2.0** | Defense contractors | Levels 1–3 |
+| **FedRAMP** | US Government Cloud | Authorization status, ConMon and selected Rev 5 baseline checks (10–12 controls; not a full Low / Moderate / High assessment) |
+| **CMMC 2.0** | Defense contractors | Levels 1–2 evaluated; Level 3 reported as not evaluated |
 | **GDPR** | EU/Global | Data protection + privacy controls |
 | **HIPAA** | Healthcare | Technical + administrative safeguards |
 | **NCSC CAF 4.0** | UK CNI | 23 of the 41 contributing outcomes (A3, B2–D1). CAF 4.0 has 4 objectives and 14 principles |
@@ -421,7 +427,7 @@ NIST 800-53 Rev 5 covers all 20 control families. Each STIG module evaluates a s
 | **HITRUST CSF** | Healthcare/Regulated | 14 control categories, 49 control objectives, 156 control specifications |
 | **TISAX** | Automotive | VDA ISA information security |
 | **CFR Part 11** | Life Sciences/FDA | Electronic records & signatures |
-| **Digital Sovereignty** | Global | 7 domains, 70 controls |
+| **Digital Sovereignty** | Global | 11 domain modules, 140 controls |
 | **AI Governance** | All industries | 5 risk categories + PENDING_APPROVAL gate |
 | **Sentinel / AAC Comply** | All industries | Ansible + Terraform + Git policy gates |
 | **CSA CCM v4.0** | Cloud/SaaS | 17 domains, 197 control objectives (A&A, AIS, BCR, CEK, DSP, GRC, IAM, IVS, LOG, TVM, UEM…) |
@@ -456,7 +462,7 @@ product release. What the demos show:
 | **AAC Comply** | Policy gates in CI/CD | A violating Ansible playbook is blocked at git commit. A Terraform plan missing required tags fails pre-apply. Compliant versions pass both gates. 5 enforcement points vs HashiCorp Sentinel's 2. |
 | **NCSC CAF 4.0** | UK critical infrastructure audit | 23 of the 41 contributing outcomes assessed and visualised on the CAF Grafana dashboard. Executive-ready compliance posture in one screen. |
 | **NERC-CIP + AMI** | Energy sector compliance | Simultaneous NERC-CIP (CIP-002–015) and smart meter AMI assessment. Nightly audit workflow runs automatically. |
-| **Digital Sovereignty** | 7-domain sovereignty | Data residency, cryptographic independence, infrastructure sovereignty — assessed and scored across 70 controls. |
+| **Digital Sovereignty** | 11-domain-module sovereignty | Data residency, cryptographic independence, infrastructure sovereignty — assessed and scored across 140 controls. |
 | **Technical Debt** | Compliance cost quantification | OPA scores remediation backlog in £/$. Technical Debt heatmap shows which frameworks carry the most financial exposure. |
 
 This table is the highlights reel — the full catalog (M365, Sentinel enforcement, Windows
@@ -581,7 +587,7 @@ MCP tool calls are governed by OPA policy evaluation (`governance/mcp/mcp_govern
 
 - [x] **Q1 2026** — CIS RHEL 9 policy set (see [measured coverage](#cis-coverage-and-the-assessment-contract)) + EDA real-time drift detection
 - [x] **Q1 2026** — Three-container OPA architecture (security / compliance / OT)
-- [x] **Q1 2026** — Digital Sovereignty framework (7 domains, 70 controls)
+- [x] **Q1 2026** — Digital Sovereignty framework (11 domain modules, 140 controls)
 - [x] **Q1 2026** — MCP integration for Claude Code (since grown to 440+ AAP tools)
 - [x] **Q2 2026** — NCSC CAF 4.0 (23 of 41 contributing outcomes) + Grafana dashboard
 - [x] **Q2 2026** — Technical Debt scoring + Grafana heatmap

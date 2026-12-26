@@ -92,8 +92,8 @@ only a running platform can prove.
 
 **Never push directly to `main`.** Every change goes through a pull request.
 
-A PR touching a **protected path** (`policies/`, `opa/`, `.github/workflows/`,
-`aap-integration/`, `ansible/`) additionally needs an `Approved-By:` trailer
+A PR touching a **protected path** (`policies/`, `.github/workflows/`,
+`enforcement/git/`) additionally needs an `Approved-By:` trailer
 from an authorized approver in the commit message — CI enforces this as policy.
 See **`docs/CHANGE_GOVERNANCE.md`** for what CI checks, how review works, and
 where the governance is still weaker than it looks.
@@ -138,7 +138,7 @@ To add a new framework or benchmark:
    git add policies
    git commit -m "chore: update policies submodule"
    ```
-4. Load the new policy into OPA via AAP template **27 — AAC - Load OPA Policies**.
+4. Load the new policy into OPA via the AAP job template **AAC - Load OPA Policies**.
 
 ### Rego v1 Requirements
 
@@ -248,7 +248,7 @@ ansible-playbook --syntax-check ansible/playbooks/<playbook>.yml
 
 ### Full validation
 ```bash
-make lint    # OPA fmt + syntax
+make check-syntax   # Rego syntax
 make test    # full test suite
 ```
 
