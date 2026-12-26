@@ -6,8 +6,7 @@
 **Version:** v1.2
 **Date:** 2026-07-16
 **Last reviewed:** 2026-12-15
-**Audience:** a large investor-owned utility — customer-facing
-**Classification:** Confidential — prepared for prospective customer evaluation
+**Audience:** utilities and other NERC CIP registered entities evaluating AAC
 **Authors:** Tim Coulter (Red Hat) with Claude (Anthropic)
 
 > **v1.1 correction:** The cluster-side NERC-CIP content is the OpenShift **Compliance
@@ -37,8 +36,8 @@
 
 ## 1. Executive Summary
 
-a large investor-owned utility operates an increasingly containerized estate on Red Hat
-OpenShift, and already uses **Red Hat Advanced Cluster Security for Kubernetes (ACS)**
+A NERC CIP registered entity may operate an increasingly containerized estate on Red Hat
+OpenShift, and use **Red Hat Advanced Cluster Security for Kubernetes (ACS)**
 to manage the security posture of those clusters. ACS is an excellent cluster *sensor*: it
 continuously evaluates image vulnerabilities, deployment and cluster configuration,
 runtime behavior, and network exposure, and integrates with **OPA/Gatekeeper** for
@@ -55,7 +54,7 @@ This document describes how AAC **collates ACS results, stores them in AAC's
 historical compliance database, and generates NERC-CIP reports and audit records
 from that data** — alongside the facts AAC gathers itself with Ansible from the cluster,
 hosts, network devices and OT-adjacent systems. The result is a single, continuous, audit-ready NERC-CIP evidence
-chain for the utility's containerized and OT-adjacent workloads — with **no rip-and-replace**
+chain for the entity's containerized and OT-adjacent workloads — with **no rip-and-replace**
 of ACS. ACS keeps doing what it does best; AAC turns its output into regulator-grade
 compliance evidence.
 
@@ -67,10 +66,10 @@ plugging in cleanly as a further evidence source.
 
 ## 2. The Opportunity
 
-the utility is actively evaluating a NERC-CIP solution. The specific gap this integration
+An entity evaluating a NERC-CIP solution typically has the left column below. The specific gap this integration
 closes:
 
-| the utility has today (with ACS) | the utility still needs |
+| The entity has today (with ACS) | The entity still needs |
 |---|---|
 | Continuous OCP/K8s security assessment (vuln, config, runtime, network) | The same signals expressed as **NERC-CIP control outcomes** |
 | Point-in-time cluster security posture | **Historical tracking** — trend, drift, and "state on date X" for an audit window |
@@ -139,7 +138,7 @@ streams**, and it is important to be precise about each:
 ## 4. Reference Architecture
 
 ```
-        the utility OpenShift / Kubernetes estate
+        the entity's OpenShift / Kubernetes estate
         ┌───────────────────────────────────────────────┐
         │  Compliance Operator      Red Hat ACS           │
         │  ocp4-nerc-cip (XCCDF)    image vuln · runtime  │
@@ -191,7 +190,7 @@ automated through Ansible Automation Platform.
 
 ### 5.1 Acquire
 
-Three supported acquisition modes (choose per the utility operational preference; they can
+Three supported acquisition modes (choose per operational preference; they can
 coexist):
 
 | Mode | Mechanism | Best for |
@@ -226,7 +225,7 @@ silently scored.
 
 ### 5.4 Persist
 
-Every evaluation is written to `compliance_results` with a timestamp, giving the utility the
+Every evaluation is written to `compliance_results` with a timestamp, giving the entity the
 historical record ACS alone does not retain. See §7.
 
 ---
@@ -237,7 +236,7 @@ This is the core of the integration: which OpenShift evidence stream supports wh
 requirement. The **Compliance Operator `ocp4-nerc-cip` profile** natively evidences the
 cluster-configuration CIP families; **ACS-native findings** extend coverage to
 vuln/supply-chain/runtime controls. AAC maintains the mapping as versioned Rego so it can
-be tuned to the utility's environment and updated as CIP standards evolve.
+be tuned to the entity's environment and updated as CIP standards evolve.
 
 | NERC-CIP Standard | Requirement focus | Evidence stream |
 |---|---|---|
@@ -250,12 +249,12 @@ be tuned to the utility's environment and updated as CIP standards evolve.
 | **CIP-013** Supply Chain Risk Management | Software/image integrity | **ACS** image provenance, signature verification, untrusted-registry/unsigned-image policies *(ACS-native, not CO)* |
 | **CIP-015** Internal Network Security Monitoring | Network baseline + anomaly inside the ESP | **ACS** runtime network baselining & anomaly detection — maps closely to INSM R2 *(ACS-native, not CO)* |
 
-> **Scoping note for the utility (validated):** The Compliance Operator `ocp4-nerc-cip` profile
+> **Scoping note (validated):** The Compliance Operator `ocp4-nerc-cip` profile
 > natively covers only **CIP-002, 003, 004, 005, 007, 009** — the controls evidenceable
 > from OpenShift cluster configuration. It is **silent on** CIP-006/008/010/011/012/013/
 > 014/015 by design. ACS-native findings extend the cluster story to CIP-007/010/013/015;
 > the remaining organizational and physical controls (CIP-006/008/011/012/014, personnel
-> process) are evidenced by AAC's host/OT fact sources and the utility process attestations, not
+> process) are evidenced by AAC's host/OT fact sources and the entity's process attestations, not
 > by the cluster. The integration is **additive** and must not be represented to an
 > auditor as full NERC-CIP coverage on its own. See the companion validation report,
 > `docs/integration/OCP4_NERC_CIP_COMPLIANCE_OPERATOR_VALIDATION.md`.
@@ -342,13 +341,13 @@ pattern AAC already uses for drift detection.
 - ACS Central API token and `<COMPLIANCE_DB_HOST>` credentials are held as AAP
   credentials, never in playbooks.
 - All collation is **read-only** against ACS and **append-only** against the historical
-  database — the integration never mutates the utility's clusters or ACS configuration.
+  database — the integration never mutates the entity's clusters or ACS configuration.
 
 ---
 
 ## 10. Competitive Positioning — ACS + AAC vs. NeuVector
 
-the utility is weighing **NeuVector** (SUSE) for container security. NeuVector is a capable
+an entity may also be weighing **NeuVector** (SUSE) for container security. NeuVector is a capable
 full-lifecycle container-security product (vulnerability scanning, admission control,
 runtime protection, zero-trust network segmentation). This section is deliberately
 fair about that — and clear about why the **ACS + AAC** combination is the stronger
@@ -361,19 +360,19 @@ record and audit engine, and does your security tooling fit your platform?**
 |---|---|---|
 | **NERC-CIP system of record** | Not provided — general compliance/benchmark reporting only; still requires a separate compliance layer | **AAC provides it** — historical PostgreSQL evidence, per-control audit records, submission-ready reports |
 | **Compliance evaluation substrate** | Would need a separate NERC-CIP compliance/audit layer bolted on | **AAC maps evidence to CIP controls in versioned OPA/Rego** and runs on Ansible Automation Platform — it collates the Compliance Operator `ocp4-nerc-cip` check results and ACS findings directly |
-| **Platform fit** | SUSE product introduced into a Red Hat OpenShift estate — a cross-vendor seam | **OpenShift-native** — ACS is part of the Red Hat platform the utility already runs |
+| **Platform fit** | SUSE product introduced into a Red Hat OpenShift estate — a cross-vendor seam | **OpenShift-native** — ACS is part of the Red Hat platform the entity already runs |
 | **Support model** | Multi-vendor (SUSE + Red Hat OpenShift + whatever compliance tool) | Red Hat for OpenShift, ACS and AAP; AAC is a community open-source project, not a Red Hat product and not supported by Red Hat |
-| **Orchestration** | Bespoke integration to drive collection and reporting | **AAP-native** collection, evaluation, and reporting (the utility likely already runs AAP) |
+| **Orchestration** | Bespoke integration to drive collection and reporting | **AAP-native** collection, evaluation, and reporting (the entity likely already runs AAP) |
 | **Auditor evidence chain** | Findings not natively mapped to CIP controls | Every CIP finding **back-references the exact ACS object** that produced it |
 | **CIP-015 INSM fit** | Runtime/network monitoring present, but not expressed as CIP-015 evidence | ACS network baseline/anomaly → **CIP-015 R2 evidence** in the historical record |
 
-**The core message for the utility:** choosing NeuVector solves container security but leaves
+**The core message:** choosing NeuVector solves container security but leaves
 the NERC-CIP compliance and audit problem unsolved — you would still need AAC (or an
 equivalent) on top, wired in through custom integration to a non-OPA policy model.
 Choosing **ACS + AAC** solves both with one OpenShift-aligned stack —
 ACS as the cluster sensor, AAC's Ansible fact gathering and OPA/Rego engine as the compliance
 system of record — using
-the OpenShift platform and automation the utility already operates.
+the OpenShift platform and automation the entity already operates.
 
 > **Positioning discipline:** Lead with the *compliance system-of-record gap* and the
 > *OpenShift-native platform fit*. Do not disparage NeuVector's security capabilities —
@@ -385,10 +384,10 @@ the OpenShift platform and automation the utility already operates.
 
 | Phase | Scope | Outcome |
 |---|---|---|
-| **0 — Discovery** | Confirm the utility ACS topology, cluster inventory in NERC-CIP scope, audit window, and reporting cadence | Agreed control-mapping scope |
+| **0 — Discovery** | Confirm the entity's ACS topology, cluster inventory in NERC-CIP scope, audit window, and reporting cadence | Agreed control-mapping scope |
 | **1 — Collation MVP** | Pull-mode (A) acquisition + normalize + store for CIP-010 and CIP-007 (highest-fit controls) | ACS evidence visible in the historical DB |
 | **2 — Full mapping** | Extend mapping to CIP-005, CIP-011, CIP-013, CIP-015 | Complete cluster-scope CIP coverage |
-| **3 — Reporting** | Generate first the utility NERC-CIP audit report + dashboards from stored ACS data | Submission-ready artifacts |
+| **3 — Reporting** | Generate the first NERC-CIP audit report + dashboards from stored ACS data | Submission-ready artifacts |
 | **4 — Event-driven** | Add ACS notifier → EDA push mode | Near-real-time drift capture |
 | **5 — Operationalize** | Scheduling, retention policy, runbooks, handover | Continuous, hands-off evidence chain |
 
@@ -397,14 +396,14 @@ the OpenShift platform and automation the utility already operates.
 ## 12. Assumptions & Open Questions
 
 **Assumptions**
-- the utility runs the OpenShift **Compliance Operator** with the `ocp4-nerc-cip` /
+- The entity runs the OpenShift **Compliance Operator** with the `ocp4-nerc-cip` /
   `ocp4-nerc-cip-node` profiles bound to a scan, and **ACS** with API access reachable
   from the AAP control plane (or an `oc`/`roxctl` export path for disconnected segments).
 - The NERC-CIP-in-scope workloads are identifiable by cluster/namespace labeling.
 - Compliance Operator content version is captured at onboarding — the `ocp4-nerc-cip`
   rule set and control coverage are version-dependent (see the validation report).
 
-**Open questions for the utility discovery**
+**Open questions for discovery**
 1. Which clusters/namespaces are in NERC-CIP scope (High/Medium impact BES Cyber
    Systems on OpenShift)?
 2. Required audit window and retention period for historical evidence?
@@ -484,7 +483,7 @@ An ACS-native finding (for a control the CO profile does not cover):
       "acs_object_id": "b8e1...c4"
     }
   ],
-  "metadata": { "organization": "a large investor-owned utility", "source": "acs",
+  "metadata": { "organization": "example registered entity", "source": "acs",
                 "assessment_date": "2026-07-16", "cluster_count": 1 },
   "evaluation_timestamp": "2026-07-16T00:00:00Z"
 }
@@ -494,5 +493,5 @@ An ACS-native finding (for a control the CO profile does not cover):
 
 *This document describes a proposed integration design. All infrastructure endpoints
 are shown as roles or placeholders and are supplied per environment at deployment
-time. Sample data is illustrative and does not represent an actual the utility compliance
+time. Sample data is illustrative and does not represent an actual compliance
 assessment.*
