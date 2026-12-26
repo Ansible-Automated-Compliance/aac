@@ -205,7 +205,7 @@ package.
 ## 9. Fact-gathering: AAC/AAP vs home-grown scripts
 
 AAC gathers each fact with a **named Ansible module** against the system of record — the
-same job the utility's scripts do today, but structured, idempotent, and centrally orchestrated by AAP.
+same job an entity's home-grown scripts do today, but structured, idempotent, and centrally orchestrated by AAP.
 
 | Source system | CIP standards it feeds | AAC/AAP collection module |
 |---|---|---|
