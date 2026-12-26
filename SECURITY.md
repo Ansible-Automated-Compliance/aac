@@ -36,4 +36,4 @@ This repo contains:
 - `ansible/vars/vault_secrets.yml` is **gitignored** — never committed
 - `ansible/vars/vault_secrets.yml.example` uses only placeholder values
 - `ansible/vars/site_config.yml` is **gitignored** — never committed
-- The CLAUDE.md file contains non-production default credentials for an isolated Red Hat demo lab. These credentials must not be reused in any environment reachable from a network. Demo environments should always be isolated and rotated before any non-lab use.
+- The CLAUDE.md file contains no credentials. Demo and lab credentials belong in Ansible Vault or another encrypted store, never in a tracked file, and must be rotated before any use outside an isolated lab.

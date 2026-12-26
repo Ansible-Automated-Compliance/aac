@@ -122,8 +122,7 @@ release condition.
 Defined in `policies/enforcement/git/approval_policy.rego`:
 
 ```
-policies/            .github/workflows/            ansible/
-opa/                 aap-integration/
+policies/            .github/workflows/            enforcement/git/
 ```
 
 A PR touching any of these needs a commit-message trailer:
@@ -196,10 +195,9 @@ to a team, this is the first control to make real* — require a GitHub review
 from a second person on protected paths and drop the trailer to a record rather
 than the gate.
 
-**`ansible/` is a protected path, which is nearly the whole repository.** Almost
-every change needs the trailer, so adding it becomes reflex rather than a
-decision. A control that fires on everything signals nothing. Worth narrowing to
-the paths where authorization genuinely matters.
+**`ansible/` is not a protected path.** The policy once listed it, which covered nearly the
+whole repository and made the trailer a reflex; it now protects only `policies/`,
+`.github/workflows/` and `enforcement/git/`, where authorization genuinely matters.
 
 **The hygiene gate does not cover the whole tree.** It scans `ansible/`,
 `install/`, `scripts/`, `extensions/` and `grafana/`. It does **not**
