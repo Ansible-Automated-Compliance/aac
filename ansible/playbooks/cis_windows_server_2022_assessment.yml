@@ -24,6 +24,9 @@
     # Survey / extra_vars: cis_windows_level (1 or 2, default 2),
     # cis_windows_next_generation (default false), cis_windows_attestations
     # ([{control_id, attested_by, attested_on, evidence_ref}] for 1.2.3 / 2.3.11.6).
+    # Two facts for the STIG and golden policies that only the organisation knows:
+    # cis_windows_classification (text, for example "unclassified") and
+    # cis_windows_events_written_to_audit_server (boolean).
     report_dir:          "{{ playbook_dir }}/../../reports"
     timestamp:           "{{ ansible_date_time.iso8601_basic_short }}"
 
@@ -49,84 +52,121 @@
     # ── Fact collection ───────────────────────────────────────────────────────
     # Driven by the manifest the policy generator writes beside the policy
     # (policies/benchmarks/cis/windows_server_2022_modular/data/collector_manifest.json):
-    # every registry value, audit subcategory and secedit key the 406 evaluated
-    # recommendations read, so the list cannot drift from the policy. Facts are
-    # raw values in the shape the Windows STIG modules also read
-    # (registry[<HKLM path>][<value name>]); the comparisons live in the policy.
-    # A collection step that fails yields {} for its input, which the policy
-    # reports as NOT ASSESSED and counts as failed -- never as a pass.
+    # every registry value, audit subcategory, secedit key and Windows feature the
+    # CIS, STIG and golden modules read, so the list cannot drift from the policy.
+    # Its `contract` section gives the shape of each fact. Facts are raw values;
+    # the comparisons live in the policy. A collection step that fails yields {}
+    # for its input or leaves it out, which the policy reports as NOT ASSESSED
+    # and counts as failed -- never as a pass.
 
     - name: Load the collector manifest from the policies submodule
       ansible.builtin.set_fact:
         _cis_manifest: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../policies/benchmarks/cis/windows_server_2022_modular/data/collector_manifest.json') | from_json).collector_manifest }}"
 
-    - name: Read the server role (Win32_ComputerSystem.DomainRole)
-      ansible.windows.win_shell: (Get-CimInstance -ClassName Win32_ComputerSystem).DomainRole
-      register: domain_role_raw
-      changed_when: false
-      failed_when: false
+    # win_powershell and not win_shell: win_shell puts the script on a command
+    # line, and this list makes that longer than the 32,767 characters Windows
+    # allows. The script returns JSON text because the module would rebuild a
+    # hashtable without regard to letter case, and the list holds names that
+    # differ only in case (ScRemoveOption, scremoveoption).
+    #
+    # What the policy is told about a key:
+    #   {name: value, ...}   the values found, under each spelling asked for
+    #   {}                   read, or shown not to exist: none of the values is set
+    #   no entry             not read (refused, or an error). "Must be absent"
+    #                        rules report missing evidence, never a pass
+    - name: Collect registry values (HKLM and every loaded user profile)
+      ansible.windows.win_powershell:
+        error_action: stop
+        parameters:
+          Machine: "{{ _cis_manifest.registry }}"
+          User: "{{ _cis_manifest.registry_users }}"
+        script: |
+          param($Machine, $User)
 
-    - name: Collect registry values (HKLM)
-      ansible.windows.win_shell: |
-        $items = @'
-        {{ _cis_manifest.registry | to_json }}
-        '@ | ConvertFrom-Json
-        $out = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
-        foreach ($pair in $items) {
-          $path = [string]$pair[0]; $name = [string]$pair[1]
-          # A refused open throws and leaves the variable as it was: without
-          # this reset the previous key would stand in for the refused one.
-          $key = $null; $val = $null
-          $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path.Substring($path.IndexOf([char]92) + 1))
-          if ($null -eq $key) { continue }
-          # A key that was opened is reported even when it holds none of the
-          # values asked for: {} says "read, value not set", no entry says the
-          # key does not exist or could not be opened.
-          if (-not $out.ContainsKey($path)) { $out[$path] = @{} }
-          $val = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-          if ($null -ne $val) {
-            switch ($key.GetValueKind($name).ToString()) {
-              'MultiString' { $out[$path][$name] = @($val) }
-              'DWord'       { $out[$path][$name] = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$val), 0) }
-              'QWord'       { $out[$path][$name] = [int64]$val }
-              'Binary'      { }
-              default       { $out[$path][$name] = [string]$val }
+          function New-Table { return [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal) }
+
+          # True only when the nearest parent that opens does not list the key.
+          # OpenSubKey also returns null for errors other than "not found".
+          function Test-KeyAbsent($root, [string]$path) {
+            $parts = $path.Split([char]92)
+            for ($i = $parts.Count - 1; $i -ge 0; $i--) {
+              $parent = $root
+              if ($i -gt 0) { $parent = $root.OpenSubKey($parts[0..($i - 1)] -join '\') }
+              if ($null -eq $parent) { continue }
+              return ($parent.GetSubKeyNames() -notcontains $parts[$i])
             }
+            return $false
           }
-          $key.Close()
-        }
-        $out | ConvertTo-Json -Depth 6 -Compress
-      register: registry_raw
-      changed_when: false
-      failed_when: false
 
-    - name: Collect per-user policy values (loaded S-1-5-21 user hives)
-      ansible.windows.win_shell: |
-        $items = @'
-        {{ _cis_manifest.registry_users | to_json }}
-        '@ | ConvertFrom-Json
-        $out = @{}
-        foreach ($hiveKey in (Get-ChildItem -Path 'Registry::HKEY_USERS')) {
-          $sid = $hiveKey.PSChildName
-          if ($sid -notmatch '^S-1-5-21-[0-9-]+$') { continue }
-          $hive = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
-          foreach ($pair in $items) {
-            $path = [string]$pair[0]; $name = [string]$pair[1]
-            $key = [Microsoft.Win32.Registry]::Users.OpenSubKey("$sid\$path")
-            if ($null -eq $key) { continue }
-            $val = $key.GetValue($name)
-            if ($null -ne $val) {
-              if (-not $hive.ContainsKey($path)) { $hive[$path] = @{} }
-              if ($key.GetValueKind($name).ToString() -eq 'DWord') {
-                $hive[$path][$name] = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$val), 0)
-              } else { $hive[$path][$name] = [string]$val }
+          # The key's values, or an exception: a key is reported whole or not at all.
+          function Read-Key($root, [string]$path, $names) {
+            $values = New-Table
+            $key = $root.OpenSubKey($path)
+            if ($null -eq $key) {
+              if (Test-KeyAbsent $root $path) { return $values }
+              throw 'the key could not be opened'
+            }
+            $present = $key.GetValueNames()
+            foreach ($name in $names) {
+              if ($present -notcontains $name) { continue }
+              $data = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+              if ($null -eq $data) { throw "the value $name could not be read" }
+              switch ($key.GetValueKind($name).ToString()) {
+                'DWord'        { $values[$name] = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$data), 0) }
+                'QWord'        { $values[$name] = [int64]$data }
+                'String'       { $values[$name] = [string]$data }
+                'ExpandString' { $values[$name] = [string]$data }
+                'MultiString'  { $values[$name] = @($data) }
+                # A type no rule accepts, sent as its bytes: left out, the
+                # value would read as absent.
+                default        { $values[$name] = @($data | ForEach-Object { [int]$_ }) }
+              }
             }
             $key.Close()
+            return $values
           }
-          $out[$sid] = $hive
-        }
-        $out | ConvertTo-Json -Depth 6 -Compress
-      register: registry_users_raw
+
+          $notRead = New-Object System.Collections.ArrayList
+
+          function Read-Keys($root, $pairs, [string]$prefix, [string]$label) {
+            $wanted = New-Table
+            foreach ($pair in $pairs) {
+              $path = [string]$pair[0]
+              if (-not $wanted.ContainsKey($path)) { $wanted[$path] = New-Object System.Collections.ArrayList }
+              [void]$wanted[$path].Add([string]$pair[1])
+            }
+            $read = New-Table
+            foreach ($path in @($wanted.Keys)) {
+              try { $read[$path] = Read-Key $root $path.Substring($prefix.Length) $wanted[$path] }
+              catch { [void]$notRead.Add("$label$path - $($_.Exception.Message)") }
+            }
+            return $read
+          }
+
+          $view = [Microsoft.Win32.RegistryView]::Registry64
+          $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+          $out = @{ registry = (Read-Keys $hklm $Machine 'HKLM\' ''); registry_users = @{} }
+
+          # A profile that cannot be opened is still named, with no key in it:
+          # left out, the other profiles would answer for it.
+          try {
+            $hku = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::Users, $view)
+            foreach ($sid in $hku.GetSubKeyNames()) {
+              if ($sid -notmatch '^S-1-5-21-[0-9-]+$') { continue }
+              $out.registry_users[$sid] = @{}
+              try {
+                $hive = $hku.OpenSubKey($sid)
+                if ($null -eq $hive) { throw 'the profile could not be opened' }
+                $out.registry_users[$sid] = Read-Keys $hive $User '' "HKU\$sid\"
+              } catch { [void]$notRead.Add("HKU\$sid - $($_.Exception.Message)") }
+            }
+          } catch {
+            $out.registry_users = @{}
+            [void]$notRead.Add("HKU - $($_.Exception.Message)")
+          }
+          $out.not_read = @($notRead)
+          ConvertTo-Json -InputObject $out -Depth 6 -Compress
+      register: registry_raw
       changed_when: false
       failed_when: false
 
@@ -153,7 +193,7 @@
           Import-Csv -Path $tmp -Header 'MachineName','PolicyTarget','Subcategory','SubcategoryGuid','InclusionSetting','ExclusionSetting','SettingValue' | Select-Object -Skip 1 |
             Where-Object { $_.SubcategoryGuid -and $_.PolicyTarget -ceq $system } | ForEach-Object {
               $guid = $_.SubcategoryGuid.ToLower()
-              if ($seen.ContainsKey($guid)) { $seen[$guid] = $null } else { $seen[$guid] = [int]$_.SettingValue }
+              if ($seen.ContainsKey($guid) -or $_.SettingValue -notmatch '^[0-3]$') { $seen[$guid] = $null } else { $seen[$guid] = [int]$_.SettingValue }
             }
           Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
           foreach ($guid in $seen.Keys) { if ($null -ne $seen[$guid]) { $out[$guid] = $seen[$guid] } }
@@ -163,11 +203,11 @@
       changed_when: false
       failed_when: false
 
-    - name: Collect account policy and user rights (secedit /export)
+    - name: Collect account policy, Kerberos policy and user rights (secedit /export)
       ansible.windows.win_shell: |
         $tmp = Join-Path $env:TEMP ("aac_secedit_{0}.inf" -f [guid]::NewGuid())
         secedit /export /cfg $tmp /areas SECURITYPOLICY USER_RIGHTS /quiet | Out-Null
-        $sa = @{}; $pr = @{}; $section = ''
+        $sa = @{}; $pr = @{}; $kp = @{}; $section = ''
         foreach ($line in (Get-Content -Path $tmp -Encoding Unicode)) {
           if ($line -match '^\[(.+)\]$') { $section = $Matches[1]; continue }
           if ($line -notmatch '^\s*([^=]+?)\s*=\s*(.*)$') { continue }
@@ -176,41 +216,276 @@
             if ($v -match '^-?\d+$') { $sa[$k] = [int64]$v } else { $sa[$k] = $v }
           } elseif ($section -eq 'Privilege Rights') {
             $pr[$k] = @($v -split ',' | ForEach-Object { $_.Trim().TrimStart('*') } | Where-Object { $_ })
+          } elseif ($section -eq 'Kerberos Policy') {
+            if ($v -match '^-?\d+$') { $kp[$k] = [int64]$v }
           }
         }
         Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
-        @{ system_access = $sa; privilege_rights = $pr } | ConvertTo-Json -Depth 4 -Compress
+        $out = @{ system_access = $sa; privilege_rights = $pr }
+        # only a domain controller has the section
+        if ($kp.Count -gt 0) { $out.kerberos_policy = $kp }
+        $out | ConvertTo-Json -Depth 4 -Compress
       register: secedit_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Collect the installed Windows features
+      ansible.windows.win_feature_info:
+      register: features_raw
+      failed_when: false
+
+    # The facts the manifest describes in its contract and names in no list.
+    # Each is read on its own and sent whole or not at all: a fact that could
+    # not be read is left out, so the policy reports missing evidence, and is
+    # named in not_read. LDAP and WinNT are read directly: no Active Directory
+    # module is needed.
+    - name: Collect the state of the host (role, Device Guard, TPM, volumes, firmware, accounts, directory)
+      ansible.windows.win_powershell:
+        error_action: stop
+        script: |
+          $out = @{ system_info = @{} }
+          $notRead = New-Object System.Collections.ArrayList
+
+          function Read-Fact([string]$name, [scriptblock]$read) {
+            try { [void](& $read) } catch { [void]$notRead.Add("$name - $($_.Exception.Message)") }
+          }
+
+          # userAccountControl and the local UserFlags share these bits:
+          # 0x2 disabled, 0x20 no password required, 0x40000 smart card required
+          function New-Account($name, $flags) {
+            if ($null -eq $name -or $null -eq $flags) { throw 'an account came without its name or flags' }
+            $bits = [int64]$flags
+            return @{
+              name               = [string]$name
+              enabled            = (($bits -band 0x2) -eq 0)
+              password_required  = (($bits -band 0x20) -eq 0)
+              smartcard_required = (($bits -band 0x40000) -ne 0)
+            }
+          }
+
+          Read-Fact 'system_info.domain_role' {
+            $computer = Get-CimInstance -ClassName Win32_ComputerSystem
+            if ($null -eq $computer.DomainRole) { throw 'Win32_ComputerSystem has no DomainRole' }
+            $out.system_info.domain_role = switch ([int]$computer.DomainRole) {
+              0 { 'standalone' }
+              1 { 'member' }
+              2 { 'standalone' }
+              3 { 'member' }
+              4 { 'domain_controller' }
+              5 { 'domain_controller' }
+              default { throw "DomainRole $_ is not known" }
+            }
+            $out.system_info.windows_domain_member = [bool]$computer.PartOfDomain
+          }
+
+          Read-Fact 'system_info.installation_type' {
+            $version = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name InstallationType
+            $out.system_info.installation_type = [string]$version.InstallationType
+          }
+
+          # true makes rules Not Applicable, so it takes the product's own
+          # service: Exchange transport (mailbox and edge servers), SharePoint timer
+          Read-Fact 'system_info.exchange_server, system_info.sharepoint_server' {
+            $services = @(Get-Service | ForEach-Object { $_.Name })
+            $out.system_info.exchange_server = ($services -contains 'MSExchangeTransport')
+            $out.system_info.sharepoint_server = ($services -contains 'SPTimerV4')
+          }
+
+          Read-Fact 'device_guard' {
+            $guard = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard
+            if ($null -eq $guard.VirtualizationBasedSecurityStatus) { throw 'Win32_DeviceGuard gave no status' }
+            $out.device_guard = @{
+              RequiredSecurityProperties        = @($guard.RequiredSecurityProperties | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+              SecurityServicesRunning           = @($guard.SecurityServicesRunning | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+              VirtualizationBasedSecurityStatus = [int]$guard.VirtualizationBasedSecurityStatus
+            }
+          }
+
+          Read-Fact 'tpm' {
+            $tpm = Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName Win32_Tpm
+            if ($null -eq $tpm) {
+              $out.tpm = @{ present = $false; ready = $false; spec_version = '' }
+            } else {
+              $state = Invoke-CimMethod -InputObject $tpm -MethodName IsReady
+              if ($state.ReturnValue -ne 0 -or $null -eq $state.IsReady) { throw 'Win32_Tpm.IsReady gave no answer' }
+              $out.tpm = @{ present = $true; ready = [bool]$state.IsReady; spec_version = [string]$tpm.SpecVersion }
+            }
+          }
+
+          # Raw CIM values: the Storage module shows DriveType as text once it is loaded.
+          Read-Fact 'volumes' {
+            $storage = 'root\Microsoft\Windows\Storage'
+            $special = @('{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}', '{de94bba4-06d1-4d40-a16a-bfd50179d6ac}')  # EFI system, recovery
+            $specialPaths = @(Get-CimInstance -Namespace $storage -ClassName MSFT_Partition |
+              Where-Object { $special -contains $_.GptType -or $_.CimInstanceProperties['MbrType'].Value -eq 0x27 } |
+              ForEach-Object { $_.AccessPaths })
+            # 2 removable, 4 network, 5 optical: not local volumes
+            $volumes = @(Get-CimInstance -Namespace $storage -ClassName MSFT_Volume |
+              Where-Object { @(2, 4, 5) -notcontains $_.CimInstanceProperties['DriveType'].Value } |
+              ForEach-Object {
+                $letter = [string]$_.CimInstanceProperties['DriveLetter'].Value
+                @{
+                  name             = $(if ($letter -match '^[A-Za-z]$') { "${letter}:" } else { [string]$_.Path })
+                  file_system      = [string]$_.CimInstanceProperties['FileSystem'].Value
+                  system_partition = ($specialPaths -contains $_.Path)
+                }
+              })
+            if ($volumes.Count -eq 0) { throw 'no volume was listed' }
+            $out.volumes = $volumes
+          }
+
+          Read-Fact 'firmware' {
+            $type = [string](Get-ComputerInfo -Property BiosFirmwareType).BiosFirmwareType
+            if ($type -eq 'Uefi') { $out.firmware = @{ mode = 'UEFI' } }
+            elseif ($type -eq 'Bios') { $out.firmware = @{ mode = 'BIOS'; secure_boot = $false } }
+            else { throw "firmware type '$type' is not known" }
+          }
+
+          if ($out.firmware -and $out.firmware.mode -eq 'UEFI') {
+            Read-Fact 'firmware.secure_boot' { $out.firmware.secure_boot = [bool](Confirm-SecureBootUEFI) }
+          }
+
+          if (@('member', 'standalone') -contains $out.system_info.domain_role) {
+            Read-Fact 'accounts' {
+              $local = [ADSI]"WinNT://$env:COMPUTERNAME,computer"
+              $accounts = @($local.psbase.Children | Where-Object { $_.psbase.SchemaClassName -eq 'User' } | ForEach-Object {
+                New-Account $_.psbase.Name $_.psbase.Properties['UserFlags'].Value
+              })
+              if ($accounts.Count -eq 0) { throw 'no local user was listed' }
+              $out.accounts = $accounts
+            }
+          }
+
+          if ($out.system_info.domain_role -eq 'domain_controller') {
+            # this domain controller itself: another one would need delegated credentials
+            $ldap = 'LDAP://localhost'
+
+            function Find-User([string]$filter, [string[]]$attributes) {
+              $naming = [string]([ADSI]"$ldap/RootDSE").psbase.Properties['defaultNamingContext'].Value
+              if (-not $naming) { throw 'the directory gave no naming context' }
+              $search = New-Object System.DirectoryServices.DirectorySearcher ([ADSI]"$ldap/$naming"), $filter, $attributes
+              $search.PageSize = 1000
+              return $search.FindAll()
+            }
+
+            Read-Fact 'accounts' {
+              $accounts = @(Find-User '(&(objectCategory=person)(objectClass=user))' @('sAMAccountName', 'userAccountControl') | ForEach-Object {
+                $flags = $_.Properties['useraccountcontrol'] | Select-Object -First 1
+                # 0x800: a trust with another domain, not a user
+                if ($null -eq $flags -or ([int64]$flags -band 0x800) -eq 0) {
+                  New-Account ($_.Properties['samaccountname'] | Select-Object -First 1) $flags
+                }
+              })
+              if ($accounts.Count -eq 0) { throw 'no domain user was listed' }
+              $out.accounts = $accounts
+            }
+
+            Read-Fact 'krbtgt' {
+              $found = @(Find-User '(&(objectClass=user)(sAMAccountName=krbtgt))' @('pwdLastSet'))
+              if ($found.Count -ne 1) { throw 'the krbtgt account was not found' }
+              $set = $found[0].Properties['pwdlastset'] | Select-Object -First 1
+              if ($null -eq $set -or [int64]$set -le 0) { throw 'krbtgt has no password date' }
+              $days = ([DateTime]::UtcNow - [DateTime]::FromFileTimeUtc([int64]$set)).TotalDays
+              $out.krbtgt = @{ password_age_days = [math]::Ceiling($days * 100) / 100 }
+            }
+
+            # The query policy in force: the server's own, else its site's, else the default one.
+            Read-Fact 'directory_service' {
+              $root = [ADSI]"$ldap/RootDSE"
+              $server = [ADSI]"$ldap/$($root.psbase.Properties['dsServiceName'].Value)"
+              $policy = [string]$server.psbase.Properties['queryPolicyObject'].Value
+              if (-not $policy) {
+                $site = $server.psbase.Parent.psbase.Parent.psbase.Parent
+                $settings = $site.psbase.Children.Find('CN=NTDS Site Settings', 'nTDSSiteSettings')
+                $policy = [string]$settings.psbase.Properties['queryPolicyObject'].Value
+              }
+              if (-not $policy) {
+                $policy = 'CN=Default Query Policy,CN=Query-Policies,CN=Directory Service,CN=Windows NT,CN=Services,' +
+                  [string]$root.psbase.Properties['configurationNamingContext'].Value
+              }
+              $limits = @(([ADSI]"$ldap/$policy").psbase.Properties['lDAPAdminLimits'] | ForEach-Object { [string]$_ })
+              if ($limits.Count -eq 0) { throw 'lDAPAdminLimits could not be read' }
+              $idle = $null
+              foreach ($limit in $limits) {
+                if ($limit -match '^\s*MaxConnIdleTime\s*=\s*(\d+)\s*$') { $idle = [int64]$Matches[1] }
+              }
+              # null: the limits were read and do not name it
+              $out.directory_service = @{ max_conn_idle_time = $idle }
+            }
+          }
+
+          $out.not_read = @($notRead)
+          ConvertTo-Json -InputObject $out -Depth 5 -Compress
+      register: host_raw
       changed_when: false
       failed_when: false
 
     # ── Build OPA Input Payload ────────────────────────────────────────────────
 
+    # A script that failed returned no text, and its facts are left out.
     - name: Parse collected data
       ansible.builtin.set_fact:
-        _domain_role:    "{{ domain_role_raw.stdout | trim | int if domain_role_raw.rc | default(1) == 0 and (domain_role_raw.stdout | trim) is match('^[0-9]+$') else -1 }}"
-        _registry:       "{{ registry_raw.stdout       | from_json if registry_raw.rc       | default(1) == 0 else {} }}"
-        _registry_users: "{{ registry_users_raw.stdout | from_json if registry_users_raw.rc | default(1) == 0 else {} }}"
-        _audit_policy:   "{{ audit_policy_raw.stdout   | from_json if audit_policy_raw.rc   | default(1) == 0 else {} }}"
-        _secedit:        "{{ secedit_raw.stdout        | from_json if secedit_raw.rc        | default(1) == 0 else {} }}"
+        _registry_doc: "{{ (registry_raw.output | default([], true) | last | default('{}', true)) | from_json }}"
+        _host:         "{{ (host_raw.output | default([], true) | last | default('{}', true)) | from_json }}"
+        _audit_policy: "{{ audit_policy_raw.stdout | from_json if audit_policy_raw.rc | default(1) == 0 else {} }}"
+        _secedit:      "{{ secedit_raw.stdout | from_json if secedit_raw.rc | default(1) == 0 else {} }}"
 
-    # DomainRole 4 or 5 is a domain controller; 0-3 (workstation, standalone
-    # or member server) take the member-server profile. If the role could not
-    # be read it is left out, and the policy reports the role-specific
-    # recommendations as not assessed.
+    # Get-WindowsFeature writes some names in other letter case than the
+    # manifest (PowerShell-V2). "Absent" is said only of a name missing from a
+    # list that was read.
+    - name: Name the state of each Windows feature the policy reads
+      ansible.builtin.set_fact:
+        _windows_features: >-
+          {%- set states = {} -%}
+          {%- for f in features_raw.features | default([], true) -%}
+            {%- set _ = states.update({f.name | lower: f.install_state}) -%}
+          {%- endfor -%}
+          {%- set named = {} -%}
+          {%- for name in (_cis_manifest.windows_features | default([])) if states -%}
+            {%- set _ = named.update({name: states.get(name | lower, 'Absent')}) -%}
+          {%- endfor -%}
+          {{ named }}
+
+    - name: Name what could not be read
+      ansible.builtin.debug:
+        msg: "{{ _not_read }}"
+      vars:
+        _not_read: >-
+          {{ (_registry_doc.not_read | default(['registry and user profiles']))
+             + (_host.not_read | default(['state of the host']))
+             + ([] if features_raw.features | default([], true) else ['windows_features']) }}
+      when: _not_read | length > 0
+
+    # Two facts are known to the organisation and not to the host. They are
+    # sent only when the operator states them.
+    - name: Gather the facts about the system
+      ansible.builtin.set_fact:
+        _system_info: >-
+          {{ _host.system_info | default({})
+             | combine({'smb1_feature_removed': _windows_features['FS-SMB1'] in ['Available', 'Removed', 'Absent']}
+                       if 'FS-SMB1' in _windows_features else {})
+             | combine({'classification': cis_windows_classification | string}
+                       if cis_windows_classification | default('', true) | string | length > 0 else {})
+             | combine({'events_written_to_audit_server': true}
+                       if cis_windows_events_written_to_audit_server | default(false, true) | bool else {}) }}
+
+    # If the role could not be read it is left out, and the policy reports the
+    # role-specific recommendations as not assessed.
     - name: Build OPA input payload
       ansible.builtin.set_fact:
-        opa_input:
-          cis_profile: >-
-            {{ {'level': cis_windows_level | default(2) | int,
-                'next_generation': cis_windows_next_generation | default(false) | bool}
-               | combine({'role': 'domain_controller' if (_domain_role | int) in [4, 5] else 'member_server'}
-                         if (_domain_role | int) >= 0 else {}) }}
-          registry:       "{{ _registry }}"
-          registry_users: "{{ _registry_users }}"
-          audit_policy:   "{{ _audit_policy }}"
-          secedit:        "{{ _secedit }}"
-          attestations:   "{{ cis_windows_attestations | default([]) }}"
+        opa_input: >-
+          {{ {'cis_profile': {'level': cis_windows_level | default(2) | int,
+                              'next_generation': cis_windows_next_generation | default(false) | bool}
+                | combine({'role': 'domain_controller' if _system_info.domain_role == 'domain_controller' else 'member_server'}
+                          if _system_info.domain_role is defined else {}),
+              'registry': _registry_doc.registry | default({}),
+              'registry_users': _registry_doc.registry_users | default({}),
+              'audit_policy': _audit_policy,
+              'secedit': _secedit,
+              'system_info': _system_info,
+              'windows_features': _windows_features,
+              'attestations': cis_windows_attestations | default([])}
+             | combine(dict(_host | dictsort | rejectattr('0', 'in', ['system_info', 'not_read']))) }}
 
     - name: Save OPA input JSON locally
       copy:

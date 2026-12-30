@@ -52,7 +52,7 @@ server / domain controller, Level 1 / 2, Next Generation), fact contract and dec
 ### Ansible Controller Requirements
 
 1. **pywinrm** Python package installed (the `aac-compliance-ee` and `aac-windows-ee` execution environments include it)
-2. **ansible-core 2.15+** with the `ansible.windows` collection
+2. **ansible-core 2.15+** with the `ansible.windows` collection, 2.7.0 or later (`win_powershell`, `win_feature_info`)
 3. **Network access** to Windows servers on WinRM ports
 
 ---
@@ -202,6 +202,28 @@ ansible-playbook -i inventory/windows_server_2022_test.yml \
   playbooks/cis_windows_server_2022_assessment.yml -v
 ```
 
+### What the collector sends
+
+The list of registry values, features and policy keys comes from the library's `collector_manifest.json`; its
+`contract` section gives the shape of each fact. The facts serve the CIS, STIG and golden policies for Windows
+Server 2022; this playbook evaluates the CIS policy.
+
+| Fact | Read from |
+|---|---|
+| `registry` | Every key the manifest lists. `{}` means the key was read and holds none of the values, or was shown not to exist (its parent key does not list it) |
+| `registry_users` | The same for each user profile loaded at the time. A profile that is not loaded (nobody signed in, no service running as that user) is not read |
+| `audit_policy`, `secedit` | `auditpol /backup`; `secedit /export`, with `kerberos_policy` on a domain controller |
+| `windows_features` | `win_feature_info`: Installed, Available, Removed, or Absent when the server does not know the name |
+| `system_info` | Role and domain membership (`Win32_ComputerSystem`), installation type, Exchange and SharePoint services, state of the SMBv1 feature |
+| `device_guard`, `tpm`, `volumes`, `firmware` | `Win32_DeviceGuard`, `Win32_Tpm`, `MSFT_Volume` and `MSFT_Partition`, `Get-ComputerInfo` and `Confirm-SecureBootUEFI` |
+| `accounts` | The local users; on a domain controller all users of the domain, read from its own directory over LDAP |
+| `directory_service`, `krbtgt` | Domain controller only: `MaxConnIdleTime` of the query policy in force, and the age of the krbtgt password |
+
+A key or fact that could not be read is left out, so the policy never takes a refused read for a setting that is
+absent. The task "Name what could not be read" lists each one with the reason. Run with an account that has
+Administrator rights; a refused key, profile or class shows up there. On a domain controller the saved facts hold the
+names of the domain's users: treat the file accordingly.
+
 ### Query OPA Directly
 
 ```bash
@@ -300,6 +322,9 @@ The Extended install registers this template as `AAC_CIS_Windows_Server_2022_Ass
   cis_windows_level: 2               # 1 or 2, default 2
   cis_windows_next_generation: false
   cis_windows_attestations: []       # [{control_id, attested_by, attested_on, evidence_ref}] for 1.2.3 / 2.3.11.6
+  # For the STIG and golden policies, only when they are stated:
+  cis_windows_classification: unclassified
+  cis_windows_events_written_to_audit_server: false
   ```
 
 ---
@@ -330,7 +355,7 @@ The Extended install registers this template as `AAC_CIS_Windows_Server_2022_Ass
 
 **Error:** `Get-MpComputerStatus` not recognized
 
-**Solution:** Windows Defender module may not be available on Server Core installations. The Windows Server 2022 playbook does not call Defender cmdlets: it reads registry values, `auditpol /backup`, `secedit /export` and `Win32_ComputerSystem.DomainRole`. A collection step that fails sends an empty section, which the policy reports as not assessed and counts as failed.
+**Solution:** Windows Defender module may not be available on Server Core installations. The Windows Server 2022 playbook does not call Defender cmdlets: see [What the collector sends](#what-the-collector-sends).
 
 ### Self-Signed Certificate Errors
 

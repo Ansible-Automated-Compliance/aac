@@ -14,7 +14,7 @@
 #   infra.aap_configuration, ansible.posix
 collections:
   - name: ansible.windows
-    version: ">=2.0.0,<4.0.0"
+    version: ">=2.7.0,<4.0.0"  # win_feature_info came with 2.7.0
   - name: community.windows
     version: ">=2.0.0,<4.0.0"
   - name: amazon.aws

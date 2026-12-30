@@ -8,10 +8,19 @@
 - **No effect at the current pin.** The pinned library (`847596d7`) has no `golden/` directory, and the loader has no entry that loads the golden policies themselves. Both follow with a later pin.
 - The values pushed are the library's defaults. An organisation's own value goes in the assessment input, `input.parameters.<name>`, where the policy reports one that is looser than the default.
 
-### Changed — the Windows Server 2022 collector reports a registry key that holds none of the values asked for
+### Changed — the Windows Server 2022 collector sends what the policy library now requires
 
-- `cis_windows_server_2022_assessment.yml` left such a key out of the facts, as it does a key that does not exist or could not be opened. It now sends the key as `{}`, so a policy can tell "read, value not set" from "not read". On the library's Windows test host, whole and with a third or half of its registry values removed, the CIS report is identical with and without these keys. It differs only for a host on which none of the requested values exists: its registry used to count as not collected and now counts as assessed.
-- A key the collector is refused is no longer read as the key before it: the variables are cleared for each value. Not run against a Windows host.
+The library's `collector_manifest.json` and its `contract` are the specification (library commit `34a26439`). **Not run against a Windows host, and not parsed by PowerShell:** run it on a member server and a domain controller before relying on it.
+
+- **Fixed: the registry task could not start.** Its script holds the list of values and was passed to `win_shell`, which puts it on a command line: 80,704 characters with the pinned manifest, where Windows allows 32,767. The error was ignored and the registry sent as empty, so every registry recommendation read "not assessed". Found by measuring the script, not by a run. The task now uses `win_powershell`, which has no such limit.
+- **Registry keys.** `{}` is sent for a key that was read and holds none of the values, and now also for a key that does not exist, once its parent key was read and does not list it. A key that was refused, or a value in it that failed, leaves the whole key out: "must be absent" rules then report missing evidence and do not pass. A binary value, which used to be dropped and so looked absent, is sent as its bytes.
+- **Letter case.** Values and keys the manifest lists in two spellings (`ScRemoveOption` and `scremoveoption`, `RestrictRemoteSAM` and `restrictremotesam`, `LSA` and `Lsa`) are sent under each. One of two such value names used to be lost.
+- **User profiles.** Every loaded profile is named, also one that could not be opened. It used to be skipped, and the other profiles answered for it.
+- **New facts:** `secedit.kerberos_policy`, `windows_features`, `system_info`, `device_guard`, `tpm`, `volumes`, `firmware`, `accounts`, and on a domain controller `directory_service` and `krbtgt`. One that cannot be read is left out. The task "Name what could not be read" lists it with the reason.
+- **Two optional variables** for facts only the organisation knows: `cis_windows_classification` and `cis_windows_events_written_to_audit_server`.
+- **Needs `ansible.windows` 2.7.0 or later** (`win_feature_info`). The execution environment definitions ask for it: rebuild an older image.
+- **On a domain controller the saved facts now hold the names of all domain users.** The STIG rules on passwords and smart cards read them.
+- The playbook still evaluates the CIS policy only. The CIS result does not use the new facts, and the new values take effect when the library pin moves.
 
 ### Fixed — CI installs OPA with retries and a pinned checksum
 
