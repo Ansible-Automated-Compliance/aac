@@ -74,11 +74,17 @@
         $out = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
         foreach ($pair in $items) {
           $path = [string]$pair[0]; $name = [string]$pair[1]
+          # A refused open throws and leaves the variable as it was: without
+          # this reset the previous key would stand in for the refused one.
+          $key = $null; $val = $null
           $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path.Substring($path.IndexOf([char]92) + 1))
           if ($null -eq $key) { continue }
+          # A key that was opened is reported even when it holds none of the
+          # values asked for: {} says "read, value not set", no entry says the
+          # key does not exist or could not be opened.
+          if (-not $out.ContainsKey($path)) { $out[$path] = @{} }
           $val = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
           if ($null -ne $val) {
-            if (-not $out.ContainsKey($path)) { $out[$path] = @{} }
             switch ($key.GetValueKind($name).ToString()) {
               'MultiString' { $out[$path][$name] = @($val) }
               'DWord'       { $out[$path][$name] = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$val), 0) }

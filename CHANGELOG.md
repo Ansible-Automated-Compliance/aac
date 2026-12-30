@@ -8,6 +8,11 @@
 - **No effect at the current pin.** The pinned library (`847596d7`) has no `golden/` directory, and the loader has no entry that loads the golden policies themselves. Both follow with a later pin.
 - The values pushed are the library's defaults. An organisation's own value goes in the assessment input, `input.parameters.<name>`, where the policy reports one that is looser than the default.
 
+### Changed — the Windows Server 2022 collector reports a registry key that holds none of the values asked for
+
+- `cis_windows_server_2022_assessment.yml` left such a key out of the facts, as it does a key that does not exist or could not be opened. It now sends the key as `{}`, so a policy can tell "read, value not set" from "not read". On the library's Windows test host, whole and with a third or half of its registry values removed, the CIS report is identical with and without these keys. It differs only for a host on which none of the requested values exists: its registry used to count as not collected and now counts as assessed.
+- A key the collector is refused is no longer read as the key before it: the variables are cleared for each value. Not run against a Windows host.
+
 ### Fixed — CI installs OPA with retries and a pinned checksum
 
 - Every workflow that needs OPA (policy validation, approval check, Ansible validation, framework coverage, install config hygiene; ten steps) now calls `scripts/ci/install_opa.sh`. The download fails on an HTTP error instead of saving the error page, retries five times, and is bounded at 120 seconds; on 2026-12-18 a stalled download held a policy-test job for five minutes and failed it before any test ran.
