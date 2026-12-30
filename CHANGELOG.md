@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added — the loader pushes the golden benchmark's parameters
+
+- `ansible/playbooks/load_opa_policies.yml` puts every `golden/parameters/<platform>/data.json` of the pinned policy library at `data.golden.parameters.<platform>` in each OPA service. The golden checks read their thresholds there; without them, every check that uses a parameter reports `evidence_missing`. Platforms are discovered from the directory. A push that fails fails the job. A library that has no golden parameters loads as before, with a message.
+- **No effect at the current pin.** The pinned library (`847596d7`) has no `golden/` directory, and the loader has no entry that loads the golden policies themselves. Both follow with a later pin.
+- The values pushed are the library's defaults. An organisation's own value goes in the assessment input, `input.parameters.<name>`, where the policy reports one that is looser than the default.
+
 ### Fixed — CI installs OPA with retries and a pinned checksum
 
 - Every workflow that needs OPA (policy validation, approval check, Ansible validation, framework coverage, install config hygiene; ten steps) now calls `scripts/ci/install_opa.sh`. The download fails on an HTTP error instead of saving the error page, retries five times, and is bounded at 120 seconds; on 2026-12-18 a stalled download held a policy-test job for five minutes and failed it before any test ran.
