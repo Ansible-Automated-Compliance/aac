@@ -5,7 +5,7 @@
 
 **Authors:** Tim Coulter & Claude
 **Date:** April 6, 2026
-**Version:** 3.3
+**Version:** 3.4
 **Last reviewed:** 2026-12-15
 **Repository:** https://github.com/ansible-automated-compliance/aac
 
@@ -802,7 +802,7 @@ Don't reload policies manually. Use the AAP job template:
 AAP → Templates → AAC - Load OPA Policies
 ```
 
-The template runs `ansible/playbooks/load_opa_policies.yml`, which loads policies from the project checkout into the three containers. By default (`source: database`) it loads the tenant's enabled set: the catalogue baseline (`enabled_by_default: true` in `ansible/vars/framework_catalog.yml`) plus the frameworks that discovery enrolled and the customer selected. `source: all` loads every framework and is an explicit choice for lab and demo builds. Each run also removes policy IDs that are in OPA but not in the set it loaded (`reconcile: true`). Run it after the AAP project has synced a change of the `policies/` pin.
+The template runs `ansible/playbooks/load_opa_policies.yml`, which loads policies from the project checkout into the three containers. By default (`source: database`) it loads the tenant's enabled set: the catalogue baseline (`enabled_by_default: true` in `ansible/vars/framework_catalog.yml`) plus the frameworks that discovery enrolled and the customer selected. `source: all` loads every framework and is an explicit choice for lab and demo builds. Each run also removes policy IDs that are in OPA but not in the set it loaded (`reconcile: true`). It also pushes the site waivers and the library's golden benchmark parameters as OPA data. Run it after the AAP project has synced a change of the `policies/` pin.
 
 ### 2. Bundle Management Optimization
 

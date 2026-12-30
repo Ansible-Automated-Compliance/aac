@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Added — the loader pushes the golden benchmark's parameters
+
+- `ansible/playbooks/load_opa_policies.yml` puts every `golden/parameters/<platform>/data.json` of the pinned policy library at `data.golden.parameters.<platform>` in each OPA service. The golden checks read their thresholds there; without them, every check that uses a parameter reports `evidence_missing`. Platforms are discovered from the directory. A push that fails fails the job. A library that has no golden parameters loads as before, with a message.
+- **No effect at the current pin.** The pinned library (`847596d7`) has no `golden/` directory, and the loader has no entry that loads the golden policies themselves. Both follow with a later pin.
+- The values pushed are the library's defaults. An organisation's own value goes in the assessment input, `input.parameters.<name>`, where the policy reports one that is looser than the default.
+
+### Changed — the Windows Server 2022 collector sends what the policy library now requires
+
+The library's `collector_manifest.json` and its `contract` are the specification (library commit `65eb29eb`). **Not run against a Windows host, and not parsed by PowerShell:** run it on a member server and a domain controller before relying on it.
+
+- **Fixed: the registry script is too long for `win_shell`.** It holds the list of values, and `win_shell` puts it on a command line: 80,704 characters with the pinned manifest, where Windows allows 32,767. The task is therefore expected to fail at launch and, because the playbook ignores that error, to send an empty registry that the policy reports as not assessed. This follows from the length; it was not observed on a host. The task now uses `win_powershell`, which does not pass the script on a command line. **CIS results can change at the current library pin**, because the registry should now arrive.
+- **Registry keys.** `{}` is sent for a key that was read and holds none of the values, and now also for a key that does not exist, once its parent key was read and does not list it. A key that was refused, or a value in it that failed, leaves the whole key out. A binary value, which used to be dropped and so looked absent, is sent as its bytes.
+- **A registry key that could not be read now fails the job for that host**, before OPA is asked, and nothing is stored. The message names each key. The pinned library reads a key that is not in the facts as absent and passes the recommendations that want a value absent (2.3.5.2, 2.3.10.7, 2.3.10.12, 18.9.19.5); library `34a26439` reports missing evidence instead.
+- **A host cannot set what the operator states.** Facts from the host are taken by name; the profile, the attestations and the two variables below come from the job only.
+- **Letter case.** Values and keys the manifest lists in two spellings (`ScRemoveOption` and `scremoveoption`, `RestrictRemoteSAM` and `restrictremotesam`, `LSA` and `Lsa`) are sent under each. One of two such value names used to be lost.
+- **User profiles.** Profiles of Microsoft Entra ID accounts (`S-1-12-1-…`) are collected too: only `S-1-5-21-…` used to be. Every hive is taken as a profile except `.DEFAULT`, `S-1-5-18`, `S-1-5-19`, `S-1-5-20`, `S-1-5-80-…`, `S-1-5-82-…` and `*_Classes`, as in the policy. The pinned library still judges only `S-1-5-21-…`; library `65eb29eb` judges them all. Every loaded profile is named, also one that could not be opened. It used to be skipped, and the other profiles answered for it.
+- **New facts:** `secedit.kerberos_policy`, `windows_features`, `system_info`, `device_guard`, `tpm`, `volumes`, `firmware`, `accounts`, and on a domain controller `directory_service` and `krbtgt`. One that cannot be read is left out. The task "Name what could not be read" lists it with the reason, and the stored result carries the list as `facts_not_read`.
+- **Two optional variables** for facts only the organisation knows: `cis_windows_classification` and `cis_windows_events_written_to_audit_server`.
+- **Needs `ansible.windows` 2.7.0 or later** (`win_feature_info`). The execution environment definitions ask for it: rebuild an older image.
+- **On a domain controller the saved facts now hold the names of all domain users.** The STIG rules on passwords and smart cards read them.
+- The playbook still evaluates the CIS policy only, which does not read the new facts. The values the newer manifest adds are read when the library pin moves.
+
 ### Fixed — CI installs OPA with retries and a pinned checksum
 
 - Every workflow that needs OPA (policy validation, approval check, Ansible validation, framework coverage, install config hygiene; ten steps) now calls `scripts/ci/install_opa.sh`. The download fails on an HTTP error instead of saving the error page, retries five times, and is bounded at 120 seconds; on 2026-12-18 a stalled download held a policy-test job for five minutes and failed it before any test ran.

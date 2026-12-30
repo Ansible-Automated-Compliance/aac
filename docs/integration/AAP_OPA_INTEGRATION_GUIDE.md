@@ -121,6 +121,15 @@ The role `aac_opa_containers` deploys `opa-security`, `opa-compliance` and `opa-
 
 `ansible/playbooks/load_opa_policies.yml` (job template **AAC - Load OPA Policies**) loads each framework from the `policies/` submodule into the service that owns it. By default it loads the tenant's enabled set; `source=all` loads every framework and is meant for lab and demo builds.
 
+The same run pushes two data documents beside the policies:
+
+| OPA data path | Source |
+|---|---|
+| `data.waivers` | `ansible/vars/waivers.yml` ([Waivers](../operations/WAIVERS.md)) |
+| `data.golden.parameters.<platform>` | `policies/golden/parameters/<platform>/data.json`, one per platform, when the pinned library has them |
+
+The golden parameters are the library's defaults. To use another value, send it in the assessment input as `input.parameters.<name>`; do not edit the library file or the OPA document. The policy applies the value and lists it in `parameter_exceptions` when it is looser than the default.
+
 An OPA that has just been deployed holds no policies. Loading is a separate step.
 
 ### 3. Test the OPA services

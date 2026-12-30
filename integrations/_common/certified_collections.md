@@ -30,7 +30,7 @@ These ship with the `aac-compliance-ee` we already build (see
 | `community.general` | `>= 8.0.0` | misc — mail, json_query, dict utilities |
 | `ansible.posix` | `>= 1.5.0` | filesystem ops, mounts, sysctl |
 | `ansible.utils` | `>= 2.10.0` | network mask / address validation |
-| `ansible.windows` | `>= 2.0.0` | Windows-target playbooks (CIS Win 2022) |
+| `ansible.windows` | `>= 2.7.0` | Windows-target playbooks (CIS Win 2022) |
 | `community.windows` | `>= 2.0.0` | Windows extras |
 | `amazon.aws` | `>= 8.0.0` | AWS dynamic inventory, EC2 lifecycle |
 

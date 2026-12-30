@@ -744,6 +744,52 @@
       loop_control:
         label: "{{ item.name }}: {{ _waiver_entries | length }} entries, {{ _waiver_settings | length }} settings"
 
+    # ── Golden benchmark parameters ───────────────────────────────────────────
+    # The library's golden checks read their thresholds from
+    # data.golden.parameters.<platform>, kept beside the policies in
+    # golden/parameters/<platform>/data.json. Without them every check that uses
+    # a parameter reports evidence_missing. Platforms are discovered from the
+    # directory, so a new one needs no change here. Each PUT replaces the
+    # platform's whole document, so a re-run ends in the same state.
+    #
+    # This pushes the library's defaults, unchanged. An organisation's own value
+    # goes in the assessment input (input.parameters.<name>, see the library's
+    # golden/CONTRACT.md), where the policy compares it with the default and
+    # reports a looser one. Merging it here would hide it from that report.
+    - name: Find the golden benchmark parameter files
+      ansible.builtin.find:
+        paths: "{{ project_dir }}/policies/golden/parameters"
+        patterns: "data.json"
+        recurse: true
+        depth: 2
+      register: _golden_parameter_files
+
+    - name: Say that the pinned library has no golden benchmark parameters
+      ansible.builtin.debug:
+        msg: >-
+          The pinned policy library has no golden/parameters/<platform>/data.json:
+          no golden benchmark parameters to load.
+      when: _golden_parameter_files.files | length == 0
+
+    - name: Push the golden benchmark parameters as OPA data
+      ansible.builtin.uri:
+        use_proxy: false
+        url: "{{ item.0.url }}/v1/data/golden/parameters/{{ item.1 | dirname | basename }}"
+        method: PUT
+        body: "{{ lookup('file', item.1) | from_json }}"
+        body_format: json
+        status_code: 204
+        timeout: 60
+      loop: "{{ opa_containers_active | product(_golden_parameter_files.files | map(attribute='path') | sort) | list }}"
+      loop_control:
+        label: "{{ item.0.name }}: {{ item.1 | dirname | basename }}"
+      register: _golden_parameter_load
+      retries: 6
+      delay: 3
+      until: >-
+        (_golden_parameter_load.status | default(0) == 204)
+        or (_golden_parameter_load.status | default(0) >= 400 and _golden_parameter_load.status | default(0) < 500)
+
     # ── Reconcile (prune) ────────────────────────────────────────────────────
     # A PUT-only load never REMOVES policies already in OPA, so orphans from a
     # prior load (especially one that changed its ID scheme) stay resident and
