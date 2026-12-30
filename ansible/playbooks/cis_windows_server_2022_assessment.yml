@@ -147,12 +147,18 @@
           $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
           $out = @{ registry = (Read-Keys $hklm $Machine 'HKLM\' ''); registry_users = @{} }
 
+          # The hives that are not a user's profile, as the policy lists them:
+          # the default one, service accounts, virtual accounts of services and
+          # IIS application pools, and _Classes. Any other is collected, whatever
+          # the form of its SID (S-1-12-1-... is a Microsoft Entra ID account).
+          $notProfile = '^(\.default|s-1-5-(18|19|20)|s-1-5-(80|82)-.*|.*_classes)$'
+
           # A profile that cannot be opened is still named, with no key in it:
           # left out, the other profiles would answer for it.
           try {
             $hku = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::Users, $view)
             foreach ($sid in $hku.GetSubKeyNames()) {
-              if ($sid -notmatch '^S-1-5-21-[0-9-]+$') { continue }
+              if ($sid -match $notProfile) { continue }
               $out.registry_users[$sid] = @{}
               try {
                 $hive = $hku.OpenSubKey($sid)

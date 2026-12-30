@@ -211,7 +211,7 @@ Server 2022; this playbook evaluates the CIS policy.
 | Fact | Read from |
 |---|---|
 | `registry` | Every key the manifest lists. `{}` means the key was read and holds none of the values, or was shown not to exist (its parent key does not list it) |
-| `registry_users` | The same for each user profile loaded at the time. A profile that is not loaded (nobody signed in, no service running as that user) is not read |
+| `registry_users` | The same for each user profile loaded at the time, of local, domain and Microsoft Entra ID accounts. Left out: `.DEFAULT`, `S-1-5-18`, `S-1-5-19`, `S-1-5-20`, `S-1-5-80-…`, `S-1-5-82-…` and `*_Classes`. A profile that is not loaded (nobody signed in, no service running as that user) is not read |
 | `audit_policy`, `secedit` | `auditpol /backup`; `secedit /export`, with `kerberos_policy` on a domain controller |
 | `windows_features` | `win_feature_info`: Installed, Available, Removed, or Absent when the server does not know the name |
 | `system_info` | Role and domain membership (`Win32_ComputerSystem`), installation type, Exchange and SharePoint services, state of the SMBv1 feature |

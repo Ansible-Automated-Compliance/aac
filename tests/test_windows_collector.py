@@ -2,7 +2,7 @@
 
 `fixtures/windows_server_2022_collector_manifest.json` is a copy of
 benchmarks/cis/windows_server_2022_modular/data/collector_manifest.json at
-library commit 34a26439: this suite runs without the policies/ submodule. When
+library commit 65eb29eb: this suite runs without the policies/ submodule. When
 the submodule is checked out, its own manifest is tested as well.
 
 The playbook's parsing and input tasks are rendered with replies written by
@@ -12,6 +12,7 @@ parses it.
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -127,6 +128,28 @@ def test_a_profile_that_did_not_open_is_still_named():
     assert "$hku.GetSubKeyNames()" in script
     assert script.index("$out.registry_users[$sid] = @{}") < script.index("$hku.OpenSubKey($sid)")
     assert _payload(registry_raw=_reply(registry={}, registry_users={SID: {}}))["registry_users"] == {SID: {}}
+
+
+def test_every_hive_is_a_profile_but_those_the_contract_excludes():
+    script = REGISTRY["script"]
+    pattern = re.search(r"\$notProfile = '([^']+)'", script).group(1)
+    assert "if ($sid -match $notProfile) { continue }" in script
+
+    def collected(sid):  # -match ignores letter case
+        return not re.search(pattern, sid, re.IGNORECASE)
+
+    entra = "S-1-12-1-1000000001-1000000002-1000000003-1000000004"
+    # the last is a form nobody listed: collected, not skipped
+    for sid in (SID, entra, entra.lower(), "S-1-5-180", "S-1-5-21-80-82-18-500", "S-1-99-1"):
+        assert collected(sid), sid
+    for sid in (".DEFAULT", ".Default", "S-1-5-18", "S-1-5-19", "S-1-5-20", "s-1-5-18", "S-1-5-80-1-2-3-4-5",
+                "S-1-5-82-1-2-3-4-5", SID + "_Classes", entra + "_CLASSES"):
+        assert not collected(sid), sid
+    contract = CURRENT["contract"]["registry_users"]
+    for name in (".DEFAULT", "S-1-5-18", "S-1-5-19", "S-1-5-20", "S-1-5-80-...", "S-1-5-82-...", "*_Classes", "S-1-12-1-..."):
+        assert name in contract
+    hives = {SID: {}, entra: {"Software\\X": {"Y": 1}}}
+    assert _payload(registry_raw=_reply(registry={}, registry_users=hives))["registry_users"] == hives
 
 
 def test_features_are_matched_in_any_letter_case():
