@@ -219,8 +219,10 @@ Server 2022; this playbook evaluates the CIS policy.
 | `accounts` | The local users; on a domain controller all users of the domain, read from its own directory over LDAP |
 | `directory_service`, `krbtgt` | Domain controller only: `MaxConnIdleTime` of the query policy in force, and the age of the krbtgt password |
 
-A key or fact that could not be read is left out, so the policy never takes a refused read for a setting that is
-absent. The task "Name what could not be read" lists each one with the reason. Run with an account that has
+A registry key that could not be read stops the assessment of that host: the job fails, names the key, and stores
+nothing. Any other fact that could not be read is left out, and the policy that reads it reports missing evidence. The
+task "Name what could not be read" lists each one with the reason, and the stored result carries the list
+(`facts_not_read`). Run with an account that has
 Administrator rights; a refused key, profile or class shows up there. On a domain controller the saved facts hold the
 names of the domain's users: treat the file accordingly.
 

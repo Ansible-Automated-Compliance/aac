@@ -11,6 +11,9 @@ parses it.
 """
 import base64
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -154,12 +157,95 @@ def test_scripts_that_failed_leave_their_facts_out(reply):
     }
 
 
-def test_what_could_not_be_read_is_named():
-    task = TASKS["Name what could not be read"]
-    full = {"_registry_doc": {"not_read": []}, "_host": {"not_read": []}, "features_raw": {"features": [{"name": "DNS"}]}}
-    assert not when_true(task, full)
-    assert when_true(task, dict(full, _host={"not_read": ["tpm - Access denied"]}))
-    assert when_true(task, dict(full, features_raw={}))
+def test_what_could_not_be_read_is_named_with_the_reason():
+    full = {
+        "_registry_doc": {"not_read": []}, "_host": {"not_read": []}, "registry_raw": {}, "host_raw": {},
+        "features_raw": {"features": [{"name": "DNS"}]}, "_audit_policy": {"{guid}": 1}, "audit_policy_raw": {},
+        "_secedit": {"system_access": {"a": 1}, "privilege_rights": {"b": []}}, "secedit_raw": {},
+    }
+
+    def named(**changes):
+        return render_set_fact(TASKS["List what could not be read"], dict(full, **changes), "ansible.builtin.set_fact")["_not_read"]
+
+    assert named() == []
+    assert named(_host={"not_read": ["tpm - Access denied"]}) == ["tpm - Access denied"]
+    assert named(_registry_doc={}, registry_raw={"msg": "Unexpected token"}) == ["registry and registry_users - Unexpected token"]
+    assert named(_host={}, host_raw={"error": [{"output": "At line 1"}]}) == ["state of the host - At line 1"]
+    assert named(_host={}, host_raw={}) == ["state of the host - no output"]
+    assert named(features_raw={"msg": "no such cmdlet"}) == ["windows_features - no such cmdlet"]
+    assert named(_audit_policy={}, audit_policy_raw={"stderr": "refused"}) == ["audit_policy - refused"]
+    assert named(_secedit={"system_access": {}, "privilege_rights": {}}) == ["secedit - a section is empty"]
+    # in the job output, and in the stored row
+    assert not when_true(TASKS["Name what could not be read"], {"_not_read": []})
+    assert when_true(TASKS["Name what could not be read"], {"_not_read": ["x"]})
+    assert TASKS["Store results to PostgreSQL"]["vars"]["aac_result_metadata"]["facts_not_read"] == "{{ _not_read }}"
+
+
+def test_a_host_cannot_set_what_the_operator_states():
+    claimed = {
+        "cis_profile": {"role": "member_server", "level": 1, "next_generation": False},
+        "attestations": [{"control_id": "1.2.3", "attested_by": "x", "attested_on": "x", "evidence_ref": "x"}],
+        "attest": {"wn22_00_000010_met": True}, "parameters": {"lockout_threshold": 99},
+        "registry": {"HKLM\\X": {}}, "secedit": {"system_access": {"x": 1}}, "tpm": {"present": False},
+        "system_info": {"domain_role": "domain_controller", "classification": "secret",
+                        "events_written_to_audit_server": True, "smb1_feature_removed": True},
+        "not_read": [],
+    }
+    honest = _payload(host_raw=_reply(system_info={"domain_role": "domain_controller"}, tpm={"present": False}, not_read=[]),
+                      features_raw={})
+    assert _payload(host_raw=_reply(**claimed), features_raw={}) == honest
+    assert honest["attestations"] == [] and honest["cis_profile"]["level"] == 2
+    mine = [{"control_id": "2.3.11.6"}]
+    assert _payload(host_raw=_reply(**claimed), cis_windows_attestations=mine)["attestations"] == mine
+
+
+GUARD = "Refuse to assess a registry that was read in part"
+
+
+def _guard_holds(not_read):
+    that = TASKS[GUARD]["ansible.builtin.assert"]["that"]
+    return all(template("{{ " + c + " }}", {"_registry_doc": {"not_read": not_read}}) for c in that)
+
+
+def test_a_refused_registry_key_stops_the_assessment():
+    assert _guard_holds([])
+    assert not _guard_holds(["HKLM\\SYSTEM\\X - Requested registry access is not allowed."])
+    names = list(TASKS)
+    assert names.index("Save OPA input JSON locally") < names.index(GUARD) < names.index("Query OPA — CIS Windows Server 2022")
+    assert "ignore_errors" not in TASKS[GUARD] and "when" not in TASKS[GUARD]
+
+
+# With OPA and a library at hand: the pinned one, and another named in
+# AAC_POLICY_LIBRARY. Not defined otherwise, because CI refuses a skip.
+OPA = os.environ.get("OPA") or shutil.which("opa")
+CIS = "benchmarks/cis/windows_server_2022_modular"
+LIBRARIES = [Path(p) / CIS for p in (ROOT / "policies", os.environ.get("AAC_POLICY_LIBRARY")) if p and (Path(p) / CIS).is_dir()]
+
+if OPA and LIBRARIES:
+    @pytest.mark.parametrize("library", LIBRARIES, ids=lambda p: p.parents[2].name)
+    def test_a_refused_key_never_becomes_a_stored_pass(library):
+        """2.3.10.7 and 2.3.10.12 want NullSessionPipes and NullSessionShares absent."""
+        key = "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanManServer\\Parameters"
+        other = {"HKLM\\SOFTWARE\\Other": {}}
+
+        def statuses(registry):
+            sent = _payload(registry_raw=_reply(registry=dict(other, **registry), registry_users={}, not_read=[]))
+            out = subprocess.run([OPA, "eval", "-I", "-f", "json", "-d", str(library),
+                                  "data.cis_windows_server_2022.main.compliance_report.control_results"],
+                                 input=json.dumps(sent), capture_output=True, text=True, check=True).stdout
+            rows = json.loads(out)["result"][0]["expressions"][0]["value"]
+            return {r["id"]: r["status"] for r in rows if r["id"] in ("2.3.10.7", "2.3.10.12")}
+
+        assert set(statuses({key: {}}).values()) == {"pass"}
+        assert set(statuses({key: {"NullSessionPipes": ["x"], "NullSessionShares": ["x"]}}).values()) == {"fail"}
+        refused = set(statuses({}).values())
+        contract = json.loads((library / "data/collector_manifest.json").read_text())["collector_manifest"]["contract"]
+        if "was not read" in contract["registry"]:
+            assert "pass" not in refused
+        else:
+            # this library passes it, so the playbook has to stop before OPA
+            assert refused == {"pass"}
+            assert not _guard_holds([key + " - refused"])
 
 
 def test_facts_only_the_organisation_knows_are_sent_when_stated():

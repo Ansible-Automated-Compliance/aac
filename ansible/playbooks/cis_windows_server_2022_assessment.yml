@@ -446,14 +446,24 @@
           {%- endfor -%}
           {{ named }}
 
+    - name: List what could not be read
+      ansible.builtin.set_fact:
+        _not_read: >-
+          {{ (_registry_doc.not_read | default(['registry and registry_users - ' ~ _why_registry]))
+             + (_host.not_read | default(['state of the host - ' ~ _why_host]))
+             + ([] if features_raw.features | default([], true)
+                else ['windows_features - ' ~ features_raw.msg | default('the list is empty', true)])
+             + ([] if _audit_policy else ['audit_policy - ' ~ audit_policy_raw.stderr | default('nothing was read', true)])
+             + ([] if _secedit.system_access | default({}) and _secedit.privilege_rights | default({})
+                else ['secedit - ' ~ secedit_raw.stderr | default('a section is empty', true)]) }}
+      vars:
+        # for a script that failed as a whole: its own words
+        _why_registry: "{{ registry_raw.msg | default((registry_raw.error | default([], true) | first).output, true) | default('no output', true) }}"
+        _why_host: "{{ host_raw.msg | default((host_raw.error | default([], true) | first).output, true) | default('no output', true) }}"
+
     - name: Name what could not be read
       ansible.builtin.debug:
         msg: "{{ _not_read }}"
-      vars:
-        _not_read: >-
-          {{ (_registry_doc.not_read | default(['registry and user profiles']))
-             + (_host.not_read | default(['state of the host']))
-             + ([] if features_raw.features | default([], true) else ['windows_features']) }}
       when: _not_read | length > 0
 
     # Two facts are known to the organisation and not to the host. They are
@@ -461,31 +471,38 @@
     - name: Gather the facts about the system
       ansible.builtin.set_fact:
         _system_info: >-
-          {{ _host.system_info | default({})
+          {{ dict(_host.system_info | default({}) | dictsort | selectattr('0', 'in', _host_system_info))
              | combine({'smb1_feature_removed': _windows_features['FS-SMB1'] in ['Available', 'Removed', 'Absent']}
                        if 'FS-SMB1' in _windows_features else {})
              | combine({'classification': cis_windows_classification | string}
                        if cis_windows_classification | default('', true) | string | length > 0 else {})
              | combine({'events_written_to_audit_server': true}
                        if cis_windows_events_written_to_audit_server | default(false, true) | bool else {}) }}
+      vars:
+        _host_system_info: [domain_role, windows_domain_member, installation_type, exchange_server, sharepoint_server]
 
+    # What the host says is taken by name, and what the operator says is added
+    # last: a host must not set its own profile or attestations.
     # If the role could not be read it is left out, and the policy reports the
     # role-specific recommendations as not assessed.
     - name: Build OPA input payload
       ansible.builtin.set_fact:
         opa_input: >-
-          {{ {'cis_profile': {'level': cis_windows_level | default(2) | int,
-                              'next_generation': cis_windows_next_generation | default(false) | bool}
-                | combine({'role': 'domain_controller' if _system_info.domain_role == 'domain_controller' else 'member_server'}
-                          if _system_info.domain_role is defined else {}),
-              'registry': _registry_doc.registry | default({}),
-              'registry_users': _registry_doc.registry_users | default({}),
-              'audit_policy': _audit_policy,
-              'secedit': _secedit,
-              'system_info': _system_info,
-              'windows_features': _windows_features,
-              'attestations': cis_windows_attestations | default([])}
-             | combine(dict(_host | dictsort | rejectattr('0', 'in', ['system_info', 'not_read']))) }}
+          {{ dict(_host | dictsort | selectattr('0', 'in', _host_facts))
+             | combine({
+                 'registry': _registry_doc.registry | default({}),
+                 'registry_users': _registry_doc.registry_users | default({}),
+                 'audit_policy': _audit_policy,
+                 'secedit': _secedit,
+                 'system_info': _system_info,
+                 'windows_features': _windows_features,
+                 'attestations': cis_windows_attestations | default([]),
+                 'cis_profile': {'level': cis_windows_level | default(2) | int,
+                                 'next_generation': cis_windows_next_generation | default(false) | bool}
+                   | combine({'role': 'domain_controller' if _system_info.domain_role == 'domain_controller' else 'member_server'}
+                             if _system_info.domain_role is defined else {})}) }}
+      vars:
+        _host_facts: [device_guard, tpm, volumes, firmware, accounts, directory_service, krbtgt]
 
     - name: Save OPA input JSON locally
       copy:
@@ -493,6 +510,21 @@
         dest: "{{ report_dir }}/{{ inventory_hostname }}_windows_2022_facts_{{ timestamp }}.json"
         mode: '0600'
       delegate_to: localhost
+
+    # Library versions before 34a26439 (2026-12-30) read a key that is not in the
+    # facts as absent, and pass the rules that want a value absent. Until the
+    # policies/ pin is at or past it, this is what stops a refused key from
+    # being stored as a pass.
+    - name: Refuse to assess a registry that was read in part
+      ansible.builtin.assert:
+        that:
+          - _registry_doc.not_read | default([]) | length == 0
+        fail_msg: >-
+          The collector could not read {{ _registry_doc.not_read | default([]) | length }} registry
+          key(s) the policy asks about, so a value there cannot be told from an
+          absent one. Nothing was evaluated or stored for this host. Give the
+          account read access and run again:
+          {{ _registry_doc.not_read | default([]) | join('; ') }}
 
     # ── OPA Evaluation ─────────────────────────────────────────────────────────
 
@@ -588,6 +620,7 @@
           cis_profile:        "{{ compliance_result.profile | default({}) }}"
           benchmark_total_controls: "{{ compliance_result.benchmark_total_controls | default(408) }}"
           evaluation_endpoint: "main/compliance_report"
+          facts_not_read:     "{{ _not_read }}"
           opa_server:         "{{ opa_server_url }}"
         aac_result_opa_server: "{{ opa_server_url }}"
 
